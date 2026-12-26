@@ -26,7 +26,7 @@ class ActuatorExposureTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/actuator/env", "/actuator/beans"})
+    @ValueSource(strings = {"/actuator", "/actuator/env", "/actuator/beans"})
     void 상태_확인_외의_Actuator_주소는_404다(String path) {
         client.get().uri(path).exchange().expectStatus().isNotFound();
     }
