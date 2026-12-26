@@ -5,12 +5,18 @@ import { SectorListPage } from '../features/sector/SectorListPage.tsx'
 import { StockDetailPage } from '../features/stock/StockDetailPage.tsx'
 import { StockListPage } from '../features/stock/StockListPage.tsx'
 import { WatchlistPage } from '../features/stock/WatchlistPage.tsx'
+import { Layout } from './Layout.tsx'
 
 export const routes: RouteObject[] = [
-  { path: '/', Component: LeadersPage },
-  { path: '/stocks', Component: StockListPage },
-  { path: '/watchlist', Component: WatchlistPage },
-  { path: '/stocks/:code', Component: StockDetailPage },
-  { path: '/sectors', Component: SectorListPage },
-  { path: '/sectors/:id', Component: SectorDetailPage },
+  {
+    Component: Layout,
+    children: [
+      { path: '/', Component: LeadersPage },
+      { path: '/stocks', Component: StockListPage },
+      { path: '/watchlist', Component: WatchlistPage },
+      { path: '/stocks/:code', Component: StockDetailPage },
+      { path: '/sectors', Component: SectorListPage },
+      { path: '/sectors/:id', Component: SectorDetailPage },
+    ],
+  },
 ]
