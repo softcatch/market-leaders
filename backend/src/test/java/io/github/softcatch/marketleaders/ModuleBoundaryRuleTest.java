@@ -64,6 +64,11 @@ class ModuleBoundaryRuleTest {
         assertViolations(ModuleBoundaryTest.domain은_Spring을_모른다, "PriceDomain");
     }
 
+    @Test
+    void 기능의_클래스가_네_계층_밖에_있으면_잡는다() {
+        assertViolations(ModuleBoundaryTest.기능의_클래스는_네_계층_안에만_둔다, "PriceService");
+    }
+
     /** 어긴 곳(클래스.필드)이 빠짐없이, 그것만 잡혔는지 보고, 같은 규칙이 허용할 의존은 통과시키는지 본다. */
     private static void assertViolations(ArchRule rule, String... expected) {
         String report = String.join("\n", rule.evaluate(VIOLATIONS).getFailureReport().getDetails());

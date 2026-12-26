@@ -4,6 +4,7 @@ import static com.tngtech.archunit.base.DescribedPredicate.alwaysTrue;
 import static com.tngtech.archunit.base.DescribedPredicate.not;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAPackage;
 import static com.tngtech.archunit.core.domain.JavaClass.Predicates.resideInAnyPackage;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
@@ -56,6 +57,14 @@ class ModuleBoundaryTest {
     static final ArchRule domain은_Spring을_모른다 = noClasses().that().resideInAPackage(ROOT + "*.domain..")
             .should().dependOnClassesThat().resideInAPackage("org.springframework..")
             .because("domain의 계산은 Spring 없이 테스트한다")
+            .allowEmptyShould(true);
+
+    @ArchTest
+    static final ArchRule 기능의_클래스는_네_계층_안에만_둔다 = classes().that().resideInAPackage(ROOT + "*..")
+            .and().resideOutsideOfPackage(COMMON)
+            .should().resideInAnyPackage(
+                    ROOT + "*.api..", ROOT + "*.application..", ROOT + "*.domain..", ROOT + "*.infra..")
+            .because("네 계층 밖의 클래스는 계층 규칙이 검사하지 못한다")
             .allowEmptyShould(true);
 
     private static ArchRule layerMustNotDependOn(String layer, String... forbidden) {
