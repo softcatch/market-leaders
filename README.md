@@ -13,7 +13,7 @@
 
 Java 21(Eclipse Temurin)과 Docker가 필요합니다.
 
-저장소 루트에 `.env`가 없으면 `.env.example`을 복사해 만들고 `POSTGRES_PASSWORD`를 채웁니다. `.env`는 커밋하지 않습니다.
+저장소 루트에 `.env`가 없으면 `.env.example`을 복사해 만들고 `POSTGRES_PASSWORD`를 채웁니다. 이미 있으면 `POSTGRES_PASSWORD`만 추가합니다. `.env`는 커밋하지 않습니다.
 
 ```shell
 cp -n .env.example .env
@@ -28,6 +28,11 @@ cd backend
 ./gradlew build
 ./gradlew bootRun
 ```
+
+`password authentication failed`가 나오면 두 가지를 확인합니다.
+
+- 백엔드를 실행한 터미널에서 `.env`를 불러왔는지 확인합니다.
+- DB 볼륨을 만든 뒤 비밀번호를 바꿨다면 처음 비밀번호를 씁니다. 비밀번호는 볼륨을 처음 만들 때만 적용됩니다.
 
 실행한 뒤 다른 터미널에서 상태를 확인합니다.
 
