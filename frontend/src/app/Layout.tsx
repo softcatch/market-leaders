@@ -9,9 +9,7 @@ export function Layout() {
             마켓리더스
           </Link>
           <nav className="nav" aria-label="주요 메뉴">
-            <NavLink to="/" end>
-              주도주
-            </NavLink>
+            <NavLink to="/">주도주</NavLink>
             <NavLink to="/stocks">종목</NavLink>
             <NavLink to="/sectors">산업군</NavLink>
             <NavLink to="/watchlist">관심</NavLink>
