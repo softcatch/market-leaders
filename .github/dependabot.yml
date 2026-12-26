@@ -5,7 +5,8 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 7 # 악성 릴리스가 드러날 시간을 둔다. 보안 업데이트에는 적용되지 않는다.
+      # 악성 릴리스가 드러날 시간을 둔다. Gradle은 의존성 그래프를 제출해야 보안 업데이트 PR이 생기므로 급한 보안 수정은 직접 올린다.
+      default-days: 7
     commit-message:
       prefix: chore(backend)
     groups:
