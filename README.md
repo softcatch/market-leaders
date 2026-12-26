@@ -11,9 +11,19 @@
 
 ## 백엔드 실행
 
-Java 21(Eclipse Temurin)이 필요합니다.
+Java 21(Eclipse Temurin)과 Docker가 필요합니다.
+
+저장소 루트에 `.env`가 없으면 `.env.example`을 복사해 만들고 `POSTGRES_PASSWORD`를 채웁니다. `.env`는 커밋하지 않습니다.
 
 ```shell
+cp -n .env.example .env
+```
+
+DB를 띄우고 백엔드를 실행합니다.
+
+```shell
+set -a; . ./.env; set +a
+docker compose up -d --wait postgres
 cd backend
 ./gradlew build
 ./gradlew bootRun
