@@ -1,0 +1,32 @@
+# 비밀값
+.env
+.env.*
+!.env.example
+
+# Backend
+backend/.gradle/
+backend/build/
+*.class
+*.log
+
+# Frontend
+node_modules/
+frontend/dist/
+.eslintcache
+playwright-report/
+test-results/
+
+# 내려받은 실제 시세는 저장소에 올리지 않는다
+/data/
+
+# 설계 문서와 에이전트 작업 폴더는 로컬에만 둔다
+/docs/
+/.worktrees/
+/.claude/worktrees/
+/.claude/settings.local.json
+
+# IDE, OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
