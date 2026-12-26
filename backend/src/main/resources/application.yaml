@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: market-leaders
+
+# 상태 확인만 공개한다. 다른 Actuator 주소는 설정값이나 키를 노출할 수 있다.
+management:
+  endpoints:
+    web:
+      discovery:
+        enabled: false
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
