@@ -7,7 +7,8 @@ services:
       POSTGRES_USER: market_leaders
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 채우고 셸에서 불러오세요}
     ports:
-      - "127.0.0.1:5432:5432"
+      # PC에 설치된 PostgreSQL이 5432를 쓸 수 있어 15433으로 연다.
+      - "127.0.0.1:15433:5432"
     volumes:
       # 18부터는 /var/lib/postgresql/data가 아니라 이 경로에 마운트한다.
       - postgres-data:/var/lib/postgresql
