@@ -1,0 +1,46 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["react", "typescript", "oxc"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+  },
+  "overrides": [
+    {
+      "files": ["src/features/leaders/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|stock|sector)(/|$)",
+          "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }] }]
+      }
+    },
+    {
+      "files": ["src/features/stock/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|leaders|sector)(/|$)",
+          "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }] }]
+      }
+    },
+    {
+      "files": ["src/features/sector/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|leaders|stock)(/|$)",
+          "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }] }]
+      }
+    },
+    {
+      "files": ["src/shared/**"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|features)(/|$)",
+          "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }] }]
+      }
+    }
+  ]
+}
