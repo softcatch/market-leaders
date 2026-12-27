@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: gradle
+    directory: /backend
+    schedule:
+      interval: weekly
+    cooldown:
+      # 악성 릴리스가 드러날 시간을 둔다. Gradle은 의존성 그래프를 제출해야 보안 업데이트 PR이 생기므로 급한 보안 수정은 직접 올린다.
+      default-days: 7
+    commit-message:
+      prefix: chore(backend)
+    groups:
+      backend-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(infra)
+    groups:
+      actions:
+        patterns: ["*"]
