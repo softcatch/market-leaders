@@ -6,7 +6,6 @@ import static java.util.stream.Collectors.partitioningBy;
 import static java.util.stream.Collectors.toSet;
 
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
-import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
@@ -48,7 +47,6 @@ public class CollectMarketData {
     private final CollectionLock lock;
     private final TransactionTemplate transaction;
     private final Clock clock;
-    private final CollectionLog completed;
     private final DateByDateCollector dateByDate;
     private final SaveListedStocks listedStocks;
     private final SaveQuotedStocks quotedStocks;
@@ -56,7 +54,7 @@ public class CollectMarketData {
     private final FindMissingStocks missingStocks;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
-            TransactionTemplate transaction, Clock clock, CollectionLog completed, DateByDateCollector dateByDate,
+            TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
             SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
             FindMissingStocks missingStocks) {
         this.client = client;
@@ -64,7 +62,6 @@ public class CollectMarketData {
         this.lock = lock;
         this.transaction = transaction;
         this.clock = clock;
-        this.completed = completed;
         this.dateByDate = dateByDate;
         this.listedStocks = listedStocks;
         this.quotedStocks = quotedStocks;
@@ -146,12 +143,8 @@ public class CollectMarketData {
      * @param tried 이번 실행에서 이미 부른 목록 날짜. 실패한 날짜도 다음 실행에서 다시 받는다
      */
     private List<String> collectMissingStocks(CollectionLock.Held held, Collection<LocalDate> tried) {
-        Set<LocalDate> done = completed.findCompletedDates(Dataset.LISTED_STOCK);
         List<LocalDate> dates = missingStocks.lastTradeDates().stream()
-                .filter(date -> !done.contains(date) && !tried.contains(date)).toList();
-        if (!dates.isEmpty()) {
-            log.info("목록에 없던 종목의 추가 조회 대상 날짜: {}일", dates.size());
-        }
+                .filter(date -> !tried.contains(date)).toList();
         return collectListedStocks(held, dates);
     }
 
