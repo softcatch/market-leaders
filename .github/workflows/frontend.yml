@@ -1,0 +1,63 @@
+name: frontend
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - frontend/**
+      - .github/workflows/frontend.yml
+  push:
+    branches: [main]
+    paths:
+      - frontend/**
+      - .github/workflows/frontend.yml
+  # 코드가 그대로여도 새로 공개된 취약점을 찾는다. 매주 월요일 09:37(한국 시간), UTC로 적는다.
+  schedule:
+    - cron: "37 0 * * 1"
+
+permissions:
+  contents: read
+
+# PR은 번호로 묶어 이전 실행을 취소한다. main push와 주간 실행은 실행마다 그룹이 달라 취소되지 않는다.
+concurrency:
+  group: frontend-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true # runner에 미리 깔린 버전 대신 최신 보안 패치를 받는다
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 의존성이 설치 중에 임의의 스크립트를 실행하지 못하게 막는다.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # 심각도와 관계없이, 개발 의존성까지 포함해 알려진 취약점이 있으면 실패한다.
+      - name: Audit dependencies
+        run: npm audit --audit-level=info
