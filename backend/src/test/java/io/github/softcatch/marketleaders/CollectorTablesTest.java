@@ -111,7 +111,8 @@ class CollectorTablesTest {
     @ParameterizedTest
     @CsvSource({
         "stock, market=KONEX", "stock, stock_type=ETF", "market_index_daily, index_code=KONEX",
-        "daily_price, market=KONEX", "collection_log, dataset=OTHER", "collection_log, saved_count=-1",
+        "daily_price, market=KONEX", "daily_price, open_price=0", "daily_price, high_price=0",
+        "daily_price, low_price=0", "collection_log, dataset=OTHER", "collection_log, saved_count=-1",
         "collection_log, saved_count=11", "collection_log, received_count=0;saved_count=0"
     })
     void 허용하지_않은_값은_거절된다(String table, String changes) {
