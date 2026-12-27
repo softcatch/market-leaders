@@ -102,11 +102,13 @@ class SectorSummaryTest {
     }
 
     @Test
-    void 나누어떨어지지_않는_비율도_반올림하지_않는다() {
+    void 비율과_거래량_배율_중앙값을_반올림하지_않는다() {
         // 1 / 3, 유효숫자 16자리
         assertThat(newHighRatio(true, false, false)).isEqualByComparingTo("0.3333333333333333");
         assertThat(aboveMa50Ratio(T, closes(49, 101), closes(49, 100), closes(49, 100)))
                 .isEqualByComparingTo("0.3333333333333333");
+        // (1.23456 + 1.23457) / 2
+        assertThat(volumeRatio("1.23456", "1.23457")).isEqualByComparingTo("1.234565");
     }
 
     @Test
