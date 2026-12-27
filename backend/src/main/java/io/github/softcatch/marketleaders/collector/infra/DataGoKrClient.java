@@ -9,6 +9,7 @@ import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -16,17 +17,22 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
+import java.net.http.HttpResponse.BodySubscriber;
+import java.net.http.HttpResponse.ResponseInfo;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
-import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.StreamSupport;
 import org.slf4j.Logger;
@@ -55,11 +61,17 @@ class DataGoKrClient implements MarketDataClient {
     private static final Logger log = LoggerFactory.getLogger(DataGoKrClient.class);
     private static final int MAX_ATTEMPTS = 4;
     private static final int ROWS = 5000;
+    /** 하루치와 지수 전체 기간 응답은 약 1MB다. */
+    private static final long MAX_BODY_BYTES = 16L << 20;
 
     /** 정상 응답의 resultCode와 오류 응답(JSON, XML)의 returnReasonCode를 함께 찾는다. */
-    private static final Pattern RESULT_CODE = Pattern.compile("(?:resultCode|returnReasonCode)\\W+(\\d+)");
+    private static final Pattern RESULT_CODE = Pattern.compile("(?:resultCode|returnReasonCode)\\W+(\\w+)");
     /** 포털의 일시 장애와 시간 초과. */
     private static final Set<String> TEMPORARY_CODES = Set.of("01", "04", "05");
+    /** 키, 권한, 한도 오류. 5xx로 와도 다시 시도하지 않는다. */
+    private static final Set<String> STOP_CODES = Set.of("20", "22", "23", "29", "30", "31");
+    /** 정수부 20자리, 소수부 10자리까지. 지수 표기는 받지 않는다. */
+    private static final Pattern NUMBER = Pattern.compile("-?(?:\\d{1,20}(?:\\.\\d{1,10})?|\\.\\d{1,10})");
 
     private final URI baseUrl;
     private final String serviceKey;
@@ -99,14 +111,23 @@ class DataGoKrClient implements MarketDataClient {
                 + "&endBasDt=" + to.plusDays(1).format(BASIC_ISO_DATE);
         // 지수 이름은 시리즈끼리 겹친다.
         return fetch(name + " 지수", "GetMarketIndexInfoService_V3/getStockMarketIndex_V3", query, from, to,
-                item -> text(item, "idxNm").equals(name) && text(item, "idxCsf").equals(market + "시리즈"),
+                items -> {
+                    List<JsonNode> rows = items.stream().filter(item -> text(item, "idxNm").equals(name)
+                            && text(item, "idxCsf").equals(market + "시리즈")).toList();
+                    // 빠진 날짜가 휴장일로 처리되지 않게, 응답에 있는 날짜마다 정확히 하나인지 본다.
+                    if (!rows.stream().map(DataGoKrClient::date).sorted().toList()
+                            .equals(items.stream().map(DataGoKrClient::date).distinct().sorted().toList())) {
+                        throw new IncompleteDataException("맞는 지수가 없거나 여러 개인 날짜가 있다");
+                    }
+                    return rows;
+                },
                 item -> new IndexQuote(market, date(item), decimal(item, "clpr")));
     }
 
     @Override
     public List<ListedStock> fetchListedStocks(LocalDate date) {
         return fetch("상장종목", "GetKrxListedInfoService_V3/getItemInfo_V3", "basDt=" + date.format(BASIC_ISO_DATE),
-                date, date, item -> true,
+                date, date, items -> items,
                 item -> new ListedStock(date(item), code(item), text(item, "isinCd"), text(item, "itmsNm"),
                         market(item), text(item, "corpNm")));
     }
@@ -114,7 +135,7 @@ class DataGoKrClient implements MarketDataClient {
     @Override
     public List<StockQuote> fetchStockQuotes(LocalDate date) {
         return fetch("주식시세", "GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3",
-                "basDt=" + date.format(BASIC_ISO_DATE), date, date, item -> true,
+                "basDt=" + date.format(BASIC_ISO_DATE), date, date, items -> items,
                 item -> new StockQuote(date(item), code(item), text(item, "isinCd"), text(item, "itmsNm"), market(item),
                         decimal(item, "mkp"), decimal(item, "hipr"), decimal(item, "lopr"), decimal(item, "clpr"),
                         decimal(item, "vs"), number(item, "trqu"), number(item, "trPrc"), number(item, "lstgStCnt"),
@@ -122,7 +143,7 @@ class DataGoKrClient implements MarketDataClient {
     }
 
     private <T> List<T> fetch(String name, String path, String query, LocalDate from, LocalDate to,
-            Predicate<JsonNode> wanted, Function<JsonNode, T> toDomain) {
+            UnaryOperator<List<JsonNode>> select, Function<JsonNode, T> toDomain) {
         String label = name + " " + from + (from.equals(to) ? "" : "~" + to);
         if (serviceKey == null || serviceKey.isBlank()) {
             throw new MarketDataUnavailableException(label + ": 인증키가 없다. 환경 변수 DATA_GO_KR_KEY를 넣는다");
@@ -141,11 +162,8 @@ class DataGoKrClient implements MarketDataClient {
                     throw new IncompleteDataException("요청하지 않은 날짜 " + date(item) + "가 왔다");
                 }
             }
-            List<T> result = StreamSupport.stream(items.spliterator(), false).filter(wanted).map(toDomain).toList();
-            if (total > 0 && result.isEmpty()) { // 이름이 바뀐 것을 "자료 없음"으로 넘기지 않는다.
-                throw new IncompleteDataException(total + "건 중 찾는 자료가 없다");
-            }
-            return result;
+            return select.apply(StreamSupport.stream(items.spliterator(), false).toList())
+                    .stream().map(toDomain).toList();
         } catch (IncompleteDataException e) { // 우리가 쓴 메시지라 그대로 넣어도 된다.
             throw new IncompleteDataException(label + ": " + e.getMessage());
         } catch (JacksonException | IllegalArgumentException | DateTimeException e) {
@@ -160,7 +178,7 @@ class DataGoKrClient implements MarketDataClient {
                 waitForTurn();
                 String failure;
                 boolean temporary;
-                var future = http.sendAsync(HttpRequest.newBuilder(uri).build(), BodyHandlers.ofString());
+                var future = http.sendAsync(HttpRequest.newBuilder(uri).build(), LimitedBody::new);
                 try {
                     // HttpRequest.timeout은 본문이 멈춘 경우를 막지 못하므로 본문까지 받는 시간을 여기서 잰다.
                     HttpResponse<String> response = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -171,15 +189,18 @@ class DataGoKrClient implements MarketDataClient {
                     if (status == 200 && noError) {
                         return response.body();
                     }
-                    failure = "HTTP " + status + ", 응답 코드 " + (code.isEmpty() ? "없음" : code);
-                    temporary = status >= 500 && noError
-                            || (status == 200 || status >= 500) && TEMPORARY_CODES.contains(code);
+                    // 두 자리 숫자가 아니면 서버가 보낸 값을 남기지 않는다.
+                    failure = "HTTP " + status + ", 응답 코드 "
+                            + (code.isEmpty() ? "없음" : code.matches("\\d{2}") ? code : "모름");
+                    temporary = status >= 500 ? !STOP_CODES.contains(code)
+                            : status == 200 && TEMPORARY_CODES.contains(code);
                 } catch (TimeoutException e) {
                     failure = "시간 초과";
                     temporary = true;
                 } catch (ExecutionException e) {
-                    failure = "연결 오류 " + e.getCause().getClass().getSimpleName();
-                    temporary = true;
+                    boolean tooLarge = e.getCause() instanceof BodyTooLargeException;
+                    failure = tooLarge ? "응답이 너무 크다" : "연결 오류 " + e.getCause().getClass().getSimpleName();
+                    temporary = !tooLarge;
                 } finally {
                     future.cancel(true); // 시간 초과나 중단이면 연결을 끊는다. 끝난 요청에는 영향이 없다.
                 }
@@ -225,10 +246,65 @@ class DataGoKrClient implements MarketDataClient {
     }
 
     private static BigDecimal decimal(JsonNode item, String field) {
-        return new BigDecimal(text(item, field));
+        return new BigDecimal(numeric(item, field));
     }
 
     private static long number(JsonNode item, String field) {
-        return Long.parseLong(text(item, field));
+        return Long.parseLong(numeric(item, field));
+    }
+
+    private static String numeric(JsonNode item, String field) {
+        String value = text(item, field);
+        if (!NUMBER.matcher(value).matches()) {
+            throw new IncompleteDataException("숫자로 읽을 수 없는 항목 " + field);
+        }
+        return value;
+    }
+
+    private static class BodyTooLargeException extends IOException {
+    }
+
+    /** 본문을 문자열로 모으다가 상한을 넘으면 연결을 끊는다. Content-Length를 믿지 않고 받은 바이트를 센다. */
+    private static class LimitedBody implements BodySubscriber<String> {
+
+        private final BodySubscriber<String> body;
+        private Flow.Subscription subscription;
+        private long received;
+
+        LimitedBody(ResponseInfo info) {
+            body = BodyHandlers.ofString().apply(info);
+        }
+
+        @Override
+        public CompletionStage<String> getBody() {
+            return body.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            body.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            received += buffers.stream().mapToLong(ByteBuffer::remaining).sum();
+            if (received <= MAX_BODY_BYTES) {
+                body.onNext(buffers);
+            } else {
+                body.onError(new BodyTooLargeException()); // 끊어서 생기는 오류보다 먼저 알린다.
+                subscription.cancel();
+            }
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            body.onError(error);
+        }
+
+        @Override
+        public void onComplete() {
+            body.onComplete();
+        }
     }
 }
