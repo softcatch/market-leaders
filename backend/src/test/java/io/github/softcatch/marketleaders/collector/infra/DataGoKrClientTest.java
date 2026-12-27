@@ -44,6 +44,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @Timeout(20)
 @ExtendWith(OutputCaptureExtension.class)
@@ -65,7 +66,7 @@ class DataGoKrClientTest {
 
     private static DataGoKrClient client(URI url, String key, long minInterval, long initialBackoff) {
         return new DataGoKrClient(url, key, Duration.ofMillis(minInterval), Duration.ofMillis(initialBackoff),
-                Duration.ofMillis(300));
+                Duration.ofMillis(300), 100);
     }
 
     private static DataGoKrClient client(FakeDataGoKr server) {
@@ -226,6 +227,26 @@ class DataGoKrClientTest {
     }
 
     @Test
+    void 재시도를_포함해_상한만큼_보내면_더_보내지_않고_멈춘다(CapturedOutput output) throws IOException {
+        try (var server = new FakeDataGoKr(items(0), status(503, ECHO))) {
+            var client = new DataGoKrClient(server.url(), KEY, Duration.ofMillis(1), Duration.ofMillis(1),
+                    Duration.ofSeconds(5), 7);
+            client.fetchListedStocks(DATE); // 1번
+
+            assertFailsWithoutKey(client, MarketDataUnavailableException.class, output); // 4번
+            assertFailsWithoutKey(client, MarketDataUnavailableException.class, output); // 2번 보내고 상한
+            assertFailsWithoutKey(client, MarketDataUnavailableException.class, output); // 0번
+
+            assertThat(server.requests).hasSize(7);
+        }
+    }
+
+    @Test
+    void 운영_상한은_3000번이다() {
+        assertThat(ReflectionTestUtils.getField(new DataGoKrClient(KEY), "maxRequests")).isEqualTo(3000);
+    }
+
+    @Test
     void 연결을_거부당하면_다시_시도한_뒤_멈추고_인증키를_남기지_않는다(CapturedOutput output) throws IOException {
         URI closed;
         try (var server = new FakeDataGoKr(items(0))) {
@@ -245,7 +266,7 @@ class DataGoKrClientTest {
 
     private static DataGoKrClient patientClient(FakeDataGoKr server) { // 큰 응답이 시간 초과로 끊기지 않게 한다.
         return new DataGoKrClient(server.url(), KEY, Duration.ofMillis(1), Duration.ofMillis(20),
-                Duration.ofSeconds(5));
+                Duration.ofSeconds(5), 100);
     }
 
     @ParameterizedTest(name = "HTTP {0}, Content-Length {1}")

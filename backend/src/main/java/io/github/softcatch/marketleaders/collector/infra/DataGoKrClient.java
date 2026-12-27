@@ -60,6 +60,11 @@ class DataGoKrClient implements MarketDataClient {
 
     private static final Logger log = LoggerFactory.getLogger(DataGoKrClient.class);
     private static final int MAX_ATTEMPTS = 4;
+    /**
+     * 재시도를 포함해 보내는 요청의 상한. 한 번 실행하고 끝나는 프로세스라 합계가 실행당 합계다.
+     * 로드맵 9번에서 계속 떠 있는 앱이 수집하게 되면 실행마다 새로 세도록 바꿔야 한다.
+     */
+    private static final int MAX_REQUESTS = 3000;
     private static final int ROWS = 5000;
     /** 하루치와 지수 전체 기간 응답은 약 1MB다. */
     private static final long MAX_BODY_BYTES = 16L << 20;
@@ -81,22 +86,26 @@ class DataGoKrClient implements MarketDataClient {
     private final Duration timeout;
     private final HttpClient http = HttpClient.newHttpClient();
     private final JsonMapper json = new JsonMapper();
+    private final int maxRequests;
+    private int requests;
     private long lastStart;
 
     /** @param serviceKey 포털의 일반 인증키(Decoding). 여기서 인코딩하므로 Encoding 키를 넣으면 거절당한다. */
     @Autowired
     DataGoKrClient(@Value("${DATA_GO_KR_KEY:}") String serviceKey) {
         this(URI.create("https://apis.data.go.kr"), serviceKey,
-                Duration.ofSeconds(1), Duration.ofSeconds(5), Duration.ofSeconds(60));
+                Duration.ofSeconds(1), Duration.ofSeconds(5), Duration.ofSeconds(60), MAX_REQUESTS);
     }
 
     /** 테스트에서 주소와 시간을 바꿀 때만 직접 쓴다. */
-    DataGoKrClient(URI baseUrl, String serviceKey, Duration minInterval, Duration initialBackoff, Duration timeout) {
+    DataGoKrClient(URI baseUrl, String serviceKey, Duration minInterval, Duration initialBackoff, Duration timeout,
+            int maxRequests) {
         this.baseUrl = baseUrl;
         this.serviceKey = serviceKey;
         this.minInterval = minInterval;
         this.initialBackoff = initialBackoff;
         this.timeout = timeout;
+        this.maxRequests = maxRequests;
         this.lastStart = System.nanoTime() - minInterval.toNanos();
     }
 
@@ -176,7 +185,11 @@ class DataGoKrClient implements MarketDataClient {
     private synchronized String request(String label, URI uri) {
         try {
             for (int attempt = 1; ; attempt++) {
+                if (requests >= maxRequests) {
+                    throw new MarketDataUnavailableException(label + ": 요청 상한 " + maxRequests + "번에 닿아 멈춘다");
+                }
                 waitForTurn();
+                requests++;
                 String failure;
                 boolean temporary;
                 var future = http.sendAsync(HttpRequest.newBuilder(uri).build(), LimitedBody::new);
