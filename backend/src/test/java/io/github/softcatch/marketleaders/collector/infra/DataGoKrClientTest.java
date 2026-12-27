@@ -69,11 +69,12 @@ class DataGoKrClientTest {
 
     @Test
     void 재시도와_다른_API_사이에도_1초_이상_띄운다() throws IOException {
-        try (var warmUp = new FakeDataGoKr(items(0)); var server = new FakeDataGoKr(status(503, ""), items(0))) {
+        try (var warmUp = new FakeDataGoKr(items(0)); var server = new FakeDataGoKr(status(503, ""),
+                items(1, quote("000010", "KOSPI", "1000", "50", "1")), items(0))) {
             client(warmUp).fetchListedStocks(DATE); // 첫 요청이 느린 만큼 간격이 짧게 재지는 것을 막는다.
             var client = client(server.url(), KEY, 1000, 1);
 
-            client.fetchStockQuotes(DATE);
+            assertThat(client.fetchStockQuotes(DATE)).hasSize(1); // 다시 시도해 받은 결과를 돌려준다.
             client.fetchListedStocks(DATE);
 
             assertThat(server.gapsMillis()).hasSize(2).allMatch(gap -> gap >= 1000 - JITTER_MILLIS);
@@ -147,6 +148,9 @@ class DataGoKrClientTest {
                 Failure.retried("응답 없이 연결 끊김", exchange -> { }),
                 Failure.retried("HTTP 500", status(500, ECHO)),
                 Failure.retried("HTTP 503", status(503, ECHO)),
+                Failure.retried("01 포털 오류", status(200, errorJson("APPLICATION_ERROR", "01"))),
+                Failure.retried("04 HTTP 오류", status(200, errorJson("HTTP_ERROR", "04"))),
+                Failure.retried("05 시간 초과", status(200, errorXml("SERVICETIMEOUT_ERROR", "05"))),
 
                 // 코드 근거: https://www.data.go.kr/data/15094808/openapi.do 의 "오픈API 에러코드 안내"
                 Failure.stopped("20 권한 없음", status(200, errorJson("SERVICE_ACCESS_DENIED_ERROR", "20"))),
@@ -160,6 +164,10 @@ class DataGoKrClientTest {
                 Failure.stopped("22 XML, HTTP 403",
                         status(403, errorXml("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
                 Failure.stopped("31 기한이 지난 키", status(200, errorJson("DEADLINE_HAS_EXPIRED_ERROR", "31"))),
+                Failure.stopped("22 HTTP 500",
+                        status(500, errorJson("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
+                Failure.stopped("30 XML, HTTP 503", status(503, errorXml("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
+                Failure.stopped("99 모르는 코드", status(200, errorJson("UNKNOWN_ERROR", "99"))),
                 Failure.stopped("HTTP 401", status(401, ECHO)),
                 Failure.stopped("HTTP 429", status(429, ECHO)),
 
@@ -169,6 +177,13 @@ class DataGoKrClientTest {
                 Failure.incomplete("받은 건수가 많음", items(0, quote("000010", "KOSPI", "1000", "50", "1"))),
                 Failure.incomplete("숫자가 아닌 값", items(1, quote("000010", "KOSPI", ECHO, "50", "1"))),
                 Failure.incomplete("모르는 시장", items(1, quote("000010", ECHO, "1000", "50", "1"))),
+                // 멀쩡한 행이 함께 와도 일부만 돌려주지 않는다.
+                Failure.incomplete("요청하지 않은 날짜", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
+                        quote("000010", "KOSPI", "1000", "50", "1").replace("20250131", "20250203"))),
+                Failure.incomplete("빈 날짜", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
+                        quote("000010", "KOSPI", "1000", "50", "1").replace("20250131", ""))),
+                Failure.incomplete("빈 종목명", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
+                        quote("000010", "KOSPI", "1000", "50", "1").replace("가짜종목", ""))),
                 Failure.incomplete("항목 없음", items(1, "{\"basDt\":\"20250131\",\"srtnCd\":\"000010\"}")));
     }
 
@@ -210,7 +225,7 @@ class DataGoKrClientTest {
             root.setLevel(level);
         }
 
-        assertThat(thrown).isInstanceOf(expected);
+        assertThat(thrown).isInstanceOf(expected).hasMessageContaining(DATE.toString());
         var stackTrace = new StringWriter(); // 예외 메시지와 원인 예외가 모두 들어 있다.
         thrown.printStackTrace(new PrintWriter(stackTrace));
         assertThat(stackTrace.toString()).doesNotContain(KEY_PART, "serviceKey=");
@@ -245,6 +260,24 @@ class DataGoKrClientTest {
                     .containsEntry("idxNm", "코스피")
                     .containsEntry("beginBasDt", "20250102")
                     .containsEntry("endBasDt", "20250201");
+        }
+    }
+
+    @Test
+    void 지수_이름과_시리즈가_맞는_행이_없으면_자료_없음으로_넘기지_않는다() throws IOException {
+        try (var server = new FakeDataGoKr(items(2, index("다른시리즈", "1"),
+                index("KOSPI시리즈", "1").replace("코스피", "다른지수")))) {
+            assertThat(catchThrowable(() -> client(server).fetchIndex(Market.KOSPI, DATE, DATE)))
+                    .isInstanceOf(IncompleteDataException.class);
+        }
+    }
+
+    @Test
+    void 코넥스_지수는_요청하지_않고_거절한다() throws IOException {
+        try (var server = new FakeDataGoKr(items(0))) {
+            assertThat(catchThrowable(() -> client(server).fetchIndex(Market.KONEX, DATE, DATE)))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThat(server.requests).isEmpty();
         }
     }
 
