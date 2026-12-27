@@ -31,6 +31,7 @@ import java.util.TimeZone;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -91,15 +92,13 @@ class CollectMarketDataTest {
 
     @BeforeEach
     void 가짜를_처음_상태로_둔다() {
-        api.calls.clear();
-        api.duringCall = () -> { };
-        api.everyDay("100.5");
+        api.reset();
     }
 
     /** 성공, 실패, 거절 어느 쪽으로 끝나도 잠금과 빌린 연결이 남지 않아야 한다. */
     @AfterEach
     void 잠금과_연결이_남지_않는다() {
-        jdbc.update("DELETE FROM market_index_daily");
+        jdbc.execute("TRUNCATE market_index_daily, collection_log, stock CASCADE");
         assertThat(advisoryLocks()).isZero();
         assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
     }
@@ -147,15 +146,33 @@ class CollectMarketDataTest {
     }
 
     @Test
-    void 이후_지수가_없는_평일만_자료_없음으로_알린다(CapturedOutput output) {
+    void 저장된_거래일이_이번_응답에_없으면_알리고_저장도_종목_호출도_하지_않는다() {
+        collect.run(MONDAY, FRIDAY);
+        List<String> first = rows();
+        api.listedCalls.clear();
+        api.everyDay("200.25");
+        api.remove(Market.KOSPI, MONDAY.plusDays(2));
+        api.remove(Market.KOSDAQ, MONDAY.plusDays(2));
+
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY))
+                .isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-07");
+
+        assertThat(rows()).isEqualTo(first);
+        assertThat(api.listedCalls).isEmpty();
+    }
+
+    @Test
+    void 이후_지수가_없는_평일은_자료_없음으로_알리고_휴장일로_본_평일은_따로_남긴다(CapturedOutput output) {
         for (Market market : List.of(Market.KOSPI, Market.KOSDAQ)) {
             Stream.of(1, 3, 4).forEach(days -> api.remove(market, MONDAY.plusDays(days))); // 6일, 8일, 9일
         }
 
-        collect.run(MONDAY, TODAY);
+        collect.run(MONDAY.minusDays(1), TODAY);
 
         assertThat(noDataLogs(output)).contains("WARN", "2026-01-08", "2026-01-09")
                 .doesNotContain("2026-01-06", "2026-01-10"); // 휴장일, 토요일
+        assertThat(holidayLogs(output)).containsOnlyOnce("INFO").contains("2026-01-06")
+                .doesNotContain("2026-01-04", "2026-01-08", "2026-01-09"); // 일요일, 아직 모르는 날
         assertThat(rows()).hasSize(4);
     }
 
@@ -167,6 +184,7 @@ class CollectMarketDataTest {
         collect.run(MONDAY, MONDAY);
 
         assertThat(noDataLogs(output)).isEmpty();
+        assertThat(holidayLogs(output)).contains("2026-01-05");
     }
 
     // ---- 날짜와 시간대
@@ -206,6 +224,7 @@ class CollectMarketDataTest {
         collect.run(MONDAY, FRIDAY);
 
         assertThat(api.calls).hasSize(2);
+        assertThat(api.listedCalls).containsExactly(FRIDAY);
         assertThat(rows()).hasSize(10);
     }
 
@@ -332,6 +351,11 @@ class CollectMarketDataTest {
         return String.join("\n", output.getAll().lines().filter(line -> line.contains("자료 없음")).toList());
     }
 
+    private static String holidayLogs(CapturedOutput output) {
+        return String.join("\n", output.getAll().lines()
+                .filter(line -> line.contains("INFO") && line.contains("휴장일")).toList());
+    }
+
     // 다른 테스트가 자동으로 찾아 쓰지 않게 @TestConfiguration을 붙이지 않는다.
     static class Fakes {
 
@@ -351,16 +375,31 @@ class CollectMarketDataTest {
     static class FakeClient implements MarketDataClient {
 
         final List<String> calls = new CopyOnWriteArrayList<>();
-        volatile Runnable duringCall = () -> { };
+        final List<LocalDate> listedCalls = new CopyOnWriteArrayList<>();
+        volatile Runnable duringCall;
         volatile List<IndexQuote> quotes;
+        volatile Function<LocalDate, List<ListedStock>> listed;
 
         FakeClient() {
+            reset();
+        }
+
+        void reset() {
+            calls.clear();
+            listedCalls.clear();
+            duringCall = () -> { };
             everyDay("100.5");
+            listed = date -> List.of(
+                    new ListedStock(date, "000010", "KR7000000000", "가짜종목", Market.KOSPI, "가짜종목 주식회사"));
         }
 
         /** 월요일부터 금요일까지 두 지수가 모두 있다. */
         void everyDay(String value) {
-            quotes = Stream.of(Market.KOSPI, Market.KOSDAQ).flatMap(market -> MONDAY.datesUntil(TODAY)
+            tradingDays(value, MONDAY.datesUntil(TODAY).toArray(LocalDate[]::new));
+        }
+
+        void tradingDays(String value, LocalDate... dates) {
+            quotes = Stream.of(Market.KOSPI, Market.KOSDAQ).flatMap(market -> Stream.of(dates)
                     .map(date -> new IndexQuote(market, date, new BigDecimal(value)))).toList();
         }
 
@@ -370,17 +409,23 @@ class CollectMarketDataTest {
 
         @Override
         public List<IndexQuote> fetchIndex(Market market, LocalDate from, LocalDate to) {
-            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).as("API 호출 중 트랜잭션").isFalse();
             calls.add(market + " " + from + "~" + to);
-            System.out.println(FAKE_CALL);
-            duringCall.run();
+            called();
             return quotes.stream().filter(q -> q.market() == market
                     && !q.tradeDate().isBefore(from) && !q.tradeDate().isAfter(to)).toList();
         }
 
         @Override
         public List<ListedStock> fetchListedStocks(LocalDate date) {
-            throw new UnsupportedOperationException();
+            listedCalls.add(date);
+            called();
+            return listed.apply(date);
+        }
+
+        private void called() {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).as("API 호출 중 트랜잭션").isFalse();
+            System.out.println(FAKE_CALL);
+            duringCall.run();
         }
 
         @Override
