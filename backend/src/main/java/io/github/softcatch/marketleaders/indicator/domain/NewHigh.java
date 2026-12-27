@@ -15,7 +15,8 @@ public record NewHigh(boolean broken, BigDecimal gapPct) {
 
     /** 수정 고가와 수정 종가를 받는다. 거래가 없던 날의 고가는 null이다. */
     public static Optional<NewHigh> at(List<BigDecimal> highs, List<BigDecimal> closes, int t) {
-        if (t < DAYS) {
+        // 고가만 비면 거래정지일이고, 종가까지 비면 상장 전이라 252거래일이 안 된다.
+        if (t < DAYS || closes.get(t - DAYS) == null) {
             return Optional.empty();
         }
         BigDecimal high = highs.get(t);
