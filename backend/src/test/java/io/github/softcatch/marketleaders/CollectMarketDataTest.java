@@ -1,0 +1,352 @@
+package io.github.softcatch.marketleaders;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
+
+import com.zaxxer.hikari.HikariDataSource;
+import io.github.softcatch.marketleaders.collector.application.CollectMarketData;
+import io.github.softcatch.marketleaders.collector.domain.CollectionAlreadyRunningException;
+import io.github.softcatch.marketleaders.collector.domain.CollectionLockLostException;
+import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
+import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
+import io.github.softcatch.marketleaders.collector.domain.ListedStock;
+import io.github.softcatch.marketleaders.collector.domain.Market;
+import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
+import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
+import io.github.softcatch.marketleaders.collector.domain.StockQuote;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import java.util.TimeZone;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/** 지수 수집과 잠금을 실제 PostgreSQL로 확인한다. 기본 시간대는 GMT, 지금은 한국의 1월 10일 토요일 0시 30분이다. */
+@SpringBootTest
+@Import({PostgresTestConfiguration.class, CollectMarketDataTest.Fakes.class})
+@ExtendWith(OutputCaptureExtension.class)
+class CollectMarketDataTest {
+
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+    private static final TimeZone ORIGINAL_ZONE = TimeZone.getDefault();
+    private static final LocalDate MONDAY = LocalDate.of(2026, 1, 5);
+    private static final LocalDate FRIDAY = LocalDate.of(2026, 1, 9);
+    private static final LocalDate TODAY = LocalDate.of(2026, 1, 10);
+    private static final String FAKE_CALL = "가짜 API 호출";
+
+    @Autowired
+    private CollectMarketData collect;
+    @Autowired
+    private FakeClient api;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private HikariDataSource pool;
+    @Autowired
+    private ApplicationContext context;
+
+    @BeforeAll
+    static void 기본_시간대를_GMT로_바꾼다() { // 앱이 뜨기 전에 실행된다.
+        TimeZone.setDefault(TimeZone.getTimeZone("GMT"));
+    }
+
+    @AfterAll
+    static void 기본_시간대를_되돌린다() {
+        TimeZone.setDefault(ORIGINAL_ZONE);
+    }
+
+    @BeforeEach
+    void 가짜를_처음_상태로_둔다() {
+        api.calls.clear();
+        api.duringCall = () -> { };
+        api.everyDay("100.5");
+    }
+
+    /** 성공, 실패, 거절 어느 쪽으로 끝나도 잠금과 빌린 연결이 남지 않아야 한다. */
+    @AfterEach
+    void 잠금과_연결이_남지_않는다() {
+        jdbc.update("DELETE FROM market_index_daily");
+        assertThat(advisoryLocks()).isZero();
+        assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+    }
+
+    // ---- 지수와 거래일
+
+    @Test
+    void 두_번_받아도_행이_늘지_않고_바뀐_값은_덮어쓴다() {
+        collect.run(MONDAY, FRIDAY);
+        List<String> first = rows();
+        assertThat(api.calls).containsExactlyInAnyOrder("KOSPI 2026-01-05~2026-01-09", "KOSDAQ 2026-01-05~2026-01-09");
+        assertThat(first).hasSize(10).contains("KOSPI 2026-01-09 100.5", "KOSDAQ 2026-01-09 100.5"); // 종료일
+
+        collect.run(MONDAY, FRIDAY);
+        assertThat(rows()).isEqualTo(first);
+
+        api.everyDay("200.25");
+        collect.run(MONDAY, FRIDAY);
+        assertThat(rows()).hasSize(10).allMatch(row -> row.endsWith(" 200.25"));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Market.class, names = {"KOSPI", "KOSDAQ"})
+    void 한쪽_지수만_있는_날짜가_있으면_알리고_아무것도_저장하지_않는다(Market missing) {
+        api.remove(missing, MONDAY.plusDays(2));
+
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY))
+                .isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-07");
+
+        assertThat(rows()).isEmpty();
+    }
+
+    @Test
+    void 이후_지수가_없는_평일만_자료_없음으로_알린다(CapturedOutput output) {
+        for (Market market : List.of(Market.KOSPI, Market.KOSDAQ)) {
+            Stream.of(1, 3, 4).forEach(days -> api.remove(market, MONDAY.plusDays(days))); // 6일, 8일, 9일
+        }
+
+        collect.run(MONDAY, TODAY);
+
+        assertThat(noDataLogs(output)).contains("WARN", "2026-01-08", "2026-01-09")
+                .doesNotContain("2026-01-06", "2026-01-10"); // 휴장일, 토요일
+        assertThat(rows()).hasSize(4);
+    }
+
+    @Test
+    void 이번에_받지_않았어도_DB에_이후_지수가_있으면_휴장일로_본다(CapturedOutput output) {
+        collect.run(FRIDAY, FRIDAY);
+        api.quotes = List.of();
+
+        collect.run(MONDAY, MONDAY);
+
+        assertThat(noDataLogs(output)).isEmpty();
+    }
+
+    // ---- 날짜와 시간대
+
+    @Test
+    void 종료일은_한국의_오늘까지_된다() {
+        collect.run(FRIDAY, TODAY); // GMT로는 아직 9일이다.
+        assertThat(api.calls).hasSize(2);
+        api.calls.clear();
+
+        assertThatThrownBy(() -> collect.run(FRIDAY, TODAY.plusDays(1))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> collect.run(FRIDAY, MONDAY)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(api.calls).isEmpty();
+    }
+
+    @Test
+    void 앱의_시계는_기본_시간대와_상관없이_한국_시간이다() {
+        assertThat(context.getBeansOfType(Clock.class).values()).hasSize(2) // 앱의 시계와 테스트의 고정 시계
+                .allMatch(clock -> clock.getZone().equals(SEOUL));
+    }
+
+    // ---- 잠금
+
+    @Test
+    void 수집_중에는_연결_하나가_잠금을_쥐고_두_번째_실행은_호출_없이_거절된다() {
+        api.duringCall = () -> {
+            assertThat(advisoryLocks()).isEqualTo(1);
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isEqualTo(1);
+            int before = api.calls.size();
+            assertThat(failureInOtherThread(MONDAY, FRIDAY)).isInstanceOf(CollectionAlreadyRunningException.class);
+            // 날짜는 잠그기 전에 검사한다.
+            assertThat(failureInOtherThread(FRIDAY, MONDAY)).isInstanceOf(IllegalArgumentException.class);
+            assertThat(api.calls).hasSize(before);
+            assertThat(advisoryLocks()).isEqualTo(1); // 거절된 실행이 남의 잠금을 풀지 않는다.
+        };
+
+        collect.run(MONDAY, FRIDAY);
+
+        assertThat(api.calls).hasSize(2);
+        assertThat(rows()).hasSize(10);
+    }
+
+    @Test
+    void 수집에_실패해도_다음_실행이_된다() {
+        api.duringCall = () -> {
+            throw new MarketDataUnavailableException("가짜 장애");
+        };
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).isInstanceOf(MarketDataUnavailableException.class);
+        assertThat(advisoryLocks()).isZero();
+
+        api.duringCall = () -> { };
+        collect.run(MONDAY, FRIDAY);
+        assertThat(rows()).hasSize(10);
+    }
+
+    @Test
+    void 잠금_연결이_끊기면_저장하지_않고_멈추며_다음_실행은_된다() {
+        // 연결이 실제로 끝날 때까지 최대 5초 기다린다.
+        api.duringCall = () -> jdbc.queryForList(
+                "SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype = 'advisory'");
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).isInstanceOf(CollectionLockLostException.class);
+        assertThat(rows()).isEmpty();
+
+        api.duringCall = () -> { };
+        collect.run(MONDAY, FRIDAY);
+        assertThat(rows()).hasSize(10);
+    }
+
+    // ---- 명령
+
+    @Test
+    void 프로필이_없으면_수집_명령을_만들지_않는다() {
+        assertThat(context.getBeanNamesForType(ApplicationRunner.class)).isEmpty();
+    }
+
+    @Test
+    void 명령은_웹_서버_없이_수집하고_종료_코드_0으로_끝난다(@TempDir Path dir) throws Exception {
+        Result result = runCommand(dir.resolve("log"));
+
+        assertThat(result.output()).contains(FAKE_CALL).doesNotContain("Tomcat");
+        assertThat(result.exitCode()).as(result.output()).isZero();
+        assertThat(rows()).hasSize(10);
+    }
+
+    @Test
+    void 다른_앱이_수집_중이면_명령은_호출_없이_이유를_남기고_실패로_끝난다(@TempDir Path dir) {
+        CompletableFuture<Result> second = new CompletableFuture<>();
+        api.duringCall = () -> {
+            if (!second.isDone()) {
+                second.completeAsync(() -> runCommand(dir.resolve("log")), Runnable::run);
+            }
+        };
+
+        collect.run(MONDAY, FRIDAY);
+
+        assertThat(second.join().output()).contains("CollectionAlreadyRunningException").doesNotContain(FAKE_CALL);
+        assertThat(second.join().exitCode()).isNotZero();
+    }
+
+    private record Result(int exitCode, String output) {
+    }
+
+    /** 앱의 main을 다른 프로세스로 실행한다. 외부 API와 시계만 가짜다. */
+    private Result runCommand(Path log) {
+        try {
+            var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-Duser.timezone=GMT", "-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8",
+                    "-cp", System.getProperty("java.class.path"), MarketLeadersApplication.class.getName(),
+                    "--spring.profiles.active=collect", "--from=2026-01-05", "--to=2026-01-09",
+                    "--spring.main.sources=" + Fakes.class.getName(), "--server.port=0")
+                    .redirectErrorStream(true).redirectOutput(log.toFile());
+            builder.environment().clear(); // 개발자 PC의 인증키와 DB 설정을 넘기지 않는다.
+            builder.environment().putAll(Map.of("SPRING_DATASOURCE_URL", pool.getJdbcUrl(),
+                    "SPRING_DATASOURCE_USERNAME", pool.getUsername(),
+                    "SPRING_DATASOURCE_PASSWORD", pool.getPassword()));
+            Process process = builder.start();
+            try {
+                assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("60초 안에 종료").isTrue();
+                return new Result(process.exitValue(), Files.readString(log));
+            } finally {
+                process.destroyForcibly();
+            }
+        } catch (IOException | InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Throwable failureInOtherThread(LocalDate from, LocalDate to) {
+        return CompletableFuture.supplyAsync(() -> catchThrowable(() -> collect.run(from, to))).join();
+    }
+
+    private int advisoryLocks() {
+        return jdbc.queryForObject("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted", int.class);
+    }
+
+    private List<String> rows() {
+        return jdbc.queryForList("SELECT concat_ws(' ', index_code, trade_date, close_value) FROM market_index_daily"
+                + " ORDER BY index_code, trade_date", String.class);
+    }
+
+    private static String noDataLogs(CapturedOutput output) {
+        return String.join("\n", output.getAll().lines().filter(line -> line.contains("자료 없음")).toList());
+    }
+
+    // 다른 테스트가 자동으로 찾아 쓰지 않게 @TestConfiguration을 붙이지 않는다.
+    static class Fakes {
+
+        @Bean
+        @Primary
+        FakeClient fakeClient() {
+            return new FakeClient();
+        }
+
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(Instant.parse("2026-01-09T15:30:00Z"), SEOUL);
+        }
+    }
+
+    static class FakeClient implements MarketDataClient {
+
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        volatile Runnable duringCall = () -> { };
+        volatile List<IndexQuote> quotes;
+
+        FakeClient() {
+            everyDay("100.5");
+        }
+
+        /** 월요일부터 금요일까지 두 지수가 모두 있다. */
+        void everyDay(String value) {
+            quotes = Stream.of(Market.KOSPI, Market.KOSDAQ).flatMap(market -> MONDAY.datesUntil(TODAY)
+                    .map(date -> new IndexQuote(market, date, new BigDecimal(value)))).toList();
+        }
+
+        void remove(Market market, LocalDate date) {
+            quotes = quotes.stream().filter(q -> q.market() != market || !q.tradeDate().equals(date)).toList();
+        }
+
+        @Override
+        public List<IndexQuote> fetchIndex(Market market, LocalDate from, LocalDate to) {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).as("API 호출 중 트랜잭션").isFalse();
+            calls.add(market + " " + from + "~" + to);
+            System.out.println(FAKE_CALL);
+            duringCall.run();
+            return quotes.stream().filter(q -> q.market() == market
+                    && !q.tradeDate().isBefore(from) && !q.tradeDate().isAfter(to)).toList();
+        }
+
+        @Override
+        public List<ListedStock> fetchListedStocks(LocalDate date) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<StockQuote> fetchStockQuotes(LocalDate date) {
+            throw new UnsupportedOperationException();
+        }
+    }
+}
