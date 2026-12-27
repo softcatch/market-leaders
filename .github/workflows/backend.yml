@@ -27,6 +27,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      OSV_SCANNER: ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e # v2.8.0
     defaults:
       run:
         working-directory: backend
@@ -70,8 +72,34 @@ jobs:
 
       # 심각도와 관계없이 알려진 취약점이 있거나 읽은 의존성이 0개면 실패한다.
       # 예외는 backend/osv-scanner.toml에 이유와 만료일(effectiveUntil)을 적어 추가한다.
-      - name: Scan vulnerabilities (osv-scanner v2.8.0)
+      - name: Scan vulnerabilities
         run: >-
           docker run --rm -v "$PWD:/backend:ro"
-          ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e
+          "$OSV_SCANNER"
           scan source --lockfile /backend/gradle.lockfile
+
+      # 이미지는 검사만 하고 레지스트리에 올리지 않는다.
+      - name: Build image
+        run: |
+          docker build -t market-leaders-backend .
+          docker save market-leaders-backend -o "$RUNNER_TEMP/image.tar"
+
+      # 알려진 취약점이 있거나 읽은 패키지가 0개이거나 조회하지 못하면 실패한다.
+      # Alpine은 수정 버전이 나온 취약점만 공개하므로 OS 패키지는 고칠 수 있는 것만 막힌다.
+      # backend/osv-scanner.toml을 만들면 여기에도 --config로 넘겨야 예외가 적용된다.
+      - name: Scan image vulnerabilities
+        run: >-
+          docker run --rm -v "$RUNNER_TEMP/image.tar:/image.tar:ro"
+          "$OSV_SCANNER"
+          scan image --archive /image.tar
+
+      # OS 패키지를 읽지 못했거나 OSV에 없는 Alpine 버전이면 위 검사가 "취약점 없음"으로 통과하므로 따로 확인한다.
+      - name: Check that OSV covers the image OS
+        run: |
+          os=$(docker run --rm -v "$RUNNER_TEMP/image.tar:/image.tar:ro" "$OSV_SCANNER" \
+            scan image --archive --all-packages --format json /image.tar |
+            jq -er 'first(.results[].packages[].package.ecosystem | select(startswith("Alpine:")))')
+          echo "$os"
+          curl -fsS --retry 3 https://api.osv.dev/v1/query \
+            -d "{\"version\":\"0\",\"package\":{\"name\":\"openssl\",\"ecosystem\":\"$os\"}}" |
+            jq -e '.vulns | length > 0'
