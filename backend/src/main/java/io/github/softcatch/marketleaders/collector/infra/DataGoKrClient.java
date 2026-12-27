@@ -257,7 +257,7 @@ class DataGoKrClient implements MarketDataClient {
         return new IncompleteDataException("읽을 수 없는 항목 " + field);
     }
 
-    /** 항목이 없거나 글자가 아니면 빈 문자열. */
+    /** 항목이 없거나 객체, 배열이면 빈 문자열. 숫자는 글자로 읽는다. */
     private static String optionalText(JsonNode item, String field) {
         return item.path(field).asString("").strip();
     }
