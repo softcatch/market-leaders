@@ -12,6 +12,7 @@ import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,6 +88,18 @@ class CollectListedStocksTest {
         assertThat(jdbc.queryForList("SELECT concat_ws(' ', dataset, base_date, received_count, saved_count,"
                 + " completed_at = timestamptz '2026-01-09 15:30:00Z') FROM collection_log", String.class))
                 .containsExactly("LISTED_STOCK 2025-11-27 9 8 t");
+    }
+
+    @Test
+    void 하루치_2900종목을_한_번에_저장한다() {
+        api.listed = date -> IntStream.rangeClosed(1, 2900)
+                .mapToObj(i -> stock(date, "%05d0".formatted(i), "가짜" + i, Market.KOSDAQ, "가짜 주식회사")).toList();
+
+        collect.run(NOV_27, NOV_27);
+
+        assertThat(stocks()).isEqualTo(IntStream.rangeClosed(1, 2900).mapToObj(
+                i -> "%1$05d0 KR7%1$05d0000 가짜%1$d KOSDAQ COMMON 2025-11-27".formatted(i)).toList());
+        assertThat(completed()).containsExactly(NOV_27);
     }
 
     @Test
@@ -225,9 +238,9 @@ class CollectListedStocksTest {
     @ParameterizedTest
     @ValueSource(strings = {"stock ADD CONSTRAINT fake_failure CHECK (stock_code <> '000120')",
             "collection_log ADD CONSTRAINT fake_failure CHECK (base_date <> '2025-12-30')"})
-    void 저장_중_실패하면_그_날짜의_종목과_완료_기록이_모두_남지_않는다(String constraint) {
-        api.listed = date -> List.of(stock(date, "9%02d000".formatted(date.getMonthValue()), "가짜", Market.KOSPI, "가짜"),
-                codeOf(date));
+    void 저장_중_실패하면_그_날짜의_종목과_완료_기록과_펀드_로그가_모두_남지_않는다(String constraint, CapturedOutput output) {
+        api.listed = date -> List.of(stock(date, "9%02d000".formatted(date.getMonthValue()), "가짜", Market.KOSPI,
+                "가짜선박투자회사"), codeOf(date));
         jdbc.execute("ALTER TABLE " + constraint);
         try {
             assertThatThrownBy(() -> collect.run(START, END)).hasStackTraceContaining("fake_failure");
@@ -238,6 +251,8 @@ class CollectListedStocksTest {
         assertThat(completed()).contains(NOV_28).doesNotContain(DEC_30);
         assertThat(stocks()).anyMatch(row -> row.startsWith("000110 "))
                 .noneMatch(row -> row.startsWith("000120 ") || row.startsWith("912000 "));
+        assertThat(warnings(output, "911000")).isEqualTo(1);
+        assertThat(warnings(output, "912000")).isZero();
     }
 
     /** 달마다 코드가 다른 종목. 11월은 000110, 12월은 000120이다. */
