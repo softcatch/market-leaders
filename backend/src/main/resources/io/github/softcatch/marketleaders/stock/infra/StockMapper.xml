@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.stock.infra.StockMapper">
+
+    <insert id="saveAll">
+        INSERT INTO stock (stock_code, isin_code, name, market, stock_type, last_listed_on)
+        VALUES
+        <foreach collection="stocks" item="stock" separator=",">
+            (#{stock.code}, #{stock.isin}, #{stock.name}, #{stock.market}, #{stock.type}, #{stock.lastListedOn})
+        </foreach>
+        ON CONFLICT (stock_code) DO UPDATE
+        SET isin_code = EXCLUDED.isin_code,
+            name = EXCLUDED.name,
+            market = EXCLUDED.market,
+            stock_type = EXCLUDED.stock_type,
+            last_listed_on = EXCLUDED.last_listed_on
+        WHERE stock.last_listed_on IS NULL OR stock.last_listed_on &lt;= EXCLUDED.last_listed_on
+    </insert>
+
+    <select id="findFundOrNewerCodes" resultType="string">
+        SELECT stock_code FROM stock WHERE stock_type = 'FUND' OR last_listed_on > #{listedOn}
+    </select>
+</mapper>

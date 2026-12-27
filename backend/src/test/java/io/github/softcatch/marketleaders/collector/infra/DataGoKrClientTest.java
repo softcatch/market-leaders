@@ -30,6 +30,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
@@ -320,7 +322,8 @@ class DataGoKrClientTest {
         assertFailsWithoutKey(() -> client.fetchStockQuotes(DATE), expected, output);
     }
 
-    private static void assertFailsWithoutKey(ThrowingCallable call, Class<? extends RuntimeException> expected,
+    /** @return 예외 메시지와 원인 예외가 모두 든 스택 추적 */
+    private static String assertFailsWithoutKey(ThrowingCallable call, Class<? extends RuntimeException> expected,
             CapturedOutput output) {
         // DEBUG로 켜도 남지 않아야 하므로 모든 로그를 켠다.
         var root = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
@@ -335,11 +338,12 @@ class DataGoKrClientTest {
         }
 
         assertThat(thrown).isInstanceOf(expected).hasMessageContaining(DATE.toString());
-        var stackTrace = new StringWriter(); // 예외 메시지와 원인 예외가 모두 들어 있다.
+        var stackTrace = new StringWriter();
         thrown.printStackTrace(new PrintWriter(stackTrace));
         assertThat(stackTrace.toString()).doesNotContain(KEY_PART, "serviceKey=").doesNotContainPattern(LONG_DIGITS);
         assertThat(output.getAll()).contains("로그 캡처 확인").doesNotContain(KEY_PART, "serviceKey=")
                 .doesNotContainPattern(LONG_DIGITS);
+        return stackTrace.toString();
     }
 
     private static String emptyWithCode(String code) {
@@ -470,6 +474,97 @@ class DataGoKrClientTest {
             assertThat(server.requests).hasSize(3);
             assertThat(output.getAll()).doesNotContain("휴장");
         }
+    }
+
+    // ---- 읽지 못한 항목
+
+    private static final String SECRET = "서버가보낸값";
+
+    static Stream<Arguments> 읽지_못하는_항목() {
+        List<String> common = List.of("basDt", "isinCd", "itmsNm", "mrktCtg");
+        List<String> numbers = List.of("clpr", "vs", "mkp", "hipr", "lopr", "trqu", "trPrc", "lstgStCnt", "mrktTotAmt");
+        return Stream.of("상장종목", "주식시세").flatMap(api -> {
+            boolean isQuote = api.equals("주식시세");
+            Stream<Arguments> everyField = Stream.concat(common.stream(), isQuote ? numbers.stream() : Stream.of("corpNm"))
+                    .flatMap(field -> Stream.of(null, "\"\"", "{\"" + SECRET + "\":1}")
+                            .map(value -> Arguments.of(api, field, value)));
+            Stream<Arguments> wrongText = Stream.concat(Stream.of("basDt", "mrktCtg"),
+                    isQuote ? numbers.stream() : Stream.empty()).map(field -> Arguments.of(api, field, "\"" + SECRET + "\""));
+            Stream<Arguments> wrongNumber = isQuote // 숫자 모양이지만 정수로 읽을 수 없다.
+                    ? Stream.of(Arguments.of(api, "trqu", "\"98765432109876543210\""), Arguments.of(api, "trPrc", "\"77.77\""))
+                    : Stream.empty();
+            return Stream.of(everyField, wrongText, wrongNumber, Stream.of(Arguments.of(api, "basDt", "\"20250203\"")))
+                    .flatMap(rows -> rows);
+        });
+    }
+
+    @ParameterizedTest
+    @MethodSource("읽지_못하는_항목")
+    void 읽지_못하면_종목코드와_항목_이름만_알린다(String api, String field, String value, CapturedOutput output)
+            throws IOException {
+        assertThat(unreadable(api, "A0004Y0", field, value, output)).contains("종목 0004Y0", field)
+                .doesNotContain("000020", SECRET, "가짜종목", "KR7000000000", "77.77", "20250203", "2025-02-03");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"A0004Y0, 0004Y0", "000010, 000010", "abcdeF, abcdeF", "A12345, A12345", "AA12345, A12345",
+            "12345, 모름", "1234567, 모름", "AA123456, 모름", "12345/, 모름", "1234\\n5, 모름", "가나다라마바, 모름",
+            "A가나다라마바, 모름", "１２３４５６, 모름"})
+    void 종목코드는_영문과_숫자_6자리일_때만_적는다(String raw, String shown, CapturedOutput output) throws IOException {
+        for (String api : List.of("상장종목", "주식시세")) {
+            String error = unreadable(api, raw, "itmsNm", null, output);
+            assertThat(error).contains("종목 " + shown, "itmsNm");
+            if (shown.equals("모름")) {
+                assertThat(error).doesNotContain(raw.replace("\\n", "\n"));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"\"\"", "{\"" + SECRET + "\":1}"})
+    void 종목코드를_읽지_못하면_모름과_항목_이름을_알린다(String value, CapturedOutput output) throws IOException {
+        for (String api : List.of("상장종목", "주식시세")) {
+            assertThat(unreadable(api, "000010", "srtnCd", value, output)).contains("종목 모름", "srtnCd")
+                    .doesNotContain(SECRET);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource(nullValues = "없음", quoteCharacter = '`', value = {"idxNm, 없음", "idxCsf, 없음", "basDt, 없음", "clpr, 없음",
+            "clpr, \"\"", "clpr, \"" + SECRET + "\"", "basDt, \"" + SECRET + "\"", "basDt, \"20250203\""})
+    void 지수는_읽지_못한_항목_이름만_알린다(String field, String value, CapturedOutput output) throws IOException {
+        try (var server = new FakeDataGoKr(items(1, broken(index("KOSPI시리즈", "1"), field, value)))) {
+            assertThat(assertFailsWithoutKey(() -> client(server).fetchIndex(Market.KOSPI, DATE, DATE),
+                    IncompleteDataException.class, output))
+                    .contains(field).doesNotContain("종목 ", SECRET, "20250203", "2025-02-03");
+        }
+    }
+
+    /** 멀쩡한 행 뒤에 항목 하나가 잘못된 행을 보내고, 나온 오류를 돌려준다. */
+    private static String unreadable(String api, String code, String field, String value, CapturedOutput output)
+            throws IOException {
+        boolean isQuote = api.equals("주식시세");
+        String good = isQuote ? quote("000020", "KOSPI", "1000", "50", "1") : listed("A000020", "KOSPI");
+        String bad = broken(good.replaceFirst("A?000020", Matcher.quoteReplacement(code)), field, value);
+        try (var server = new FakeDataGoKr(items(2, good, bad))) {
+            var client = client(server);
+            return assertFailsWithoutKey(() -> {
+                if (isQuote) {
+                    client.fetchStockQuotes(DATE);
+                } else {
+                    client.fetchListedStocks(DATE);
+                }
+            }, IncompleteDataException.class, output);
+        }
+    }
+
+    /** value는 JSON 값이고, null이면 항목을 없앤다. */
+    private static String broken(String item, String field, String value) {
+        String name = "\"" + field + "\":";
+        assertThat(item).contains(name);
+        return value == null ? item.replace(name, "\"other\":")
+                : item.replaceFirst(name + "\"[^\"]*\"", Matcher.quoteReplacement(name + value));
     }
 
     // ---- 인증키
