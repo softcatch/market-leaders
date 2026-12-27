@@ -17,6 +17,22 @@
         WHERE stock.last_listed_on IS NULL OR stock.last_listed_on &lt;= EXCLUDED.last_listed_on
     </insert>
 
+    <!-- 종목마다 기본 키로 한 번씩 찾도록 daily_price를 여기서 직접 읽는다. -->
+    <insert id="saveUnlisted">
+        INSERT INTO stock (stock_code, isin_code, name, market, stock_type)
+        VALUES
+        <foreach collection="stocks" item="stock" separator=",">
+            (#{stock.code}, #{stock.isin}, #{stock.name}, #{stock.market}, #{stock.type})
+        </foreach>
+        ON CONFLICT (stock_code) DO UPDATE
+        SET isin_code = EXCLUDED.isin_code,
+            name = EXCLUDED.name,
+            market = EXCLUDED.market
+        WHERE stock.last_listed_on IS NULL
+          AND NOT EXISTS (SELECT 1 FROM daily_price
+                          WHERE daily_price.stock_code = stock.stock_code AND trade_date > #{tradeDate})
+    </insert>
+
     <select id="findFundOrNewerCodes" resultType="string">
         SELECT stock_code FROM stock WHERE stock_type = 'FUND' OR last_listed_on > #{listedOn}
     </select>

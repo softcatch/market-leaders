@@ -75,16 +75,25 @@ class DataGoKrClientTest {
         return client(server.url(), KEY, 1, 20);
     }
 
+    private static final String GOOD_KOSPI = quote("000010", "KOSPI", "1000", "50", "1");
+    private static final String GOOD_KOSDAQ = quote("000020", "KOSDAQ", "1000", "50", "1");
+
+    /** 두 시장의 멀쩡한 시세 뒤에 rows를 붙인다. 시장이 빠져서 나는 오류와 섞이지 않게 한다. */
+    private static Reply withGood(String... rows) {
+        return items(rows.length + 2, Stream.concat(Stream.of(GOOD_KOSPI, GOOD_KOSDAQ), Stream.of(rows))
+                .toArray(String[]::new));
+    }
+
     // ---- 요청과 재시도
 
     @Test
     void 재시도와_다른_API_사이에도_1초_이상_띄운다() throws IOException {
         try (var warmUp = new FakeDataGoKr(items(0)); var server = new FakeDataGoKr(status(503, ""),
-                items(1, quote("000010", "KOSPI", "1000", "50", "1")), items(0))) {
+                withGood(), items(0))) {
             client(warmUp).fetchListedStocks(DATE); // 첫 요청이 느린 만큼 간격이 짧게 재지는 것을 막는다.
             var client = client(server.url(), KEY, 1000, 1);
 
-            assertThat(client.fetchStockQuotes(DATE)).hasSize(1); // 다시 시도해 받은 결과를 돌려준다.
+            assertThat(client.fetchStockQuotes(DATE)).hasSize(2); // 다시 시도해 받은 결과를 돌려준다.
             client.fetchListedStocks(DATE);
 
             assertThat(server.gapsMillis()).hasSize(2).allMatch(gap -> gap >= 1000 - JITTER_MILLIS);
@@ -200,22 +209,19 @@ class DataGoKrClientTest {
                 Failure.incomplete("깨진 JSON", status(200, "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"body\": " + ECHO)),
                 Failure.incomplete("형식이 다른 JSON",
                         status(200, "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"other\":\"" + ECHO + "\"}}")),
-                Failure.incomplete("받은 건수가 적음", items(2, quote("000010", "KOSPI", "1000", "50", "1"))),
-                Failure.incomplete("받은 건수가 많음", items(0, quote("000010", "KOSPI", "1000", "50", "1"))),
-                Failure.incomplete("숫자가 아닌 값", items(1, quote("000010", "KOSPI", ECHO, "50", "1"))),
-                Failure.incomplete("지수 표기", items(1, quote("000010", "KOSPI", "1E+999", "50", "1"))),
-                Failure.incomplete("정수부 21자리", items(1, quote("000010", "KOSPI", "1".repeat(21), "50", "1"))),
+                Failure.incomplete("받은 건수가 적음", items(3, GOOD_KOSPI, GOOD_KOSDAQ)),
+                Failure.incomplete("받은 건수가 많음", items(1, GOOD_KOSPI, GOOD_KOSDAQ)),
+                Failure.incomplete("숫자가 아닌 값", withGood(quote("000010", "KOSPI", ECHO, "50", "1"))),
+                Failure.incomplete("지수 표기", withGood(quote("000010", "KOSPI", "1E+999", "50", "1"))),
+                Failure.incomplete("정수부 21자리", withGood(quote("000010", "KOSPI", "1".repeat(21), "50", "1"))),
                 Failure.incomplete("소수부 11자리",
-                        items(1, quote("000010", "KOSPI", "0." + "1".repeat(11), "50", "1"))),
-                Failure.incomplete("모르는 시장", items(1, quote("000010", ECHO, "1000", "50", "1"))),
+                        withGood(quote("000010", "KOSPI", "0." + "1".repeat(11), "50", "1"))),
+                Failure.incomplete("모르는 시장", withGood(quote("000010", ECHO, "1000", "50", "1"))),
                 // 멀쩡한 행이 함께 와도 일부만 돌려주지 않는다.
-                Failure.incomplete("요청하지 않은 날짜", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
-                        quote("000010", "KOSPI", "1000", "50", "1").replace("20250131", "20250203"))),
-                Failure.incomplete("빈 날짜", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
-                        quote("000010", "KOSPI", "1000", "50", "1").replace("20250131", ""))),
-                Failure.incomplete("빈 종목명", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
-                        quote("000010", "KOSPI", "1000", "50", "1").replace("가짜종목", ""))),
-                Failure.incomplete("항목 없음", items(1, "{\"basDt\":\"20250131\",\"srtnCd\":\"000010\"}")));
+                Failure.incomplete("요청하지 않은 날짜", withGood(GOOD_KOSPI.replace("20250131", "20250203"))),
+                Failure.incomplete("빈 날짜", withGood(GOOD_KOSPI.replace("20250131", ""))),
+                Failure.incomplete("빈 종목명", withGood(GOOD_KOSPI.replace("가짜종목", ""))),
+                Failure.incomplete("항목 없음", withGood("{\"basDt\":\"20250131\",\"srtnCd\":\"000010\"}")));
     }
 
     @ParameterizedTest
@@ -276,14 +282,14 @@ class DataGoKrClientTest {
     void 응답이_16MB를_넘으면_끊고_멈추며_다음_요청은_성공한다(int status, boolean withLength, CapturedOutput output)
             throws Exception {
         try (var server = new FakeDataGoKr(padded(status, withLength, EMPTY_WITH_ECHO, 64L << 20),
-                items(1, quote("000010", "KOSPI", "1000", "50", "1")))) {
+                withGood())) {
             var client = patientClient(server);
 
             assertFailsWithoutKey(client, MarketDataUnavailableException.class, output);
 
             assertThat(server.requests).hasSize(1);
             assertThat(server.disconnected.await(1, TimeUnit.SECONDS)).isTrue();
-            assertThat(client.fetchStockQuotes(DATE)).hasSize(1);
+            assertThat(client.fetchStockQuotes(DATE)).hasSize(2);
         }
     }
 
@@ -420,10 +426,12 @@ class DataGoKrClientTest {
 
     @Test
     void 상장종목은_종목코드_앞의_A만_떼고_바꾼다() throws IOException {
-        try (var server = new FakeDataGoKr(items(2, listed("A0004Y0", "KOSDAQ"), listed("A900110", "KONEX")))) {
+        try (var server = new FakeDataGoKr(items(3, listed("A0004Y0", "KOSDAQ"), listed("A900110", "KONEX"),
+                listed("A000010", "KOSPI")))) {
             assertThat(client(server).fetchListedStocks(DATE)).containsExactly(
                     new ListedStock(DATE, "0004Y0", "KR7000000000", "가짜종목", Market.KOSDAQ, "가짜종목 주식회사"),
-                    new ListedStock(DATE, "900110", "KR7000000000", "가짜종목", Market.KONEX, "가짜종목 주식회사"));
+                    new ListedStock(DATE, "900110", "KR7000000000", "가짜종목", Market.KONEX, "가짜종목 주식회사"),
+                    new ListedStock(DATE, "000010", "KR7000000000", "가짜종목", Market.KOSPI, "가짜종목 주식회사"));
 
             assertRequest(server, "/1160100/GetKrxListedInfoService_V3/getItemInfo_V3");
             assertThat(server.requests.getFirst().query()).containsEntry("basDt", "20250131");
@@ -476,6 +484,26 @@ class DataGoKrClientTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"KOSPI KONEX, KOSDAQ", "KOSDAQ KONEX, KOSPI", "KONEX, KOSPI KOSDAQ"})
+    void 건수가_맞아도_코스피나_코스닥_행이_없으면_빠진_시장만_알리고_실패한다(String received, String missing,
+            CapturedOutput output) throws IOException {
+        String[] markets = received.split(" ");
+        try (var server = new FakeDataGoKr(
+                items(markets.length, Stream.of(markets).map(market -> listed("A000010", market)).toArray(String[]::new)),
+                items(markets.length, Stream.of(markets).map(market -> quote("000010", market, "1000", "50", "1"))
+                        .toArray(String[]::new)))) {
+            var client = client(server);
+
+            for (ThrowingCallable call : List.<ThrowingCallable>of(() -> client.fetchListedStocks(DATE),
+                    () -> client.fetchStockQuotes(DATE))) {
+                assertThat(assertFailsWithoutKey(call, IncompleteDataException.class, output))
+                        .contains(missing.split(" ")).doesNotContain(markets).doesNotContain("000010", "가짜종목");
+            }
+            assertThat(server.requests).hasSize(2);
+        }
+    }
+
     // ---- 읽지 못한 항목
 
     private static final String SECRET = "서버가보낸값";
@@ -493,7 +521,10 @@ class DataGoKrClientTest {
             Stream<Arguments> wrongNumber = isQuote // 숫자 모양이지만 정수로 읽을 수 없다.
                     ? Stream.of(Arguments.of(api, "trqu", "\"98765432109876543210\""), Arguments.of(api, "trPrc", "\"77.77\""))
                     : Stream.empty();
-            return Stream.of(everyField, wrongText, wrongNumber, Stream.of(Arguments.of(api, "basDt", "\"20250203\"")))
+            Stream<Arguments> negative = isQuote // 전일대비만 음수가 정상이다.
+                    ? numbers.stream().filter(field -> !field.equals("vs")).map(field -> Arguments.of(api, field, "\"-98765\""))
+                    : Stream.empty();
+            return Stream.of(everyField, wrongText, wrongNumber, negative, Stream.of(Arguments.of(api, "basDt", "\"20250203\"")))
                     .flatMap(rows -> rows);
         });
     }
@@ -503,7 +534,7 @@ class DataGoKrClientTest {
     void 읽지_못하면_종목코드와_항목_이름만_알린다(String api, String field, String value, CapturedOutput output)
             throws IOException {
         assertThat(unreadable(api, "A0004Y0", field, value, output)).contains("종목 0004Y0", field)
-                .doesNotContain("000020", SECRET, "가짜종목", "KR7000000000", "77.77", "20250203", "2025-02-03");
+                .doesNotContain("000020", SECRET, "가짜종목", "KR7000000000", "77.77", "98765", "20250203", "2025-02-03");
     }
 
     @ParameterizedTest
@@ -541,13 +572,13 @@ class DataGoKrClientTest {
         }
     }
 
-    /** 멀쩡한 행 뒤에 항목 하나가 잘못된 행을 보내고, 나온 오류를 돌려준다. */
+    /** 두 시장의 멀쩡한 행 뒤에 항목 하나가 잘못된 행을 보내고, 나온 오류를 돌려준다. */
     private static String unreadable(String api, String code, String field, String value, CapturedOutput output)
             throws IOException {
         boolean isQuote = api.equals("주식시세");
         String good = isQuote ? quote("000020", "KOSPI", "1000", "50", "1") : listed("A000020", "KOSPI");
         String bad = broken(good.replaceFirst("A?000020", Matcher.quoteReplacement(code)), field, value);
-        try (var server = new FakeDataGoKr(items(2, good, bad))) {
+        try (var server = new FakeDataGoKr(items(3, good, good.replace("KOSPI", "KOSDAQ"), bad))) {
             var client = client(server);
             return assertFailsWithoutKey(() -> {
                 if (isQuote) {

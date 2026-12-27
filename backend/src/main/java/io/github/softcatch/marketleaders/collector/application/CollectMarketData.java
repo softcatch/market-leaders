@@ -12,8 +12,12 @@ import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
 import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
+import io.github.softcatch.marketleaders.collector.domain.StockQuote;
+import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks.Listing;
+import io.github.softcatch.marketleaders.stock.application.SaveQuotedStocks;
+import io.github.softcatch.marketleaders.stock.application.SaveQuotedStocks.Quoted;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -43,10 +47,12 @@ public class CollectMarketData {
     private final Clock clock;
     private final DateByDateCollector dateByDate;
     private final SaveListedStocks listedStocks;
+    private final SaveQuotedStocks quotedStocks;
+    private final SaveDailyPrices dailyPrices;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
             TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
-            SaveListedStocks listedStocks) {
+            SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
@@ -54,6 +60,8 @@ public class CollectMarketData {
         this.clock = clock;
         this.dateByDate = dateByDate;
         this.listedStocks = listedStocks;
+        this.quotedStocks = quotedStocks;
+        this.dailyPrices = dailyPrices;
     }
 
     /** from과 to를 모두 포함한다. */
@@ -64,7 +72,12 @@ public class CollectMarketData {
                     "시작일 ≤ 종료일 ≤ 오늘(" + today + ")이어야 한다: " + from + "~" + to);
         }
         try (var held = lock.acquire()) {
-            collectListedStocks(held, collectIndexes(held, from, to));
+            SortedSet<LocalDate> tradingDays = collectIndexes(held, from, to);
+            List<String> failures = new ArrayList<>(collectListedStocks(held, tradingDays));
+            failures.addAll(collectStockQuotes(held, tradingDays));
+            if (!failures.isEmpty()) {
+                throw new IncompleteDataException("완료하지 못한 날짜: " + String.join(", ", failures));
+            }
         }
     }
 
@@ -111,15 +124,29 @@ public class CollectMarketData {
     }
 
     /** 상장폐지된 종목의 종류도 알 수 있게 달마다 마지막 거래일의 목록을 받는다. */
-    private void collectListedStocks(CollectionLock.Held held, SortedSet<LocalDate> tradingDays) {
+    private List<String> collectListedStocks(CollectionLock.Held held, SortedSet<LocalDate> tradingDays) {
         Map<YearMonth, LocalDate> lastDays = new TreeMap<>();
         tradingDays.forEach(date -> lastDays.put(YearMonth.from(date), date));
-        dateByDate.collect(held, Dataset.LISTED_STOCK, lastDays.values(), client::fetchListedStocks, (date, rows) -> {
-            List<Listing> listings = rows.stream().filter(stock -> stock.market() != Market.KONEX)
-                    .map(stock -> new Listing(stock.code(), stock.isin(), stock.name(), stock.market().name(),
-                            stock.corporationName())).toList();
-            listedStocks.save(date, listings);
-            return listings.size();
+        return dateByDate.collect(held, Dataset.LISTED_STOCK, lastDays.values(), client::fetchListedStocks,
+                (date, rows) -> {
+                    List<Listing> listings = rows.stream().filter(stock -> stock.market() != Market.KONEX)
+                            .map(stock -> new Listing(stock.code(), stock.isin(), stock.name(), stock.market().name(),
+                                    stock.corporationName())).toList();
+                    listedStocks.save(date, listings);
+                    return listings.size();
+                });
+    }
+
+    private List<String> collectStockQuotes(CollectionLock.Held held, SortedSet<LocalDate> tradingDays) {
+        return dateByDate.collect(held, Dataset.STOCK_QUOTE, tradingDays, client::fetchStockQuotes, (date, rows) -> {
+            List<StockQuote> quotes = rows.stream().filter(quote -> quote.market() != Market.KONEX).toList();
+            quotedStocks.save(date, quotes.stream()
+                    .map(q -> new Quoted(q.code(), q.isin(), q.name(), q.market().name())).toList());
+            dailyPrices.save(date, quotes.stream()
+                    .map(q -> new SaveDailyPrices.Quote(q.code(), q.market().name(), q.openPrice(), q.highPrice(),
+                            q.lowPrice(), q.closePrice(), q.priceChange(), q.volume(), q.tradingValue(),
+                            q.listedShares(), q.marketCap())).toList());
+            return quotes.size();
         });
     }
 }

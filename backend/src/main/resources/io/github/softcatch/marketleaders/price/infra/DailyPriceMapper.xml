@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.price.infra.DailyPriceMapper">
+
+    <insert id="saveAll">
+        INSERT INTO daily_price (stock_code, trade_date, market, open_price, high_price, low_price, close_price,
+            price_change, volume, trading_value, listed_shares, market_cap)
+        VALUES
+        <foreach collection="prices" item="price" separator=",">
+            (#{price.code}, #{price.tradeDate}, #{price.market}, #{price.openPrice,jdbcType=NUMERIC},
+            #{price.highPrice,jdbcType=NUMERIC}, #{price.lowPrice,jdbcType=NUMERIC}, #{price.closePrice},
+            #{price.priceChange}, #{price.volume}, #{price.tradingValue}, #{price.listedShares}, #{price.marketCap})
+        </foreach>
+        ON CONFLICT (stock_code, trade_date) DO UPDATE
+        SET market = EXCLUDED.market,
+            open_price = EXCLUDED.open_price,
+            high_price = EXCLUDED.high_price,
+            low_price = EXCLUDED.low_price,
+            close_price = EXCLUDED.close_price,
+            price_change = EXCLUDED.price_change,
+            volume = EXCLUDED.volume,
+            trading_value = EXCLUDED.trading_value,
+            listed_shares = EXCLUDED.listed_shares,
+            market_cap = EXCLUDED.market_cap
+    </insert>
+</mapper>

@@ -29,6 +29,11 @@ public enum StockType {
         return fundName && !NOT_FUND_CODES.contains(stockCode) ? FUND : COMMON;
     }
 
+    /** 목록에 없어 법인명을 모르는 종목. 목록에 나오면 {@link #classify}로 다시 정한다. */
+    public static StockType classifyUnlisted(String stockCode) {
+        return stockCode.endsWith("0") ? UNKNOWN : PREFERRED;
+    }
+
     /** 법인명과 관계없이 펀드로 적어 둔 종목. */
     public static boolean isListedFund(String stockCode) {
         return FUND_CODES.contains(stockCode);

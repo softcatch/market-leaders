@@ -2,7 +2,7 @@
 
 코스피와 코스닥의 주도주를 찾는 모니터링 서비스입니다. 개별 종목 차트, 산업군별 차트, 상대강도(RS), 52주 신고가를 한곳에서 봅니다.
 
-> 현재 단계: 프로젝트 생성. 백엔드는 실행되고 상태 확인만 됩니다. 시세와 지표 기능은 아직 없습니다.
+> 현재 단계: 데이터 수집. 지수, 종목 목록, 일별 시세를 명령으로 받아 DB에 저장합니다. 지표, 조회 API, 화면은 아직 없습니다.
 
 ## 개발 방식
 
@@ -39,6 +39,34 @@ cd backend
 ```shell
 curl http://localhost:8080/actuator/health
 ```
+
+## 데이터 수집
+
+환경 변수 `DATA_GO_KR_KEY`(공공데이터포털의 일반 인증키, Decoding)와 `POSTGRES_PASSWORD`가 필요합니다. 둘 다 `.env`에 적습니다. DB를 띄운 뒤 저장소 루트에서 실행합니다. 시작일과 종료일을 모두 포함합니다.
+
+```shell
+set -a; . ./.env; set +a
+./backend/gradlew -p backend bootRun --args='--spring.profiles.active=collect --from=2026-01-05 --to=2026-01-09'
+```
+
+- 지수, 종목 목록, 거래일별 시세 순서로 받습니다. 종목 목록은 월말이 아니라 실행 기간의 달마다 마지막 거래일 것을 받습니다.
+- 중간에 멈추면 같은 명령을 다시 실행합니다. 완료한 날짜의 종목 목록과 시세는 건너뜁니다.
+- 한 번에 하나만 실행합니다. 이미 실행 중이면 새 수집은 시작하지 않고 끝납니다.
+- 받지 못한 날짜가 있으면 끝에 그 날짜를 알리고 실패로 끝납니다.
+
+### 완료한 날짜 다시 받기
+
+그 날짜의 완료 기록을 지우고, `--from`과 `--to`에 그 날짜를 똑같이 넣어 다시 실행합니다. `dataset`은 시세가 `STOCK_QUOTE`, 종목 목록이 `LISTED_STOCK`입니다.
+
+```shell
+docker compose exec -T postgres psql -U market_leaders -d market_leaders \
+  -c "DELETE FROM collection_log WHERE dataset = 'STOCK_QUOTE' AND base_date = '2026-01-05'"
+./backend/gradlew -p backend bootRun --args='--spring.profiles.active=collect --from=2026-01-05 --to=2026-01-05'
+```
+
+- 하루만 실행하면 그날이 그 달의 마지막 거래일이 되므로, 받은 적이 없는 그날의 종목 목록도 함께 받습니다.
+- 같은 종목의 시세는 새 값으로 덮어씁니다. 새 응답에서 빠진 종목의 옛 시세는 지워지지 않습니다.
+- 더 나중 목록에서 확인한 종목의 정보는 옛 목록을 다시 받아도 바뀌지 않습니다.
 
 ## 기술 스택
 
