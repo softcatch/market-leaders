@@ -176,6 +176,32 @@ class CollectStockQuotesTest {
         assertThat(completed()).containsExactly(MON, TUE, WED);
     }
 
+    @Test
+    void 하루치가_모두_코넥스면_저장할_것이_없어도_완료로_기록한다() {
+        api.stockQuotes = date -> List.of(quote(date, "000060", "코넥스", Market.KONEX));
+
+        collect.run(MON, MON);
+
+        assertThat(pricedDates()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT received_count || ' ' || saved_count FROM collection_log"
+                + " WHERE dataset = 'STOCK_QUOTE'", String.class)).isEqualTo("1 0");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"000010", "900010"}) // 목록에 있는 종목과 없는 종목
+    void 한_응답에_같은_종목이_두_번_오면_그_날짜를_저장하지_않고_멈춘다(String code) {
+        api.listed = date -> List.of(listed(date, "000010", "가짜종목", Market.KOSPI, "가짜전자 주식회사"));
+        api.stockQuotes = date -> List.of(quote(date, code, "가짜종목", Market.KOSPI),
+                quote(date, code, "가짜종목", Market.KOSPI));
+
+        assertThatThrownBy(() -> collect.run(MON, TUE)).hasStackTraceContaining("a second time");
+
+        assertThat(api.stockQuoteCalls).containsExactly(MON);
+        assertThat(pricedDates()).isEmpty();
+        assertThat(completed()).isEmpty();
+        assertThat(stocks()).hasSize(1);
+    }
+
     // ---- 이어받기와 실패
 
     @ParameterizedTest
