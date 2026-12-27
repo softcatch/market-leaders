@@ -148,6 +148,29 @@ class CollectMissingStocksTest {
         assertThat(stocks()).contains("000110 목록2025-12-29 COMMON 2025-12-29");
     }
 
+    @Test
+    void 월말_목록이_실패한_날이_마지막_시세_날짜여도_한_번만_부르고_한_번만_알리며_다음_실행이_다른_기간이어도_받는다() {
+        traded.put("000110", List.of(DEC_30));
+        var listed = api.listed;
+        api.listed = date -> {
+            if (date.equals(DEC_30)) {
+                throw new IncompleteDataException("가짜 건수 다름");
+            }
+            return listed.apply(date);
+        };
+
+        assertThatThrownBy(() -> collect.run(DEC_29, WED)).isInstanceOf(IncompleteDataException.class)
+                .hasMessage("완료하지 못한 날짜: LISTED_STOCK 2025-12-30 (가짜 건수 다름)");
+        assertThat(api.listedCalls).containsExactly(DEC_30, WED, DEC_29, TUE);
+        assertThat(stocks()).contains("000110 시세이름 UNKNOWN");
+
+        api.listedCalls.clear();
+        api.listed = listed;
+        collect.run(FRI, FRI);
+        assertThat(api.listedCalls).containsExactly(FRI, DEC_30);
+        assertThat(stocks()).contains("000110 목록2025-12-30 COMMON 2025-12-30");
+    }
+
     private Stream<String> tradedOn(LocalDate date) {
         return Stream.concat(Stream.of("000010"),
                 traded.keySet().stream().filter(code -> traded.get(code).contains(date)));

@@ -3,10 +3,14 @@ package io.github.softcatch.marketleaders;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.softcatch.marketleaders.stock.application.FindServiceStocks;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
+import org.mybatis.spring.SqlSessionFactoryBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,5 +58,34 @@ class FindServiceStocksTest {
 
         assertThat(jdbc.queryForList("SELECT * FROM stock ORDER BY stock_code")).isEqualTo(stocks);
         assertThat(jdbc.queryForList("SELECT * FROM daily_price ORDER BY stock_code")).isEqualTo(prices);
+    }
+
+    /** 다른 기능의 Mapper가 StockMapper보다 먼저 읽혀도 시작돼야 한다. NOT으로 조각 전체가 괄호로 묶였는지도 본다. */
+    @Test
+    void 다른_namespace의_Mapper에서도_서비스_대상_조각을_쓸_수_있다(@Autowired DataSource dataSource) throws Exception {
+        jdbc.execute("""
+                INSERT INTO stock (stock_code, isin_code, name, market, stock_type) VALUES
+                    ('000010', 'KR0000000010', '일반',         'KOSPI',  'COMMON'),
+                    ('000040', 'KR0000000130', '스팩',         'KOSDAQ', 'SPAC'),
+                    ('950010', 'KR0000000090', '보통주인 950', 'KOSDAQ', 'COMMON')
+                """);
+        var other = new ByteArrayResource("""
+                <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+                <mapper namespace="other">
+                    <select id="codes" resultType="string">
+                        SELECT stock_code FROM stock WHERE NOT
+                        <include refid="io.github.softcatch.marketleaders.stock.infra.StockMapper.serviceStock"/>
+                        ORDER BY stock_code
+                    </select>
+                </mapper>
+                """.getBytes());
+        var factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setMapperLocations(other,
+                new ClassPathResource("io/github/softcatch/marketleaders/stock/infra/StockMapper.xml"));
+
+        try (var session = factory.getObject().openSession()) {
+            assertThat(session.<String>selectList("other.codes")).containsExactly("000040", "950010");
+        }
     }
 }
