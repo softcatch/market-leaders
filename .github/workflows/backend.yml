@@ -75,3 +75,24 @@ jobs:
           docker run --rm -v "$PWD:/backend:ro"
           ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e
           scan source --lockfile /backend/gradle.lockfile
+
+      # 이미지는 검사만 하고 레지스트리에 올리지 않는다.
+      - name: Build image
+        run: |
+          docker build -t market-leaders-backend .
+          docker save market-leaders-backend -o "$RUNNER_TEMP/image.tar"
+
+      # 수정 버전이 있는 취약점이면 심각도와 관계없이 실패한다.
+      # osv-scanner는 이미지에 없는 테스트 의존성을, grype는 JRE와 OS 패키지를 찾으므로 두 검사 모두 필요하다.
+      # grype의 --fail-on은 심각도가 아직 없는 취약점과 패키지를 읽지 못한 이미지를 통과시켜서 결과를 jq로 확인한다.
+      - name: Scan image vulnerabilities (grype v0.124.0)
+        run: |
+          docker run --rm -e GRYPE_CHECK_FOR_APP_UPDATE=false -v "$RUNNER_TEMP/image.tar:/image.tar:ro" \
+            anchore/grype@sha256:4a04a5aa499cf7b31034a7a64adc098d642ab35b76535db878503dfacf8e9a77 \
+            docker-archive:/image.tar --only-fixed \
+            -o table=/dev/stderr -o cyclonedx-json > "$RUNNER_TEMP/image-scan.json"
+          jq -e '
+            (.vulnerabilities // []) == [] and
+            ["alpine", "openjdk", "spring-boot", "pkg:apk"] -
+              [.components[]? | .name, (.purl // "" | split("/")[0])] == []
+          ' "$RUNNER_TEMP/image-scan.json"

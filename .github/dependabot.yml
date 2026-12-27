@@ -13,6 +13,19 @@ updates:
       backend-minor-patch:
         update-types: [minor, patch]
 
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore(backend)
+    ignore:
+      # Java 21을 쓰기로 정했으므로 메이저 버전은 올리지 않는다.
+      - dependency-name: eclipse-temurin
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: npm
     directory: /frontend
     schedule:
