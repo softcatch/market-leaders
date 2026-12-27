@@ -16,4 +16,7 @@ public interface StockStore {
 
     /** listedOn 목록을 저장해도 새로 펀드가 되지 않는 종목코드. 이미 펀드이거나 더 나중 목록에서 확인했다. */
     Set<String> findFundOrNewerCodes(LocalDate listedOn);
+
+    /** 서비스 대상 종목코드. 상장폐지된 종목도 들어 있다. */
+    Set<String> findServiceCodes();
 }
