@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.softcatch.marketleaders.collector.application.CollectMarketData;
@@ -16,6 +20,8 @@ import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
+import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
+import io.github.softcatch.marketleaders.stock.application.FindMissingStocks;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -54,6 +60,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 지수 수집과 잠금을 실제 PostgreSQL로 확인한다. 기본 시간대는 GMT, 지금은 한국의 1월 10일 토요일 0시 30분이다. */
@@ -79,6 +86,10 @@ class CollectMarketDataTest {
     private HikariDataSource pool;
     @Autowired
     private ApplicationContext context;
+    @MockitoSpyBean
+    private RefreshPriceAdjustments adjustments;
+    @MockitoSpyBean
+    private FindMissingStocks missingStocks;
 
     @BeforeAll
     static void 기본_시간대를_GMT로_바꾼다() { // 앱이 뜨기 전에 실행된다.
@@ -98,7 +109,7 @@ class CollectMarketDataTest {
     /** 성공, 실패, 거절 어느 쪽으로 끝나도 잠금과 빌린 연결이 남지 않아야 한다. */
     @AfterEach
     void 잠금과_연결이_남지_않는다() {
-        jdbc.execute("TRUNCATE market_index_daily, collection_log, stock CASCADE");
+        jdbc.execute("TRUNCATE market_index_daily, collection_log, price_adjustment, stock CASCADE");
         assertThat(advisoryLocks()).isZero();
         assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
     }
@@ -277,6 +288,83 @@ class CollectMarketDataTest {
         assertThat(rows()).hasSize(10);
     }
 
+    // ---- 수정계수. 가짜 시세는 날마다 종가 1050, 전일대비 -15라서 첫날 말고는 모두 기준가 1065인 사건이다.
+
+    @Test
+    void 모든_자료를_받은_뒤_같은_잠금과_한_트랜잭션에서_수정계수를_계산한다() {
+        // 목록에 없는 종목이 있어 시세 뒤에 1월 5일 목록을 한 번 더 받는다.
+        api.stockQuotes = date -> date.equals(MONDAY)
+                ? List.of(FakeClient.quote(date, "000010", "가짜종목", Market.KOSPI),
+                        FakeClient.quote(date, "000020", "목록에 없음", Market.KOSPI))
+                : List.of(FakeClient.quote(date, "000010", "가짜종목", Market.KOSPI));
+        doAnswer(invocation -> {
+            assertThat(api.stockQuoteCalls).hasSize(5);
+            assertThat(api.listedCalls).containsExactly(FRIDAY, MONDAY);
+            assertThat(advisoryLocks()).isEqualTo(1);
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(failureInOtherThread(MONDAY, FRIDAY)).isInstanceOf(CollectionAlreadyRunningException.class);
+            return invocation.callRealMethod();
+        }).when(adjustments).refresh();
+
+        collect.run(MONDAY, FRIDAY);
+
+        verify(adjustments).refresh(); // 거절된 실행은 부르지 않는다.
+        assertThat(api.listedCalls).hasSize(2);
+        assertThat(adjustmentRows()).containsExactly("000010 2026-01-06 1065 1050", "000010 2026-01-07 1065 1050",
+                "000010 2026-01-08 1065 1050", "000010 2026-01-09 1065 1050");
+    }
+
+    @Test
+    void 받지_못한_날짜가_있으면_수정계수를_계산하지_않고_저장된_사건을_그대로_둔다() {
+        collect.run(MONDAY, FRIDAY.minusDays(1));
+        List<String> before = adjustmentRows();
+        assertThat(before).hasSize(3);
+        clearInvocations(adjustments);
+        jdbc.update("UPDATE daily_price SET price_change = 0"); // 다시 계산하면 사건이 모두 없어진다.
+        api.stockQuotes = date -> List.of();
+
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).isInstanceOf(IncompleteDataException.class);
+
+        verify(adjustments, never()).refresh();
+        assertThat(adjustmentRows()).isEqualTo(before);
+    }
+
+    @Test
+    void 수정계수_저장에_실패하면_이전_사건과_원본_시세가_남고_다음_실행은_된다() {
+        collect.run(MONDAY, FRIDAY);
+        List<String> before = adjustmentRows();
+        assertThat(before).hasSize(4);
+        jdbc.update("UPDATE daily_price SET price_change = 0 WHERE trade_date = ?", FRIDAY);
+        var prices = jdbc.queryForList("SELECT * FROM daily_price ORDER BY trade_date");
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            assertThat(adjustmentRows()).hasSize(3); // 같은 트랜잭션에서는 바뀐 것이 보인다.
+            throw new IllegalStateException("가짜 저장 오류");
+        }).doCallRealMethod().when(adjustments).refresh();
+
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).hasMessage("가짜 저장 오류");
+
+        assertThat(adjustmentRows()).isEqualTo(before);
+        assertThat(jdbc.queryForList("SELECT * FROM daily_price ORDER BY trade_date")).isEqualTo(prices);
+
+        collect.run(MONDAY, FRIDAY);
+        assertThat(adjustmentRows()).isEqualTo(before.subList(0, 3));
+    }
+
+    @Test
+    void 자료를_모두_저장한_뒤_잠금을_잃으면_수정계수를_계산하지_않는다() {
+        doAnswer(invocation -> { // 시세를 저장한 뒤에 불린다.
+            jdbc.queryForList("SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype = 'advisory'");
+            return invocation.callRealMethod();
+        }).when(missingStocks).lastTradeDates();
+
+        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).isInstanceOf(CollectionLockLostException.class);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM daily_price", int.class)).isEqualTo(5);
+        verify(adjustments, never()).refresh();
+        assertThat(adjustmentRows()).isEmpty();
+    }
+
     // ---- 명령
 
     @Test
@@ -347,6 +435,11 @@ class CollectMarketDataTest {
     private List<String> rows() {
         return jdbc.queryForList("SELECT concat_ws(' ', index_code, trade_date, close_value) FROM market_index_daily"
                 + " ORDER BY index_code, trade_date", String.class);
+    }
+
+    private List<String> adjustmentRows() {
+        return jdbc.queryForList("SELECT concat_ws(' ', stock_code, trade_date, trim_scale(base_price),"
+                + " trim_scale(prev_close)) FROM price_adjustment ORDER BY stock_code, trade_date", String.class);
     }
 
     private static String noDataLogs(CapturedOutput output) {
