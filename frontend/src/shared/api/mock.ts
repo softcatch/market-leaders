@@ -61,10 +61,10 @@ const stocks: Stock[] = [
     lowPrice: 4690, highPrice: 4780, low52w: 3900, high52w: 6200, highGapPct: 23.71,
     volume: 58000, tradingValue: 274000000, marketCap: 61500000000, isNewHigh: false,
   },
-  // 거래정지일: 저가, 고가, 거래량 배율이 없다
+  // 거래정지일: 저가, 고가가 없고 거래량 배율은 0이다
   {
     code: 'T00415', name: '고요상사', market: 'KOSPI', sector: null,
-    closePrice: 12000, changeRate: 0, priceChange: 0, rs: 23, volumeRatio: null,
+    closePrice: 12000, changeRate: 0, priceChange: 0, rs: 23, volumeRatio: 0,
     lowPrice: null, highPrice: null, low52w: 11200, high52w: 19800, highGapPct: 39.39,
     volume: 0, tradingValue: 0, marketCap: 144000000000, isNewHigh: false,
   },
@@ -249,7 +249,9 @@ function candles(stock: Stock, params: URLSearchParams): Candles {
 function dayCandle(stock: Stock, date: string, i: number): Candle {
   // 거래정지 봉: 기준일에 멈춘 종목의 마지막 날과, 모든 종목의 뒤에서 30번째 날
   const halted = i === dates.length - 30 || (i === dates.length - 1 && stock.volume === 0)
-  const closePrice = Math.round(wave(stock.closePrice, halted ? i - 1 : i))
+  // 거래정지 봉은 직전 종가를 유지한다. 기준일에 멈춘 종목은 하루 당겨 직전 거래일부터 기준일 종가가 되게 한다
+  const shift = stock.volume === 0 ? 1 : 0
+  const closePrice = Math.round(wave(stock.closePrice, (halted ? i - 1 : i) + shift))
   if (halted) {
     return { date, openPrice: null, highPrice: null, lowPrice: null, closePrice, volume: 0, highDate: null, lowDate: null }
   }
