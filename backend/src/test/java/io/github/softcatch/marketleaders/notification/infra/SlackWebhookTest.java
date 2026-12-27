@@ -71,6 +71,8 @@ class SlackWebhookTest {
     void startServer() throws IOException {
         // 가짜 서버가 받은 주소를 스스로 DEBUG로 남긴다. 우리 코드의 로그만 검사하도록 끈다.
         ((Logger) LoggerFactory.getLogger("com.sun.net.httpserver")).setLevel(Level.OFF);
+        // 운영에서 DEBUG를 켜도 주소가 남지 않아야 하므로 알림 코드의 로그는 모든 단계를 검사한다.
+        ((Logger) LoggerFactory.getLogger("io.github.softcatch.marketleaders.notification")).setLevel(Level.ALL);
         server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setExecutor(executor);
         server.createContext("/", exchange -> {
@@ -195,7 +197,7 @@ class SlackWebhookTest {
         operator(new SlackWebhook(blank)).send("문구");
 
         assertThat(requests).isEmpty();
-        assertThat(output.getAll()).containsPattern(VISIBLE_LOG);
+        assertThat(output.getAll()).containsPattern(VISIBLE_LOG).doesNotContainPattern(FAILURE_LOG);
     }
 
     @Test
