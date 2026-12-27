@@ -188,11 +188,15 @@ class DataGoKrClientTest {
                 // 코드만 빼면 정상인 0건 응답이다.
                 Failure.stopped("숫자가 아닌 코드", status(200, emptyWithCode("ERROR"))),
                 Failure.stopped("빈 코드", status(200, emptyWithCode(""))),
+                Failure.stopped("00-ERR", status(200, emptyWithCode("00-ERR"))),
+                Failure.stopped("코드 항목 없음", status(200, "{\"response\":{\"body\":{\"totalCount\":0}}}")),
                 Failure.stopped("HTTP 401", status(401, ECHO)),
                 Failure.stopped("HTTP 429", status(429, ECHO)),
 
-                Failure.incomplete("깨진 JSON", status(200, "{\"response\": " + ECHO)),
-                Failure.incomplete("형식이 다른 JSON", status(200, "{\"other\":\"" + ECHO + "\"}")),
+                // 응답 코드는 정상이고 본문만 잘못됐다.
+                Failure.incomplete("깨진 JSON", status(200, "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"body\": " + ECHO)),
+                Failure.incomplete("형식이 다른 JSON",
+                        status(200, "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"other\":\"" + ECHO + "\"}}")),
                 Failure.incomplete("받은 건수가 적음", items(2, quote("000010", "KOSPI", "1000", "50", "1"))),
                 Failure.incomplete("받은 건수가 많음", items(0, quote("000010", "KOSPI", "1000", "50", "1"))),
                 Failure.incomplete("숫자가 아닌 값", items(1, quote("000010", "KOSPI", ECHO, "50", "1"))),
@@ -237,7 +241,7 @@ class DataGoKrClientTest {
 
     // 상한은 16MB. 실제 하루치와 지수 전체 기간 응답은 약 1MB다.
     private static final String EMPTY_WITH_ECHO =
-            "{\"echo\":\"" + ECHO + "\",\"response\":{\"body\":{\"totalCount\":0}}}";
+            "{\"echo\":\"" + ECHO + "\",\"response\":{\"header\":{\"resultCode\":\"00\"},\"body\":{\"totalCount\":0}}}";
 
     private static DataGoKrClient patientClient(FakeDataGoKr server) { // 큰 응답이 시간 초과로 끊기지 않게 한다.
         return new DataGoKrClient(server.url(), KEY, Duration.ofMillis(1), Duration.ofMillis(20),
