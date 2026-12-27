@@ -50,6 +50,17 @@
         SELECT stock_code FROM stock WHERE stock_type = 'FUND' OR last_listed_on > #{listedOn}
     </select>
 
+    <!-- daily_price 전체를 훑지 않도록 종목마다 기본 키로 마지막 날짜 하나만 찾는다. -->
+    <select id="findMissingLastTradeDates" resultType="java.time.LocalDate">
+        SELECT DISTINCT last_price.trade_date
+        FROM stock
+        CROSS JOIN LATERAL (SELECT trade_date FROM daily_price
+                            WHERE daily_price.stock_code = stock.stock_code
+                            ORDER BY trade_date DESC LIMIT 1) last_price
+        WHERE stock.last_listed_on IS NULL AND stock.stock_type = 'UNKNOWN' AND <include refid="notForeignCompany"/>
+        ORDER BY last_price.trade_date
+    </select>
+
     <select id="findServiceCodes" resultType="string">
         SELECT stock_code FROM stock WHERE <include refid="serviceStock"/>
     </select>

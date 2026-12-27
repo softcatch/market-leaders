@@ -6,6 +6,7 @@ import static java.util.stream.Collectors.partitioningBy;
 import static java.util.stream.Collectors.toSet;
 
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
+import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
@@ -14,6 +15,7 @@ import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
+import io.github.softcatch.marketleaders.stock.application.FindMissingStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks.Listing;
 import io.github.softcatch.marketleaders.stock.application.SaveQuotedStocks;
@@ -23,6 +25,7 @@ import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -45,23 +48,28 @@ public class CollectMarketData {
     private final CollectionLock lock;
     private final TransactionTemplate transaction;
     private final Clock clock;
+    private final CollectionLog completed;
     private final DateByDateCollector dateByDate;
     private final SaveListedStocks listedStocks;
     private final SaveQuotedStocks quotedStocks;
     private final SaveDailyPrices dailyPrices;
+    private final FindMissingStocks missingStocks;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
-            TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
-            SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices) {
+            TransactionTemplate transaction, Clock clock, CollectionLog completed, DateByDateCollector dateByDate,
+            SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
+            FindMissingStocks missingStocks) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
         this.transaction = transaction;
         this.clock = clock;
+        this.completed = completed;
         this.dateByDate = dateByDate;
         this.listedStocks = listedStocks;
         this.quotedStocks = quotedStocks;
         this.dailyPrices = dailyPrices;
+        this.missingStocks = missingStocks;
     }
 
     /** from과 to를 모두 포함한다. */
@@ -73,8 +81,10 @@ public class CollectMarketData {
         }
         try (var held = lock.acquire()) {
             SortedSet<LocalDate> tradingDays = collectIndexes(held, from, to);
-            List<String> failures = new ArrayList<>(collectListedStocks(held, tradingDays));
+            Collection<LocalDate> monthEnds = lastDaysOfMonths(tradingDays);
+            List<String> failures = new ArrayList<>(collectListedStocks(held, monthEnds));
             failures.addAll(collectStockQuotes(held, tradingDays));
+            failures.addAll(collectMissingStocks(held, monthEnds));
             if (!failures.isEmpty()) {
                 throw new IncompleteDataException("완료하지 못한 날짜: " + String.join(", ", failures));
             }
@@ -124,10 +134,29 @@ public class CollectMarketData {
     }
 
     /** 상장폐지된 종목의 종류도 알 수 있게 달마다 마지막 거래일의 목록을 받는다. */
-    private List<String> collectListedStocks(CollectionLock.Held held, SortedSet<LocalDate> tradingDays) {
+    private static Collection<LocalDate> lastDaysOfMonths(SortedSet<LocalDate> tradingDays) {
         Map<YearMonth, LocalDate> lastDays = new TreeMap<>();
         tradingDays.forEach(date -> lastDays.put(YearMonth.from(date), date));
-        return dateByDate.collect(held, Dataset.LISTED_STOCK, lastDays.values(), client::fetchListedStocks,
+        return lastDays.values();
+    }
+
+    /**
+     * 월말 목록에 없던 종목을 마지막 시세 날짜의 목록에서 찾는다. 앞선 실행이 멈췄어도 이어지도록 기간과 관계없이 DB에서 고른다.
+     *
+     * @param tried 이번 실행에서 이미 부른 목록 날짜. 실패한 날짜도 다음 실행에서 다시 받는다
+     */
+    private List<String> collectMissingStocks(CollectionLock.Held held, Collection<LocalDate> tried) {
+        Set<LocalDate> done = completed.findCompletedDates(Dataset.LISTED_STOCK);
+        List<LocalDate> dates = missingStocks.lastTradeDates().stream()
+                .filter(date -> !done.contains(date) && !tried.contains(date)).toList();
+        if (!dates.isEmpty()) {
+            log.info("목록에 없던 종목의 추가 조회 대상 날짜: {}일", dates.size());
+        }
+        return collectListedStocks(held, dates);
+    }
+
+    private List<String> collectListedStocks(CollectionLock.Held held, Collection<LocalDate> dates) {
+        return dateByDate.collect(held, Dataset.LISTED_STOCK, dates, client::fetchListedStocks,
                 (date, rows) -> {
                     List<Listing> listings = rows.stream().filter(stock -> stock.market() != Market.KONEX)
                             .map(stock -> new Listing(stock.code(), stock.isin(), stock.name(), stock.market().name(),
