@@ -46,8 +46,14 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      # 심각도와 관계없이, 개발 의존성까지 포함해 알려진 취약점이 있으면 실패한다.
+      # 알려진 악성 패키지가 아래 단계에서 실행되기 전에 검사한다.
+      - name: Audit dependencies
+        run: npm audit --audit-level=info
+
+      # oxlint는 경고만 있으면 성공으로 끝나므로 경고도 실패로 처리한다.
       - name: Lint
-        run: npm run lint
+        run: npm run lint -- --deny-warnings
 
       - name: Typecheck
         run: npm run typecheck
@@ -57,7 +63,3 @@ jobs:
 
       - name: Build
         run: npm run build
-
-      # 심각도와 관계없이, 개발 의존성까지 포함해 알려진 취약점이 있으면 실패한다.
-      - name: Audit dependencies
-        run: npm audit --audit-level=info
