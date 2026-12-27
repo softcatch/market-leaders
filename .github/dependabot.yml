@@ -16,6 +16,9 @@ updates:
       # Spring Boot는 4.1로 정했으므로 4.1.x 패치만 받는다. 4.2 이상은 직접 판단해 올린다.
       - dependency-name: org.springframework.boot
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # MyBatis는 스타터가 공식으로 쓰는 3.5.x의 패치만 받는다. 스타터가 3.6을 쓰면 그때 올린다.
+      - dependency-name: org.mybatis:mybatis
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /backend
