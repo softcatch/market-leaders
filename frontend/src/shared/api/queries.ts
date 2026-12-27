@@ -11,6 +11,7 @@ import type {
   SectorSeries,
   StockDetail,
   StockList,
+  StockSort,
   TradingDates,
 } from './types.ts'
 
@@ -37,7 +38,8 @@ export const stocksQuery = (params: {
   minRs?: number
   newHigh?: boolean
   codes?: string[]
-  sort?: 'rs' | 'changeRate' | 'tradingValue' | 'volume' | 'volumeRatio' | 'marketCap' | 'market'
+  sort?: StockSort
+  dir?: 'asc' | 'desc'
   page?: number
   date?: string
 }) => query<StockList>('/api/stocks', params)

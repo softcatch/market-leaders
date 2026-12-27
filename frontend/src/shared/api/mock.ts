@@ -14,10 +14,12 @@ import type {
   StockDetail,
   StockList,
   StockListItem,
+  StockSort,
   TradingDates,
 } from './types.ts'
 
-type Stock = StockListItem & StockDetail & { highGapPct: number }
+// listedOn이 없으면 가짜 거래일 첫날보다 먼저 상장했다
+type Stock = StockListItem & StockDetail & { highGapPct: number; listedOn?: string }
 type Sector = SectorListItem & Omit<SectorDetail, 'rankedCount' | 'categoryName'> & { categoryId: number }
 
 const DAY = 86_400_000
@@ -74,6 +76,15 @@ const stocks: Stock[] = [
     closePrice: 8150, changeRate: -1.21, priceChange: -100, rs: null, volumeRatio: 0.8,
     lowPrice: 8090, highPrice: 8300, low52w: 7020, high52w: 13400, highGapPct: 39.18,
     volume: 96000, tradingValue: 785280000, marketCap: 97800000000, isNewHigh: null,
+    listedOn: '2026-03-03',
+  },
+  // 앞선 거래일이 20일보다 적어 거래량 배율도 없다. 달빛중공업보다 시가총액이 커서 '달빛' 검색 순서를 확인할 수 있다
+  {
+    code: 'T00500', name: '새달빛에너지', market: 'KOSPI', sector: null,
+    closePrice: 40000, changeRate: 0.76, priceChange: 300, rs: null, volumeRatio: null,
+    lowPrice: 39204, highPrice: 40400, low52w: 35884, high52w: 40498, highGapPct: 1.23,
+    volume: 190000, tradingValue: 7600000000, marketCap: 3200000000000, isNewHigh: null,
+    listedOn: '2026-12-07',
   },
 ]
 
@@ -178,12 +189,26 @@ function leaders(params: URLSearchParams): Leaders {
   }
 }
 
+const sortValue = (s: Stock, sort: StockSort) => (sort === 'sector' ? (s.sector?.name ?? null) : s[sort])
+
+// 값이 없으면 방향과 관계없이 맨 뒤
+function compare(a: string | number | null, b: string | number | null, dir: string) {
+  if (a === b) return 0
+  if (a === null) return 1
+  if (b === null) return -1
+  const order = typeof a === 'string' ? a.localeCompare(String(b), 'ko') : a - Number(b)
+  return dir === 'asc' ? order : -order
+}
+
 function stockList(params: URLSearchParams): StockList {
   const query = params.get('query') ?? ''
   const sectorId = params.get('sectorId')
   const minRs = params.get('minRs')
   const codes = params.get('codes')?.split(',')
-  const sort = (params.get('sort') || 'rs') as 'rs'
+  const sort = (params.get('sort') || 'rs') as StockSort
+  const dir = params.get('dir') || (['name', 'sector', 'market'].includes(sort) ? 'asc' : 'desc')
+  const bySearch = query !== '' && !params.get('sort')
+  const startsWithQuery = (s: Stock) => Number(s.name.startsWith(query))
   const page = Number(params.get('page') || 1)
 
   const found = stocks
@@ -193,13 +218,22 @@ function stockList(params: URLSearchParams): StockList {
     .filter((s) => !minRs || (s.rs !== null && s.rs >= Number(minRs)))
     .filter((s) => params.get('newHigh') !== 'true' || s.isNewHigh)
     .filter((s) => !codes || codes.includes(s.code))
-    // 값이 없는 종목은 맨 뒤. market처럼 숫자가 아닌 값은 순서를 바꾸지 않는다
-    .sort((a, b) => (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity) || 0)
+    .sort(
+      (a, b) =>
+        (bySearch
+          ? startsWithQuery(b) - startsWithQuery(a) || b.marketCap - a.marketCap
+          : compare(sortValue(a, sort), sortValue(b, sort), dir)) ||
+        compare(a.rs, b.rs, 'desc') ||
+        b.marketCap - a.marketCap ||
+        compare(a.code, b.code, 'asc'),
+    )
+  // 관심 종목과 산업군 상세는 페이지를 나누지 않는다
+  const all = codes || sectorId
 
   return {
     totalCount: found.length,
-    totalPages: Math.ceil(found.length / 50),
-    stocks: found.slice((page - 1) * 50, page * 50).map((s) => ({
+    totalPages: all ? Math.min(found.length, 1) : Math.ceil(found.length / 50),
+    stocks: (all ? found : found.slice((page - 1) * 50, page * 50)).map((s) => ({
       ...stockBase(s),
       volume: s.volume,
       tradingValue: s.tradingValue,
@@ -235,7 +269,7 @@ function candles(stock: Stock, params: URLSearchParams): Candles {
 
   const bars = new Map<string, Candle>()
   dates.forEach((date, i) => {
-    if (date > to) return
+    if (date > to || (stock.listedOn && date < stock.listedOn)) return
     const bar = bars.get(keyOf(date))
     bars.set(keyOf(date), bar ? merge(bar, dayCandle(stock, date, i)) : dayCandle(stock, date, i))
   })

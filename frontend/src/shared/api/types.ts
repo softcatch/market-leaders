@@ -29,6 +29,18 @@ export type StockListItem = StockBase & {
 
 export type StockList = { totalCount: number; totalPages: number; stocks: StockListItem[] }
 
+export type StockSort =
+  | 'name'
+  | 'sector'
+  | 'market'
+  | 'closePrice'
+  | 'changeRate'
+  | 'rs'
+  | 'volumeRatio'
+  | 'volume'
+  | 'tradingValue'
+  | 'marketCap'
+
 export type StockDetail = StockBase & {
   priceChange: number
   lowPrice: number | null
