@@ -87,6 +87,12 @@ class NewHighTest {
         assertThat(NewHigh.at(futureHighs, futureCloses, T)).isEqualTo(NewHigh.at(highs, closes, T));
     }
 
+    @Test
+    void 나누어떨어지지_않는_거리도_반올림하지_않고_계산한다() {
+        // (300 - 200) / 300 × 100, 유효숫자 16자리
+        assertThat(at(highs(300, 300), 200).gapPct()).isEqualByComparingTo("33.33333333333333");
+    }
+
     private static NewHigh at(List<BigDecimal> highs, long close) {
         return NewHigh.at(highs, closes(T + 1, close), T).orElseThrow();
     }
