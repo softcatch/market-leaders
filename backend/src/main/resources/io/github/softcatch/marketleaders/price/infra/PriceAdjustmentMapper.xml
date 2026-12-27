@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.price.infra.PriceAdjustmentMapper">
+
+    <!-- 전체 시세에서 다시 찾아 달라진 행만 쓴다. 첫 시세는 prev_close가 NULL이라 빠진다.
+         기준가나 직전 종가가 0 이하인 사건은 거르지 않는다. 테이블의 CHECK에 걸려 전체가 실패한다.
+         OFFSET 0은 기본 키 순서로 440만 행을 하나씩 찾아가지 않고 전체를 읽어 정렬하게 한다. 없으면 두 배 넘게 걸린다. -->
+    <update id="refresh">
+        MERGE INTO price_adjustment saved
+        USING (SELECT stock_code, trade_date, base_price, prev_close
+               FROM (SELECT stock_code, trade_date, close_price - price_change AS base_price,
+                            lag(close_price) OVER (PARTITION BY stock_code ORDER BY trade_date) AS prev_close
+                     FROM (SELECT stock_code, trade_date, close_price, price_change FROM daily_price OFFSET 0) price
+                    ) quote
+               WHERE base_price &lt;> prev_close) found
+        ON saved.stock_code = found.stock_code AND saved.trade_date = found.trade_date
+        WHEN MATCHED AND (saved.base_price, saved.prev_close) &lt;> (found.base_price, found.prev_close) THEN
+            UPDATE SET base_price = found.base_price, prev_close = found.prev_close
+        WHEN NOT MATCHED THEN
+            INSERT (stock_code, trade_date, base_price, prev_close)
+            VALUES (found.stock_code, found.trade_date, found.base_price, found.prev_close)
+        WHEN NOT MATCHED BY SOURCE THEN
+            DELETE
+    </update>
+
+    <!-- 고치지 않은 원본 시세. 열 순서는 DailyPrice의 생성자와 같아야 한다. -->
+    <select id="findPrices" resultType="io.github.softcatch.marketleaders.price.domain.DailyPrice">
+        SELECT stock_code, trade_date, market, open_price, high_price, low_price, close_price, price_change,
+            volume, trading_value, listed_shares, market_cap
+        FROM daily_price
+        WHERE trade_date BETWEEN #{from} AND #{to} AND stock_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+        ORDER BY stock_code, trade_date
+    </select>
+
+    <!-- from 당일까지의 사건은 구간의 가격을 바꾸지 않아 빼고, 기준 날짜 뒤의 사건도 뺀다.
+         뒤에서부터 곱해 나가도록 최근 사건이 먼저 온다. 열 순서는 PriceAdjustment의 생성자와 같아야 한다. -->
+    <select id="findAdjustments" resultType="io.github.softcatch.marketleaders.price.domain.PriceAdjustment">
+        SELECT stock_code, trade_date, base_price, prev_close
+        FROM price_adjustment
+        WHERE trade_date > #{from} AND trade_date &lt;= #{asOf} AND stock_code IN
+        <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+        ORDER BY stock_code, trade_date DESC
+    </select>
+</mapper>
