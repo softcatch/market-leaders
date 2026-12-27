@@ -150,6 +150,7 @@ class CollectMarketDataTest {
         collect.run(MONDAY, FRIDAY);
         List<String> first = rows();
         api.listedCalls.clear();
+        api.stockQuoteCalls.clear();
         api.everyDay("200.25");
         api.remove(Market.KOSPI, MONDAY.plusDays(2));
         api.remove(Market.KOSDAQ, MONDAY.plusDays(2));
@@ -159,6 +160,7 @@ class CollectMarketDataTest {
 
         assertThat(rows()).isEqualTo(first);
         assertThat(api.listedCalls).isEmpty();
+        assertThat(api.stockQuoteCalls).isEmpty();
     }
 
     @Test
@@ -376,9 +378,11 @@ class CollectMarketDataTest {
 
         final List<String> calls = new CopyOnWriteArrayList<>();
         final List<LocalDate> listedCalls = new CopyOnWriteArrayList<>();
+        final List<LocalDate> stockQuoteCalls = new CopyOnWriteArrayList<>();
         volatile Runnable duringCall;
         volatile List<IndexQuote> quotes;
         volatile Function<LocalDate, List<ListedStock>> listed;
+        volatile Function<LocalDate, List<StockQuote>> stockQuotes;
 
         FakeClient() {
             reset();
@@ -387,10 +391,19 @@ class CollectMarketDataTest {
         void reset() {
             calls.clear();
             listedCalls.clear();
+            stockQuoteCalls.clear();
             duringCall = () -> { };
             everyDay("100.5");
             listed = date -> List.of(
                     new ListedStock(date, "000010", "KR7000000000", "가짜종목", Market.KOSPI, "가짜종목 주식회사"));
+            stockQuotes = date -> List.of(quote(date, "000010", "가짜종목", Market.KOSPI));
+        }
+
+        /** 열이 뒤바뀌면 드러나도록 값이 모두 다르다. */
+        static StockQuote quote(LocalDate date, String code, String name, Market market) {
+            return new StockQuote(date, code, "KR7" + code + "000", name, market, new BigDecimal("1010"),
+                    new BigDecimal("1090"), new BigDecimal("970"), new BigDecimal("1050"), new BigDecimal("-15"),
+                    123_456, 9_000_000_001L, 3_000_000_002L, 3_150_000_000_003L);
         }
 
         /** 월요일부터 금요일까지 두 지수가 모두 있다. */
@@ -430,7 +443,9 @@ class CollectMarketDataTest {
 
         @Override
         public List<StockQuote> fetchStockQuotes(LocalDate date) {
-            throw new UnsupportedOperationException();
+            stockQuoteCalls.add(date);
+            called();
+            return stockQuotes.apply(date);
         }
     }
 }

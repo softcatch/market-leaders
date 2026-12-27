@@ -86,7 +86,8 @@ class CollectListedStocksTest {
                 "088980 KR7088980000 가짜펀드1 KOSPI FUND 2025-11-27",
                 "000060 KR7000060000 가짜펀드2 KOSPI FUND 2025-11-27");
         assertThat(jdbc.queryForList("SELECT concat_ws(' ', dataset, base_date, received_count, saved_count,"
-                + " completed_at = timestamptz '2026-01-09 15:30:00Z') FROM collection_log", String.class))
+                + " completed_at = timestamptz '2026-01-09 15:30:00Z') FROM collection_log WHERE dataset = 'LISTED_STOCK'",
+                String.class))
                 .containsExactly("LISTED_STOCK 2025-11-27 9 8 t");
     }
 
@@ -231,6 +232,7 @@ class CollectListedStocksTest {
         assertThatThrownBy(() -> collect.run(START, END)).isInstanceOf(failure);
 
         assertThat(api.listedCalls).containsExactly(NOV_28, DEC_30);
+        assertThat(api.stockQuoteCalls).isEmpty();
         assertThat(completed()).containsExactly(NOV_28);
         assertThat(stocks()).singleElement().asString().startsWith("000110 ");
     }
@@ -248,6 +250,7 @@ class CollectListedStocksTest {
             jdbc.execute("ALTER TABLE " + constraint.split(" ")[0] + " DROP CONSTRAINT fake_failure");
         }
 
+        assertThat(api.stockQuoteCalls).isEmpty();
         assertThat(completed()).contains(NOV_28).doesNotContain(DEC_30);
         assertThat(stocks()).anyMatch(row -> row.startsWith("000110 "))
                 .noneMatch(row -> row.startsWith("000120 ") || row.startsWith("912000 "));
