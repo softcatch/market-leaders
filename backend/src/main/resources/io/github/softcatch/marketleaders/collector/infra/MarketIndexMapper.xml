@@ -11,6 +11,12 @@
         ON CONFLICT (index_code, trade_date) DO UPDATE SET close_value = EXCLUDED.close_value
     </insert>
 
+    <select id="findDates" resultType="java.time.LocalDate">
+        SELECT DISTINCT trade_date FROM market_index_daily
+        WHERE trade_date BETWEEN #{from} AND #{to}
+        ORDER BY trade_date
+    </select>
+
     <select id="findLatestDate" resultType="java.time.LocalDate">
         SELECT max(trade_date) FROM market_index_daily
     </select>

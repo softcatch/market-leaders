@@ -31,8 +31,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import java.util.regex.Pattern;
 import java.util.stream.StreamSupport;
 import org.slf4j.Logger;
@@ -78,6 +78,8 @@ class DataGoKrClient implements MarketDataClient {
     private static final Set<String> STOP_CODES = Set.of("20", "22", "23", "29", "30", "31");
     /** 정수부 20자리, 소수부 10자리까지. 지수 표기는 받지 않는다. */
     private static final Pattern NUMBER = Pattern.compile("-?(?:\\d{1,20}(?:\\.\\d{1,10})?|\\.\\d{1,10})");
+
+    private static final Pattern STOCK_CODE = Pattern.compile("[A-Za-z0-9]{6}");
 
     private final URI baseUrl;
     private final String serviceKey;
@@ -125,35 +127,53 @@ class DataGoKrClient implements MarketDataClient {
                     List<JsonNode> rows = items.stream().filter(item -> text(item, "idxNm").equals(name)
                             && text(item, "idxCsf").equals(market + "시리즈")).toList();
                     // 빠진 날짜가 휴장일로 처리되지 않게, 응답에 있는 날짜마다 정확히 하나인지 본다.
-                    if (!rows.stream().map(DataGoKrClient::date).sorted().toList()
-                            .equals(items.stream().map(DataGoKrClient::date).distinct().sorted().toList())) {
+                    if (!rows.stream().map(item -> date(item, from, to)).sorted().toList()
+                            .equals(items.stream().map(item -> date(item, from, to)).distinct().sorted().toList())) {
                         throw new IncompleteDataException("맞는 지수가 없거나 여러 개인 날짜가 있다");
                     }
-                    return rows;
-                },
-                item -> new IndexQuote(market, date(item), decimal(item, "clpr")));
+                    return rows.stream()
+                            .map(item -> new IndexQuote(market, date(item, from, to), decimal(item, "clpr"))).toList();
+                });
     }
 
     @Override
     public List<ListedStock> fetchListedStocks(LocalDate date) {
-        return fetch("상장종목", "GetKrxListedInfoService_V3/getItemInfo_V3", "basDt=" + date.format(BASIC_ISO_DATE),
-                date, date, items -> items,
-                item -> new ListedStock(date(item), code(item), text(item, "isinCd"), text(item, "itmsNm"),
-                        market(item), text(item, "corpNm")));
+        return fetchStocks("상장종목", "GetKrxListedInfoService_V3/getItemInfo_V3", date,
+                (item, code) -> new ListedStock(date(item, date, date), code, text(item, "isinCd"),
+                        text(item, "itmsNm"), market(item), text(item, "corpNm")));
     }
 
     @Override
     public List<StockQuote> fetchStockQuotes(LocalDate date) {
-        return fetch("주식시세", "GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3",
-                "basDt=" + date.format(BASIC_ISO_DATE), date, date, items -> items,
-                item -> new StockQuote(date(item), code(item), text(item, "isinCd"), text(item, "itmsNm"), market(item),
+        return fetchStocks("주식시세", "GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3", date,
+                (item, code) -> new StockQuote(date(item, date, date), code, text(item, "isinCd"),
+                        text(item, "itmsNm"), market(item),
                         decimal(item, "mkp"), decimal(item, "hipr"), decimal(item, "lopr"), decimal(item, "clpr"),
                         decimal(item, "vs"), number(item, "trqu"), number(item, "trPrc"), number(item, "lstgStCnt"),
                         number(item, "mrktTotAmt")));
     }
 
+    /** 하루치 전 종목. 읽지 못한 행은 종목코드와 항목 이름만 알린다. */
+    private <T> List<T> fetchStocks(String name, String path, LocalDate date,
+            BiFunction<JsonNode, String, T> toDomain) {
+        String query = "basDt=" + date.format(BASIC_ISO_DATE);
+        return fetch(name, path, query, date, date, items -> items.stream().map(item -> {
+            String code = optionalText(item, "srtnCd").replaceFirst("^A(?=.{6}$)", "");
+            boolean valid = STOCK_CODE.matcher(code).matches();
+            try {
+                T row = toDomain.apply(item, code);
+                if (!valid) {
+                    throw unreadable("srtnCd");
+                }
+                return row;
+            } catch (IncompleteDataException e) {
+                throw new IncompleteDataException("종목 " + (valid ? code : "모름") + ": " + e.getMessage());
+            }
+        }).toList());
+    }
+
     private <T> List<T> fetch(String name, String path, String query, LocalDate from, LocalDate to,
-            UnaryOperator<List<JsonNode>> select, Function<JsonNode, T> toDomain) {
+            Function<List<JsonNode>, List<T>> toDomain) {
         String label = name + " " + from + (from.equals(to) ? "" : "~" + to);
         if (serviceKey == null || serviceKey.isBlank()) {
             throw new MarketDataUnavailableException(label + ": 인증키가 없다. 환경 변수 DATA_GO_KR_KEY를 넣는다");
@@ -167,16 +187,10 @@ class DataGoKrClient implements MarketDataClient {
             if (total != items.size()) {
                 throw new IncompleteDataException("전체 " + total + "건인데 " + items.size() + "건을 받았다");
             }
-            for (JsonNode item : items) {
-                if (date(item).isBefore(from) || date(item).isAfter(to)) {
-                    throw new IncompleteDataException("요청하지 않은 날짜 " + date(item) + "가 왔다");
-                }
-            }
-            return select.apply(StreamSupport.stream(items.spliterator(), false).toList())
-                    .stream().map(toDomain).toList();
+            return toDomain.apply(StreamSupport.stream(items.spliterator(), false).toList());
         } catch (IncompleteDataException e) { // 우리가 쓴 메시지라 그대로 넣어도 된다.
             throw new IncompleteDataException(label + ": " + e.getMessage());
-        } catch (JacksonException | IllegalArgumentException | DateTimeException e) {
+        } catch (JacksonException e) {
             throw new IncompleteDataException(label + ": 응답을 읽을 수 없다 (" + e.getClass().getSimpleName() + ")");
         }
     }
@@ -238,24 +252,43 @@ class DataGoKrClient implements MarketDataClient {
         return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
+    /** 서버가 보낸 값을 남기지 않는다. 원인 예외의 메시지에도 값이 들어 있어 붙이지 않는다. */
+    private static IncompleteDataException unreadable(String field) {
+        return new IncompleteDataException("읽을 수 없는 항목 " + field);
+    }
+
+    /** 항목이 없거나 글자가 아니면 빈 문자열. */
+    private static String optionalText(JsonNode item, String field) {
+        return item.path(field).asString("").strip();
+    }
+
     private static String text(JsonNode item, String field) {
-        String value = item.required(field).asString().strip();
+        String value = optionalText(item, field);
         if (value.isEmpty()) {
-            throw new IncompleteDataException("비어 있는 항목 " + field);
+            throw unreadable(field);
         }
         return value;
     }
 
-    private static String code(JsonNode item) {
-        return text(item, "srtnCd").replaceFirst("^A(?=.{6}$)", "");
-    }
-
     private static Market market(JsonNode item) {
-        return Market.valueOf(text(item, "mrktCtg"));
+        try {
+            return Market.valueOf(text(item, "mrktCtg"));
+        } catch (IllegalArgumentException e) {
+            throw unreadable("mrktCtg");
+        }
     }
 
-    private static LocalDate date(JsonNode item) {
-        return LocalDate.parse(text(item, "basDt"), BASIC_ISO_DATE);
+    private static LocalDate date(JsonNode item, LocalDate from, LocalDate to) {
+        LocalDate date;
+        try {
+            date = LocalDate.parse(text(item, "basDt"), BASIC_ISO_DATE);
+        } catch (DateTimeException e) {
+            throw unreadable("basDt");
+        }
+        if (date.isBefore(from) || date.isAfter(to)) {
+            throw new IncompleteDataException("요청하지 않은 날짜가 왔다. 항목 basDt");
+        }
+        return date;
     }
 
     private static BigDecimal decimal(JsonNode item, String field) {
@@ -263,13 +296,17 @@ class DataGoKrClient implements MarketDataClient {
     }
 
     private static long number(JsonNode item, String field) {
-        return Long.parseLong(numeric(item, field));
+        try {
+            return Long.parseLong(numeric(item, field));
+        } catch (NumberFormatException e) {
+            throw unreadable(field);
+        }
     }
 
     private static String numeric(JsonNode item, String field) {
         String value = text(item, field);
         if (!NUMBER.matcher(value).matches()) {
-            throw new IncompleteDataException("숫자로 읽을 수 없는 항목 " + field);
+            throw unreadable(field);
         }
         return value;
     }
