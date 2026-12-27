@@ -1,5 +1,7 @@
 import { expect, test } from 'vitest'
 import { mockResponse } from './mock.ts'
+import type { stocksQuery } from './queries.ts'
+import type { Leaders, StockList, StockListItem } from './types.ts'
 
 type Item = Record<string, unknown>
 type Body = { success: boolean; asOf: string; data: Item; error: { code: string; message: string } }
@@ -129,8 +131,103 @@ test.each<[string, () => string]>([
   }
 })
 
-test('없는 종목코드는 404와 STOCK-001로 답한다', () => {
-  const { status, body } = request('/api/stocks/NOPE00')
+test.each(['', '/candles'])('없는 종목코드는 상세와 차트에서 404와 STOCK-001로 답한다: %s', (child) => {
+  const { status, body } = request(`/api/stocks/NOPE00${child}`)
   expect(status).toBe(404)
   expect(body).toMatchObject({ success: false, error: { code: 'STOCK-001' } })
+})
+
+const stockList = (params: string) => ok(`/api/stocks?${params}`).data as StockList
+const codesOf = (stocks: { code: string }[]) => stocks.map(({ code }) => code)
+
+type Sort = NonNullable<Parameters<typeof stocksQuery>[0]['sort']>
+type Value = string | number | null
+
+// 값이 없으면 방향과 관계없이 맨 뒤
+const compare = (a: Value, b: Value, dir: 'asc' | 'desc') => {
+  if (a === b) return 0
+  if (a === null) return 1
+  if (b === null) return -1
+  const order = typeof a === 'string' ? a.localeCompare(String(b), 'ko') : a - Number(b)
+  return dir === 'asc' ? order : -order
+}
+
+const byTieBreak = (a: StockListItem, b: StockListItem) =>
+  compare(a.rs, b.rs, 'desc') || b.marketCap - a.marketCap || compare(a.code, b.code, 'asc')
+
+test.each<[Sort, 'asc' | 'desc']>([
+  ['name', 'asc'],
+  ['sector', 'asc'],
+  ['market', 'asc'],
+  ['closePrice', 'desc'],
+  ['rs', 'desc'],
+  ['changeRate', 'desc'],
+  ['tradingValue', 'desc'],
+  ['volume', 'desc'],
+  ['volumeRatio', 'desc'],
+  ['marketCap', 'desc'],
+])('stocks의 %s 정렬: 기본 방향은 %s이고 빈 값은 맨 뒤, 같은 값은 RS·시가총액·코드 순이다', (sort, defaultDir) => {
+  const valueOf = (s: StockListItem) => (sort === 'sector' ? (s.sector?.name ?? null) : s[sort])
+
+  for (const dir of ['asc', 'desc'] as const) {
+    const { stocks } = stockList(`sort=${sort}&dir=${dir}`)
+    expect(new Set(stocks.map(valueOf)).size).toBeGreaterThan(1)
+    const expected = stocks.toSorted(
+      (a, b) => compare(valueOf(a), valueOf(b), dir) || byTieBreak(a, b),
+    )
+    expect(codesOf(stocks), dir).toEqual(codesOf(expected))
+  }
+  expect(stockList(`sort=${sort}`)).toEqual(stockList(`sort=${sort}&dir=${defaultDir}`))
+})
+
+test('stocks는 codes나 sectorId가 있으면 page를 무시하고 모두 주고, 없는 종목은 뺀다', () => {
+  const { stocks } = stockList('')
+  const sectorId = stocks.find(({ sector }) => sector !== null)?.sector?.id
+  const inSector = stocks.filter(({ sector }) => sector?.id === sectorId)
+
+  for (const [params, expected] of [
+    [`codes=${[...codesOf(stocks), 'NOPE00'].join(',')}`, stocks],
+    [`sectorId=${sectorId}`, inSector],
+  ] as const) {
+    const all = stockList(`${params}&page=2`)
+    expect(codesOf(all.stocks), params).toEqual(codesOf(expected))
+    expect(all, params).toMatchObject({ totalCount: expected.length, totalPages: 1 })
+  }
+  for (const params of ['codes=NOPE00', 'sectorId=999999']) {
+    expect(stockList(params), params).toEqual({ totalCount: 0, totalPages: 0, stocks: [] })
+  }
+})
+
+test('stocks는 query만 있으면 이름이 검색어로 시작하는 종목 먼저, 그다음 시가총액 순이다', () => {
+  const { stocks } = stockList('')
+  // 시가총액 순서만으로는 맞을 수 없는 검색어: 이름 중간에 든 종목이 시가총액은 더 크다
+  const query = stocks
+    .flatMap(({ name }) => [...name].map((_, i) => name.slice(0, i + 1)))
+    .find((word) =>
+      stocks.some(
+        (a) =>
+          a.name.startsWith(word) &&
+          stocks.some((b) => b.name.indexOf(word) > 0 && b.marketCap > a.marketCap),
+      ),
+    )
+
+  // 이름이 아니라 코드로 찾는 T0은 시가총액 순서만 확인한다
+  for (const word of ['T0', query ?? '']) {
+    const found = stockList(`query=${encodeURIComponent(word)}`).stocks
+    const starts = (s: StockListItem) => Number(s.name.startsWith(word))
+    const expected = found.toSorted((a, b) => starts(b) - starts(a) || b.marketCap - a.marketCap)
+    expect(found.length).toBeGreaterThan(1)
+    expect(codesOf(found), word).toEqual(codesOf(expected))
+  }
+  expect(query, '이름 앞과 중간에 같은 글자가 든 가짜 종목이 있어야 한다').toBeDefined()
+})
+
+test('leaders의 breakout 탭에서도 maxGap으로 counts.near를 센다', () => {
+  const leaders = (tab: string, maxGap: number) =>
+    ok(`/api/leaders?tab=${tab}&maxGap=${maxGap}`).data as Leaders
+  const [narrow, wide] = [leaders('breakout', 0), leaders('breakout', 100)]
+
+  expect(narrow.counts.near).toBeLessThan(wide.counts.near)
+  expect(wide.counts.near).toBe(leaders('near', 100).stocks.length)
+  expect(narrow.stocks).toEqual(wide.stocks)
 })
