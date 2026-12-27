@@ -24,7 +24,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.mybatis.spring.boot:mybatis-spring-boot-starter:4.1.0")
     // MyBatis 3.5.19에 합쳐진 OGNL 3.4.4의 취약점(CVE-2026-113730) 때문에 올린다. 스타터가 3.5.20 이상을 가져오면 지운다.
-    implementation("org.mybatis:mybatis:3.5.20")
+    implementation("org.mybatis:mybatis:3.6.0")
     runtimeOnly("org.flywaydb:flyway-database-postgresql")
     runtimeOnly("org.postgresql:postgresql")
 
