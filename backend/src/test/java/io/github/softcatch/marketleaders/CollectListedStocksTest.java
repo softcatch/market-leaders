@@ -67,12 +67,10 @@ class CollectListedStocksTest {
                 stock(date, "0004Y0", "메리츠가짜", Market.KOSDAQ, "메리츠가짜 주식회사"),
                 stock(date, "000020", "아인스팩가짜", Market.KOSDAQ, "아인스팩가짜 주식회사"),
                 stock(date, "000015", "가짜전자우", Market.KOSPI, "가짜전자 주식회사"),
-                stock(date, "00002K", "가짜리츠우", Market.KOSPI, "가짜위탁관리부동산투자회사"),
                 stock(date, "000030", "가짜1호", Market.KOSDAQ, "가짜제1호기업인수목적 주식회사"),
                 stock(date, "000040", "가짜부동산", Market.KOSPI, "가짜위탁관리부동산투자회사"),
                 stock(date, "088980", "가짜펀드1", Market.KOSPI, "가짜인프라투융자회사"),
-                stock(date, "415640", "가짜펀드2", Market.KOSPI, "가짜인프라투융자회사"),
-                stock(date, "094800", "가짜펀드3", Market.KOSPI, "가짜부동산투자회사"),
+                stock(date, "000060", "가짜펀드2", Market.KOSPI, "가짜1호선박투자회사"),
                 stock(date, "000050", "가짜코넥스", Market.KONEX, "가짜코넥스 주식회사"));
 
         collect.run(NOV_27, NOV_27);
@@ -82,32 +80,43 @@ class CollectListedStocksTest {
                 "0004Y0 KR70004Y0000 메리츠가짜 KOSDAQ COMMON 2025-11-27",
                 "000020 KR7000020000 아인스팩가짜 KOSDAQ COMMON 2025-11-27",
                 "000015 KR7000015000 가짜전자우 KOSPI PREFERRED 2025-11-27",
-                "00002K KR700002K000 가짜리츠우 KOSPI PREFERRED 2025-11-27",
                 "000030 KR7000030000 가짜1호 KOSDAQ SPAC 2025-11-27",
                 "000040 KR7000040000 가짜부동산 KOSPI REIT 2025-11-27",
                 "088980 KR7088980000 가짜펀드1 KOSPI FUND 2025-11-27",
-                "415640 KR7415640000 가짜펀드2 KOSPI FUND 2025-11-27",
-                "094800 KR7094800000 가짜펀드3 KOSPI FUND 2025-11-27");
+                "000060 KR7000060000 가짜펀드2 KOSPI FUND 2025-11-27");
         assertThat(jdbc.queryForList("SELECT concat_ws(' ', dataset, base_date, received_count, saved_count,"
                 + " completed_at = timestamptz '2026-01-09 15:30:00Z') FROM collection_log", String.class))
-                .containsExactly("LISTED_STOCK 2025-11-27 11 10 t");
+                .containsExactly("LISTED_STOCK 2025-11-27 9 8 t");
     }
 
-    /** 펀드 구분 기준이 바뀌면 이 테스트와 위의 펀드 세 줄을 고친다. */
     @Test
-    void 펀드일_수_있는_새_종목만_한_번_알린다(CapturedOutput output) {
+    void 법인명_때문에_처음_펀드가_된_종목만_한_번_알린다(CapturedOutput output) {
+        jdbc.update("INSERT INTO stock VALUES ('700030', 'KR3', '시세만있던종목', 'KOSPI', 'UNKNOWN', NULL),"
+                + " ('700040', 'KR4', '옛기준보통주', 'KOSPI', 'COMMON', '2025-11-28'),"
+                + " ('700050', 'KR5', '이미펀드', 'KOSPI', 'FUND', '2025-10-31'),"
+                + " ('700060', 'KR6', '더최신목록', 'KOSPI', 'COMMON', '2026-02-27'),"
+                + " ('415640', 'KR7', '제외목록', 'KOSPI', 'COMMON', '2025-10-31')");
         api.listed = date -> List.of(
-                stock(date, "700010", "가짜가", Market.KOSPI, "가짜기업투자회사"),
+                stock(date, "700010", "가짜가", Market.KOSPI, "가짜1호선박투자회사"),
                 stock(date, "700020", "가짜나", Market.KOSPI, "가짜기반시설투융자회사"),
-                stock(date, "700030", "가짜투자회사", Market.KOSPI, "가짜전자 주식회사"),
-                stock(date, "700040", "가짜라", Market.KOSPI, "가짜위탁관리부동산투자회사"),
-                stock(date, "088980", "가짜마", Market.KOSPI, "가짜인프라투융자회사"));
+                stock(date, "700030", "가짜다", Market.KOSPI, "가짜2호선박투자회사"),
+                stock(date, "700040", "가짜라", Market.KOSPI, "가짜3호선박투자회사"),
+                stock(date, "700050", "가짜마", Market.KOSPI, "가짜4호선박투자회사"),
+                stock(date, "700060", "가짜바", Market.KOSPI, "가짜5호선박투자회사"),
+                stock(date, "700070", "가짜투자회사", Market.KOSPI, "가짜전자 주식회사"),
+                stock(date, "700080", "가짜사", Market.KOSPI, "가짜위탁관리부동산투자회사"),
+                stock(date, "700095", "가짜아우", Market.KOSPI, "가짜6호선박투자회사"),
+                stock(date, "088980", "가짜자", Market.KOSPI, "가짜인프라투융자회사"),
+                stock(date, "415640", "가짜차", Market.KOSPI, "가짜인프라투융자회사"));
 
         collect.run(START, END); // 세 번 받는다.
 
-        assertThat(warnings(output, "700010")).isEqualTo(1);
-        assertThat(warnings(output, "700020")).isEqualTo(1);
-        assertThat(List.of("700030", "700040", "088980")).allMatch(code -> warnings(output, code) == 0);
+        assertThat(List.of("700010", "700020", "700030", "700040"))
+                .allSatisfy(code -> assertThat(warnings(output, code)).as(code).isEqualTo(1));
+        assertThat(List.of("700050", "700060", "700070", "700080", "700095", "088980", "415640"))
+                .allSatisfy(code -> assertThat(warnings(output, code)).as(code).isZero());
+        assertThat(stocks()).contains("700040 KR7700040000 가짜라 KOSPI FUND 2026-01-06",
+                "700060 KR6 더최신목록 KOSPI COMMON 2026-02-27");
     }
 
     private static long warnings(CapturedOutput output, String code) {
