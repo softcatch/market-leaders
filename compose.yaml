@@ -1,0 +1,23 @@
+# 로컬 개발용 DB
+services:
+  postgres:
+    image: postgres:18.7
+    environment:
+      POSTGRES_DB: market_leaders
+      POSTGRES_USER: market_leaders
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 채우고 셸에서 불러오세요}
+    ports:
+      # PC에 설치된 PostgreSQL이 5432를 쓸 수 있어 15433으로 연다.
+      - "127.0.0.1:15433:5432"
+    volumes:
+      # 18부터는 /var/lib/postgresql/data가 아니라 이 경로에 마운트한다.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # 초기화 중에 뜨는 임시 서버는 소켓으로만 받으므로 TCP로 확인한다.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "market_leaders", "-d", "market_leaders"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

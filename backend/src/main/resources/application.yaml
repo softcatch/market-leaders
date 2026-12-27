@@ -1,6 +1,11 @@
 spring:
   application:
     name: market-leaders
+  # 다른 주소의 DB를 쓸 때는 환경 변수 SPRING_DATASOURCE_URL로 바꾼다.
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:15433/market_leaders
+    username: market_leaders
+    password: ${POSTGRES_PASSWORD}
 
 # 상태 확인만 공개한다. 다른 Actuator 주소는 설정값이나 키를 노출할 수 있다.
 management:
