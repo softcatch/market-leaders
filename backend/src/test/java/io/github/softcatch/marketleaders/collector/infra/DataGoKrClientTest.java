@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -184,6 +185,9 @@ class DataGoKrClientTest {
                 Failure.stopped("31 HTTP 500", status(500, errorJson("ERROR", "31"))),
                 Failure.stopped("30 XML, HTTP 503", status(503, errorXml("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
                 Failure.stopped("99 모르는 코드", status(200, errorJson("UNKNOWN_ERROR", "99"))),
+                // 코드만 빼면 정상인 0건 응답이다.
+                Failure.stopped("숫자가 아닌 코드", status(200, emptyWithCode("ERROR"))),
+                Failure.stopped("빈 코드", status(200, emptyWithCode(""))),
                 Failure.stopped("HTTP 401", status(401, ECHO)),
                 Failure.stopped("HTTP 429", status(429, ECHO)),
 
@@ -240,9 +244,11 @@ class DataGoKrClientTest {
                 Duration.ofSeconds(5));
     }
 
-    @Test
-    void 응답이_16MB를_넘으면_끊고_멈추며_다음_요청은_성공한다(CapturedOutput output) throws Exception {
-        try (var server = new FakeDataGoKr(padded(EMPTY_WITH_ECHO, 64L << 20),
+    @ParameterizedTest(name = "HTTP {0}, Content-Length {1}")
+    @CsvSource({"200, false", "200, true", "503, false"})
+    void 응답이_16MB를_넘으면_끊고_멈추며_다음_요청은_성공한다(int status, boolean withLength, CapturedOutput output)
+            throws Exception {
+        try (var server = new FakeDataGoKr(padded(status, withLength, EMPTY_WITH_ECHO, 64L << 20),
                 items(1, quote("000010", "KOSPI", "1000", "50", "1")))) {
             var client = patientClient(server);
 
@@ -256,7 +262,8 @@ class DataGoKrClientTest {
 
     @Test
     void 응답_크기_상한은_16MB다(CapturedOutput output) throws IOException {
-        try (var server = new FakeDataGoKr(padded(EMPTY_WITH_ECHO, 15L << 20), padded(EMPTY_WITH_ECHO, 17L << 20))) {
+        try (var server = new FakeDataGoKr(padded(200, false, EMPTY_WITH_ECHO, 15L << 20),
+                padded(200, false, EMPTY_WITH_ECHO, 17L << 20))) {
             var client = patientClient(server);
 
             assertThat(client.fetchStockQuotes(DATE)).isEmpty();
@@ -308,6 +315,10 @@ class DataGoKrClientTest {
         assertThat(stackTrace.toString()).doesNotContain(KEY_PART, "serviceKey=").doesNotContainPattern(LONG_DIGITS);
         assertThat(output.getAll()).contains("로그 캡처 확인").doesNotContain(KEY_PART, "serviceKey=")
                 .doesNotContainPattern(LONG_DIGITS);
+    }
+
+    private static String emptyWithCode(String code) {
+        return "{\"response\":{\"body\":{\"totalCount\":0},\"header\":{\"resultCode\":\"%s\"}}}".formatted(code);
     }
 
     private static String errorJson(String message, String code) {

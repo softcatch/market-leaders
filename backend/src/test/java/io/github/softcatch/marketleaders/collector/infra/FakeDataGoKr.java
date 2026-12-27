@@ -94,12 +94,12 @@ class FakeDataGoKr implements AutoCloseable {
         };
     }
 
-    /** body 뒤에 공백을 붙여 bytes만큼, 길이를 미리 알리지 않고 조각으로 보낸다. */
-    static Reply padded(String body, long bytes) {
+    /** body 뒤에 공백을 붙여 bytes만큼 보낸다. withLength면 Content-Length로 길이를 미리 알린다. */
+    static Reply padded(int status, boolean withLength, String body, long bytes) {
         return exchange -> {
             byte[] first = body.getBytes(StandardCharsets.UTF_8);
             byte[] spaces = " ".repeat(64 * 1024).getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(200, 0);
+            exchange.sendResponseHeaders(status, withLength ? bytes : 0);
             var out = exchange.getResponseBody();
             out.write(first);
             for (long left = bytes - first.length; left > 0; left -= spaces.length) {
