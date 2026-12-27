@@ -93,6 +93,25 @@ class NewHighTest {
         assertThat(at(highs(300, 300), 200).gapPct()).isEqualByComparingTo("33.33333333333333");
     }
 
+    @Test
+    void 상장_전을_null로_채운_목록은_252거래일_전이_상장_전이면_판정하지_않는다() {
+        List<BigDecimal> highs = highs(100, 101);
+        List<BigDecimal> closes = closes(T + 1, 90);
+        highs.add(0, null);
+        closes.add(0, null);
+
+        assertThat(NewHigh.at(highs, closes, T)).isEmpty();
+        assertThat(NewHigh.at(highs, closes, T + 1)).isPresent();
+    }
+
+    @Test
+    void 전날_고가도_직전_최고가에_넣는다() {
+        List<BigDecimal> highs = highs(100, 110);
+        highs.set(T - 1, won(120));
+
+        assertThat(at(highs, 90).broken()).isFalse();
+    }
+
     private static NewHigh at(List<BigDecimal> highs, long close) {
         return NewHigh.at(highs, closes(T + 1, close), T).orElseThrow();
     }

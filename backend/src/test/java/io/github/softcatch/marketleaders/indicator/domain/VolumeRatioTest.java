@@ -61,6 +61,14 @@ class VolumeRatioTest {
         assertThat(VolumeRatio.at(volumes(300, 100), T).orElseThrow()).isEqualByComparingTo("0.3333333333333333");
     }
 
+    @Test
+    void 평균을_반올림하지_않는다() {
+        List<BigDecimal> volumes = volumes(0, 1);
+        volumes.set(0, BigDecimal.TEN); // 평균 0.5
+
+        assertThat(VolumeRatio.at(volumes, T).orElseThrow()).isEqualByComparingTo("2");
+    }
+
     /** 직전 20거래일의 거래량이 모두 previous이고 마지막이 기준일인 목록. */
     private static List<BigDecimal> volumes(long previous, long today) {
         List<BigDecimal> volumes = new ArrayList<>(Collections.nCopies(T, BigDecimal.valueOf(previous)));
