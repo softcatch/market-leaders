@@ -13,6 +13,7 @@ import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
+import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
 import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
 import io.github.softcatch.marketleaders.stock.application.FindMissingStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks;
@@ -36,7 +37,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 기간의 시장 자료를 받아 저장한다. API 호출은 트랜잭션 밖에서 하고, 그동안 잠금 연결 하나만 쥔다. */
+/** 기간의 시장 자료를 받아 저장하고, 모두 받았으면 기준가 변경을 갱신한다. API 호출은 트랜잭션 밖에서 하고, 그동안 잠금 연결 하나만 쥔다. */
 @Service
 public class CollectMarketData {
 
@@ -52,11 +53,12 @@ public class CollectMarketData {
     private final SaveQuotedStocks quotedStocks;
     private final SaveDailyPrices dailyPrices;
     private final FindMissingStocks missingStocks;
+    private final RefreshPriceAdjustments priceAdjustments;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
             TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
             SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
-            FindMissingStocks missingStocks) {
+            FindMissingStocks missingStocks, RefreshPriceAdjustments priceAdjustments) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
@@ -67,6 +69,7 @@ public class CollectMarketData {
         this.quotedStocks = quotedStocks;
         this.dailyPrices = dailyPrices;
         this.missingStocks = missingStocks;
+        this.priceAdjustments = priceAdjustments;
     }
 
     /** from과 to를 모두 포함한다. */
@@ -85,6 +88,10 @@ public class CollectMarketData {
             if (!failures.isEmpty()) {
                 throw new IncompleteDataException("완료하지 못한 날짜: " + String.join(", ", failures));
             }
+            transaction.executeWithoutResult(status -> {
+                held.verify();
+                priceAdjustments.refresh();
+            });
         }
     }
 
