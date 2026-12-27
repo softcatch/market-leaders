@@ -3,6 +3,7 @@ package io.github.softcatch.marketleaders.collector.infra;
 import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.index;
 import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.items;
 import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.listed;
+import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.padded;
 import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.quote;
 import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.status;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -28,8 +29,10 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -52,6 +55,9 @@ class DataGoKrClientTest {
     private static final String KEY = KEY_PART + "+a/b==";
     // 서버가 요청 주소를 오류 본문에 되돌려 보내는 경우
     private static final String ECHO = "serviceKey=" + URLEncoder.encode(KEY, StandardCharsets.UTF_8) + " " + KEY;
+
+    // 서버가 보낸 비정상적으로 긴 코드나 숫자를 그대로 남긴 흔적
+    private static final String LONG_DIGITS = "\\d{20}";
 
     // 도착 시각은 네트워크와 스레드 전환만큼 흔들린다.
     private static final long JITTER_MILLIS = 30;
@@ -152,6 +158,12 @@ class DataGoKrClientTest {
                 Failure.retried("04 HTTP 오류", status(200, errorJson("HTTP_ERROR", "04"))),
                 Failure.retried("05 시간 초과", status(200, errorXml("SERVICETIMEOUT_ERROR", "05"))),
 
+                Failure.retried("99 HTTP 500", status(500, errorJson("UNKNOWN_ERROR", "99"))),
+                Failure.retried("02 XML, HTTP 503", status(503, errorXml("DB_ERROR", "02"))),
+                // 앞의 두 자리만 잘라 읽으면 정상 코드 00이 된다.
+                Failure.stopped("긴 코드", status(200, errorJson("UNKNOWN_ERROR", "0".repeat(1000)))),
+                Failure.retried("긴 코드, HTTP 500", status(500, errorJson("UNKNOWN_ERROR", "9".repeat(1000)))),
+
                 // 코드 근거: https://www.data.go.kr/data/15094808/openapi.do 의 "오픈API 에러코드 안내"
                 Failure.stopped("20 권한 없음", status(200, errorJson("SERVICE_ACCESS_DENIED_ERROR", "20"))),
                 Failure.stopped("22 하루 한도 초과",
@@ -164,8 +176,12 @@ class DataGoKrClientTest {
                 Failure.stopped("22 XML, HTTP 403",
                         status(403, errorXml("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
                 Failure.stopped("31 기한이 지난 키", status(200, errorJson("DEADLINE_HAS_EXPIRED_ERROR", "31"))),
+                Failure.stopped("20 HTTP 500", status(500, errorJson("ERROR", "20"))),
                 Failure.stopped("22 HTTP 500",
                         status(500, errorJson("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
+                Failure.stopped("23 HTTP 500", status(500, errorJson("ERROR", "23"))),
+                Failure.stopped("29 HTTP 500", status(500, errorJson("ERROR", "29"))),
+                Failure.stopped("31 HTTP 500", status(500, errorJson("ERROR", "31"))),
                 Failure.stopped("30 XML, HTTP 503", status(503, errorXml("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
                 Failure.stopped("99 모르는 코드", status(200, errorJson("UNKNOWN_ERROR", "99"))),
                 Failure.stopped("HTTP 401", status(401, ECHO)),
@@ -176,6 +192,10 @@ class DataGoKrClientTest {
                 Failure.incomplete("받은 건수가 적음", items(2, quote("000010", "KOSPI", "1000", "50", "1"))),
                 Failure.incomplete("받은 건수가 많음", items(0, quote("000010", "KOSPI", "1000", "50", "1"))),
                 Failure.incomplete("숫자가 아닌 값", items(1, quote("000010", "KOSPI", ECHO, "50", "1"))),
+                Failure.incomplete("지수 표기", items(1, quote("000010", "KOSPI", "1E+999", "50", "1"))),
+                Failure.incomplete("정수부 21자리", items(1, quote("000010", "KOSPI", "1".repeat(21), "50", "1"))),
+                Failure.incomplete("소수부 11자리",
+                        items(1, quote("000010", "KOSPI", "0." + "1".repeat(11), "50", "1"))),
                 Failure.incomplete("모르는 시장", items(1, quote("000010", ECHO, "1000", "50", "1"))),
                 // 멀쩡한 행이 함께 와도 일부만 돌려주지 않는다.
                 Failure.incomplete("요청하지 않은 날짜", items(2, quote("000010", "KOSPI", "1000", "50", "1"),
@@ -211,7 +231,64 @@ class DataGoKrClientTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThan(Duration.ofMillis(3 * 50));
     }
 
+    // 상한은 16MB. 실제 하루치와 지수 전체 기간 응답은 약 1MB다.
+    private static final String EMPTY_WITH_ECHO =
+            "{\"echo\":\"" + ECHO + "\",\"response\":{\"body\":{\"totalCount\":0}}}";
+
+    private static DataGoKrClient patientClient(FakeDataGoKr server) { // 큰 응답이 시간 초과로 끊기지 않게 한다.
+        return new DataGoKrClient(server.url(), KEY, Duration.ofMillis(1), Duration.ofMillis(20),
+                Duration.ofSeconds(5));
+    }
+
+    @Test
+    void 응답이_16MB를_넘으면_끊고_멈추며_다음_요청은_성공한다(CapturedOutput output) throws Exception {
+        try (var server = new FakeDataGoKr(padded(EMPTY_WITH_ECHO, 64L << 20),
+                items(1, quote("000010", "KOSPI", "1000", "50", "1")))) {
+            var client = patientClient(server);
+
+            assertFailsWithoutKey(client, MarketDataUnavailableException.class, output);
+
+            assertThat(server.requests).hasSize(1);
+            assertThat(server.disconnected.await(1, TimeUnit.SECONDS)).isTrue();
+            assertThat(client.fetchStockQuotes(DATE)).hasSize(1);
+        }
+    }
+
+    @Test
+    void 응답_크기_상한은_16MB다(CapturedOutput output) throws IOException {
+        try (var server = new FakeDataGoKr(padded(EMPTY_WITH_ECHO, 15L << 20), padded(EMPTY_WITH_ECHO, 17L << 20))) {
+            var client = patientClient(server);
+
+            assertThat(client.fetchStockQuotes(DATE)).isEmpty();
+            assertFailsWithoutKey(client, MarketDataUnavailableException.class, output);
+            assertThat(server.requests).hasSize(2);
+        }
+    }
+
+    @Test
+    void 시간이_초과되면_이전_연결을_끊는다() throws Exception {
+        Reply dripping = exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            for (int i = 0; i < 150; i++) { // 3초. 끊긴 연결에 쓰면 IOException이 난다.
+                exchange.getResponseBody().write(' ');
+                exchange.getResponseBody().flush();
+                Thread.sleep(20);
+            }
+        };
+        try (var server = new FakeDataGoKr(dripping, items(0))) {
+            assertThat(client(server).fetchStockQuotes(DATE)).isEmpty();
+
+            assertThat(server.requests).hasSize(2);
+            assertThat(server.disconnected.await(1, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
     private static void assertFailsWithoutKey(DataGoKrClient client, Class<? extends RuntimeException> expected,
+            CapturedOutput output) {
+        assertFailsWithoutKey(() -> client.fetchStockQuotes(DATE), expected, output);
+    }
+
+    private static void assertFailsWithoutKey(ThrowingCallable call, Class<? extends RuntimeException> expected,
             CapturedOutput output) {
         // DEBUG로 켜도 남지 않아야 하므로 모든 로그를 켠다.
         var root = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
@@ -220,7 +297,7 @@ class DataGoKrClientTest {
         Throwable thrown;
         try {
             root.trace("로그 캡처 확인");
-            thrown = catchThrowable(() -> client.fetchStockQuotes(DATE));
+            thrown = catchThrowable(call);
         } finally {
             root.setLevel(level);
         }
@@ -228,8 +305,9 @@ class DataGoKrClientTest {
         assertThat(thrown).isInstanceOf(expected).hasMessageContaining(DATE.toString());
         var stackTrace = new StringWriter(); // 예외 메시지와 원인 예외가 모두 들어 있다.
         thrown.printStackTrace(new PrintWriter(stackTrace));
-        assertThat(stackTrace.toString()).doesNotContain(KEY_PART, "serviceKey=");
-        assertThat(output.getAll()).contains("로그 캡처 확인").doesNotContain(KEY_PART, "serviceKey=");
+        assertThat(stackTrace.toString()).doesNotContain(KEY_PART, "serviceKey=").doesNotContainPattern(LONG_DIGITS);
+        assertThat(output.getAll()).contains("로그 캡처 확인").doesNotContain(KEY_PART, "serviceKey=")
+                .doesNotContainPattern(LONG_DIGITS);
     }
 
     private static String errorJson(String message, String code) {
@@ -249,10 +327,12 @@ class DataGoKrClientTest {
 
     @Test
     void 지수는_시리즈까지_맞는_행만_바꾸고_마지막_날을_포함해_요청한다() throws IOException {
-        try (var server = new FakeDataGoKr(items(2, index("KOSPI시리즈", ".51"), index("다른시리즈", "9999.99")))) {
+        try (var server = new FakeDataGoKr(items(4, index("KOSPI시리즈", ".51"), index("다른시리즈", "9999.99"),
+                dayBefore(index("다른시리즈", "9999.99")), dayBefore(index("KOSPI시리즈", "1.5"))))) {
             assertThat(client(server).fetchIndex(Market.KOSPI, LocalDate.of(2025, 1, 2), DATE))
                     .usingRecursiveFieldByFieldElementComparator()
-                    .containsExactly(new IndexQuote(Market.KOSPI, DATE, new BigDecimal("0.51")));
+                    .containsExactlyInAnyOrder(new IndexQuote(Market.KOSPI, DATE, new BigDecimal("0.51")),
+                            new IndexQuote(Market.KOSPI, DATE.minusDays(1), new BigDecimal("1.5")));
 
             assertRequest(server, "/1160100/GetMarketIndexInfoService_V3/getStockMarketIndex_V3");
             // endBasDt는 그 날짜를 포함하지 않으므로 다음 날을 보낸다.
@@ -263,12 +343,29 @@ class DataGoKrClientTest {
         }
     }
 
-    @Test
-    void 지수_이름과_시리즈가_맞는_행이_없으면_자료_없음으로_넘기지_않는다() throws IOException {
-        try (var server = new FakeDataGoKr(items(2, index("다른시리즈", "1"),
-                index("KOSPI시리즈", "1").replace("코스피", "다른지수")))) {
-            assertThat(catchThrowable(() -> client(server).fetchIndex(Market.KOSPI, DATE, DATE)))
-                    .isInstanceOf(IncompleteDataException.class);
+    private static String dayBefore(String item) {
+        return item.replace("20250131", "20250130");
+    }
+
+    static Stream<Failure> 지수_실패_종류() {
+        String right = index("KOSPI시리즈", "1");
+        return Stream.of(
+                Failure.incomplete("맞는 행이 없음",
+                        items(2, index(ECHO, "1"), right.replace("코스피", "다른지수"))),
+                Failure.incomplete("하루만 시리즈가 다름", items(2, dayBefore(right), index(ECHO, "1"))),
+                Failure.incomplete("같은 날짜에 맞는 행이 둘", items(3, right, right, index(ECHO, "1"))),
+                // 전체 개수만 세면 이틀에 두 행이라 맞아 보인다.
+                Failure.incomplete("하루는 둘, 하루는 없음", items(3, right, right, dayBefore(index(ECHO, "1")))));
+    }
+
+    @ParameterizedTest
+    @MethodSource("지수_실패_종류")
+    void 지수는_날짜마다_맞는_행이_하나가_아니면_실패한다(Failure failure, CapturedOutput output) throws IOException {
+        try (var server = new FakeDataGoKr(failure.reply())) {
+            var client = client(server);
+
+            assertFailsWithoutKey(() -> client.fetchIndex(Market.KOSPI, DATE.minusDays(1), DATE),
+                    failure.exception(), output);
         }
     }
 
@@ -295,9 +392,11 @@ class DataGoKrClientTest {
 
     @Test
     void 시세의_문자열_숫자를_그대로_읽는다() throws IOException {
-        try (var server = new FakeDataGoKr(items(2,
+        String longest = "12345678901234567890.0123456789"; // 정수부 20자리, 소수부 10자리까지 받는다.
+        try (var server = new FakeDataGoKr(items(3, quote("000020", "KOSPI", longest, "-.51", "1"),
                 quote("0004Y0", "KOSPI", "1000", ".51", "8000000000"), quote("000010", "KOSDAQ", "0", "-50", "0")))) {
             assertThat(client(server).fetchStockQuotes(DATE)).containsExactly(
+                    expectedQuote("000020", Market.KOSPI, longest, "-0.51", 1),
                     expectedQuote("0004Y0", Market.KOSPI, "1000", "0.51", 8_000_000_000L),
                     expectedQuote("000010", Market.KOSDAQ, "0", "-50", 0));
 

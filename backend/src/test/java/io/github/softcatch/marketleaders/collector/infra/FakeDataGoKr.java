@@ -14,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,6 +38,8 @@ class FakeDataGoKr implements AutoCloseable {
     }
 
     final List<Request> requests = new CopyOnWriteArrayList<>();
+    /** 응답을 다 보내기 전에 클라이언트가 연결을 끊으면 열린다. */
+    final CountDownLatch disconnected = new CountDownLatch(1);
     final AtomicInteger maxConcurrent = new AtomicInteger();
     private final AtomicInteger active = new AtomicInteger();
     private final ExecutorService executor = Executors.newCachedThreadPool();
@@ -57,6 +60,8 @@ class FakeDataGoKr implements AutoCloseable {
                 replies[Math.min(order.getAndIncrement(), replies.length - 1)].send(exchange);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+            } catch (IOException e) {
+                disconnected.countDown();
             } finally {
                 active.decrementAndGet();
                 exchange.close();
@@ -86,6 +91,20 @@ class FakeDataGoKr implements AutoCloseable {
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(status, bytes.length);
             exchange.getResponseBody().write(bytes);
+        };
+    }
+
+    /** body 뒤에 공백을 붙여 bytes만큼, 길이를 미리 알리지 않고 조각으로 보낸다. */
+    static Reply padded(String body, long bytes) {
+        return exchange -> {
+            byte[] first = body.getBytes(StandardCharsets.UTF_8);
+            byte[] spaces = " ".repeat(64 * 1024).getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, 0);
+            var out = exchange.getResponseBody();
+            out.write(first);
+            for (long left = bytes - first.length; left > 0; left -= spaces.length) {
+                out.write(spaces, 0, (int) Math.min(left, spaces.length));
+            }
         };
     }
 
