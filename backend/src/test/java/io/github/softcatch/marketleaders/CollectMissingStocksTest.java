@@ -44,7 +44,7 @@ class CollectMissingStocksTest {
     private final Map<String, List<LocalDate>> traded = new TreeMap<>(Map.of(
             "000110", List.of(DEC_29), // 보통주
             "000120", List.of(DEC_29), // 스팩
-            "000130", List.of(MON, TUE),
+            "000130", List.of(DEC_29, MON, TUE), // 먼저 끝난 종목의 마지막 날 목록에도 있다.
             "000140", List.of(DEC_29), // 마지막 날 목록에도 없다.
             "000115", List.of(MON), // 우선주
             "900110", List.of(MON),
@@ -76,8 +76,8 @@ class CollectMissingStocksTest {
     void 마지막_시세_날짜의_목록을_한_번씩만_더_받아_종류를_채우고_없으면_그대로_둔다() {
         collect.run(DEC_29, WED);
 
-        // 같은 날짜가 마지막인 종목이 셋이어도 한 번이고, 우선주와 900, 950만 끝난 월요일은 부르지 않는다.
-        assertThat(api.listedCalls).containsExactly(DEC_30, WED, DEC_29, TUE);
+        // 추가 조회는 최근 날짜부터 한다. 같은 날짜가 마지막인 종목이 셋이어도 한 번이고, 우선주와 900, 950만 끝난 월요일은 부르지 않는다.
+        assertThat(api.listedCalls).containsExactly(DEC_30, WED, TUE, DEC_29);
         assertThat(completed("LISTED_STOCK")).containsExactly(DEC_29, DEC_30, TUE, WED);
         assertThat(stocks()).containsExactly(
                 "000010 목록2026-01-07 COMMON 2026-01-07", // 더 최신 목록의 값
@@ -100,24 +100,24 @@ class CollectMissingStocksTest {
     }
 
     @Test
-    void 추가_조회에서_한도를_넘으면_바로_멈추고_다음_실행이_다른_기간이어도_이어서_찾는다() {
+    void 추가_조회에서_한도를_넘으면_바로_멈추고_다음_실행이_다른_기간이어도_이어서_찾아_멈추지_않은_것과_같다() {
         var normal = api.listed;
         api.listed = date -> {
-            if (date.equals(DEC_29)) { // 클라이언트가 응답 코드 22를 바꿔 던지는 예외
+            if (api.listedCalls.size() == 4) { // 두 번째 추가 조회. 클라이언트가 응답 코드 22를 바꿔 던지는 예외
                 throw new MarketDataUnavailableException("가짜 한도 초과");
             }
             return normal.apply(date);
         };
 
         assertThatThrownBy(() -> collect.run(DEC_29, WED)).isInstanceOf(MarketDataUnavailableException.class);
-        assertThat(api.listedCalls).containsExactly(DEC_30, WED, DEC_29);
+        assertThat(api.listedCalls).containsExactly(DEC_30, WED, TUE, DEC_29);
         assertThat(completed("STOCK_QUOTE")).containsExactly(DEC_29, DEC_30, MON, TUE, WED);
-        assertThat(stocks()).contains("000110 시세이름 UNKNOWN", "000130 시세이름 UNKNOWN");
+        assertThat(stocks()).contains("000110 시세이름 UNKNOWN", "000130 목록2026-01-06 COMMON 2026-01-06");
 
         api.listedCalls.clear();
         api.listed = normal;
         collect.run(FRI, FRI);
-        assertThat(api.listedCalls).containsExactly(FRI, DEC_29, TUE);
+        assertThat(api.listedCalls).containsExactly(FRI, DEC_29);
         assertThat(stocks()).contains("000110 목록2025-12-29 COMMON 2025-12-29",
                 "000130 목록2026-01-06 COMMON 2026-01-06");
     }
@@ -136,7 +136,7 @@ class CollectMissingStocksTest {
 
         assertThatThrownBy(() -> collect.run(DEC_29, WED)).isInstanceOf(IncompleteDataException.class)
                 .hasMessageContainingAll("2025-12-30", "2026-01-05", "2025-12-29");
-        assertThat(api.listedCalls).containsExactly(DEC_30, WED, DEC_29, TUE);
+        assertThat(api.listedCalls).containsExactly(DEC_30, WED, TUE, DEC_29);
         assertThat(completed("LISTED_STOCK")).containsExactly(TUE, WED);
         assertThat(stocks()).contains("000110 시세이름 UNKNOWN", "000130 목록2026-01-06 COMMON 2026-01-06");
 
@@ -161,7 +161,7 @@ class CollectMissingStocksTest {
 
         assertThatThrownBy(() -> collect.run(DEC_29, WED)).isInstanceOf(IncompleteDataException.class)
                 .hasMessage("완료하지 못한 날짜: LISTED_STOCK 2025-12-30 (가짜 건수 다름)");
-        assertThat(api.listedCalls).containsExactly(DEC_30, WED, DEC_29, TUE);
+        assertThat(api.listedCalls).containsExactly(DEC_30, WED, TUE, DEC_29);
         assertThat(stocks()).contains("000110 시세이름 UNKNOWN");
 
         api.listedCalls.clear();
