@@ -35,11 +35,12 @@ class DateByDateCollector {
     }
 
     /**
-     * 응답이 빠진 날짜는 건너뛰고 끝에 모아서 알린다. 다른 오류는 바로 던진다.
+     * 응답이 빠진 날짜는 건너뛴다. 다른 오류는 바로 던진다.
      *
      * @param save 저장하고, 저장 대상 건수를 돌려준다
+     * @return 건너뛴 날짜와 이유
      */
-    <T> void collect(CollectionLock.Held held, Dataset dataset, Collection<LocalDate> dates,
+    <T> List<String> collect(CollectionLock.Held held, Dataset dataset, Collection<LocalDate> dates,
             Function<LocalDate, List<T>> fetch, ToIntBiFunction<LocalDate, List<T>> save) {
         Set<LocalDate> done = completed.findCompletedDates(dataset);
         List<String> failures = new ArrayList<>();
@@ -55,7 +56,7 @@ class DateByDateCollector {
                 }
             } catch (IncompleteDataException e) {
                 log.warn("{} {} 건너뜀: {}", dataset, date, e.getMessage()); // 뒤에서 다른 오류로 멈춰도 남는다.
-                failures.add(date + " (" + e.getMessage() + ")");
+                failures.add(dataset + " " + date + " (" + e.getMessage() + ")");
                 continue;
             }
             transaction.executeWithoutResult(status -> {
@@ -65,8 +66,6 @@ class DateByDateCollector {
             });
             log.info("{} {} 수집 완료: {}건 받음", dataset, date, rows.size());
         }
-        if (!failures.isEmpty()) {
-            throw new IncompleteDataException(dataset + " 완료하지 못한 날짜: " + String.join(", ", failures));
-        }
+        return failures;
     }
 }

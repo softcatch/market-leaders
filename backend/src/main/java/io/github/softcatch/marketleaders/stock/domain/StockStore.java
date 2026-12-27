@@ -9,6 +9,11 @@ public interface StockStore {
     /** 더 나중 목록에서 확인한 종목은 바꾸지 않는다. */
     void saveAll(List<Stock> stocks);
 
+    /**
+     * 목록에 없는 종목만 넣거나 바꾼다. 목록에서 확인한 종목과 tradeDate보다 나중 시세가 있는 종목은 그대로 둔다.
+     */
+    void saveUnlisted(LocalDate tradeDate, List<Stock> stocks);
+
     /** listedOn 목록을 저장해도 새로 펀드가 되지 않는 종목코드. 이미 펀드이거나 더 나중 목록에서 확인했다. */
     Set<String> findFundOrNewerCodes(LocalDate listedOn);
 }
