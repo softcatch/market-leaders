@@ -15,7 +15,7 @@ public class FindMissingStocks {
         this.stocks = stocks;
     }
 
-    /** 그 종목들의 마지막 시세 날짜. 중복 없이 오래된 날부터. */
+    /** 그 종목들의 마지막 시세 날짜. 중복 없이 최근 날부터. */
     public List<LocalDate> lastTradeDates() {
         return stocks.findMissingLastTradeDates();
     }

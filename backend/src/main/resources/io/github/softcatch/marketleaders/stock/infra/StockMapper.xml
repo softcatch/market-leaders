@@ -58,7 +58,7 @@
                             WHERE daily_price.stock_code = stock.stock_code
                             ORDER BY trade_date DESC LIMIT 1) last_price
         WHERE stock.last_listed_on IS NULL AND stock.stock_type = 'UNKNOWN' AND <include refid="notForeignCompany"/>
-        ORDER BY last_price.trade_date
+        ORDER BY last_price.trade_date DESC -- 오래된 날부터 받다 멈추면 더 나중 시세가 있는 종목이 옛 목록 값으로 채워져 대상에서 빠진다
     </select>
 
     <select id="findServiceCodes" resultType="string">
