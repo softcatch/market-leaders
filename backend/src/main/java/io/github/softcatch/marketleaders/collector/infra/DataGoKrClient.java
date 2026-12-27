@@ -34,6 +34,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -148,7 +149,7 @@ class DataGoKrClient implements MarketDataClient {
         return fetchStocks("주식시세", "GetStockSecuritiesInfoService_V3/getStockPriceInfo_V3", date,
                 (item, code) -> new StockQuote(date(item, date, date), code, text(item, "isinCd"),
                         text(item, "itmsNm"), market(item),
-                        decimal(item, "mkp"), decimal(item, "hipr"), decimal(item, "lopr"), decimal(item, "clpr"),
+                        price(item, "mkp"), price(item, "hipr"), price(item, "lopr"), price(item, "clpr"),
                         decimal(item, "vs"), number(item, "trqu"), number(item, "trPrc"), number(item, "lstgStCnt"),
                         number(item, "mrktTotAmt")));
     }
@@ -157,19 +158,28 @@ class DataGoKrClient implements MarketDataClient {
     private <T> List<T> fetchStocks(String name, String path, LocalDate date,
             BiFunction<JsonNode, String, T> toDomain) {
         String query = "basDt=" + date.format(BASIC_ISO_DATE);
-        return fetch(name, path, query, date, date, items -> items.stream().map(item -> {
-            String code = optionalText(item, "srtnCd").replaceFirst("^A(?=.{6}$)", "");
-            boolean valid = STOCK_CODE.matcher(code).matches();
-            try {
-                T row = toDomain.apply(item, code);
-                if (!valid) {
-                    throw unreadable("srtnCd");
+        return fetch(name, path, query, date, date, items -> {
+            List<T> rows = items.stream().map(item -> {
+                String code = optionalText(item, "srtnCd").replaceFirst("^A(?=.{6}$)", "");
+                boolean valid = STOCK_CODE.matcher(code).matches();
+                try {
+                    T row = toDomain.apply(item, code);
+                    if (!valid) {
+                        throw unreadable("srtnCd");
+                    }
+                    return row;
+                } catch (IncompleteDataException e) {
+                    throw new IncompleteDataException("종목 " + (valid ? code : "모름") + ": " + e.getMessage());
                 }
-                return row;
-            } catch (IncompleteDataException e) {
-                throw new IncompleteDataException("종목 " + (valid ? code : "모름") + ": " + e.getMessage());
+            }).toList();
+            // 건수가 맞아도 한쪽 시장이 통째로 빠졌을 수 있다. 0건은 자료 없음이라 그대로 돌려준다.
+            List<Market> missing = Stream.of(Market.KOSPI, Market.KOSDAQ)
+                    .filter(market -> items.stream().noneMatch(item -> market(item) == market)).toList();
+            if (!items.isEmpty() && !missing.isEmpty()) {
+                throw new IncompleteDataException("행이 없는 시장 " + missing);
             }
-        }).toList());
+            return rows;
+        });
     }
 
     private <T> List<T> fetch(String name, String path, String query, LocalDate from, LocalDate to,
@@ -295,12 +305,27 @@ class DataGoKrClient implements MarketDataClient {
         return new BigDecimal(numeric(item, field));
     }
 
+    /** 음수면 읽을 수 없는 항목으로 본다. */
+    private static BigDecimal price(JsonNode item, String field) {
+        BigDecimal value = decimal(item, field);
+        if (value.signum() < 0) {
+            throw unreadable(field);
+        }
+        return value;
+    }
+
+    /** 건수, 수량, 금액. 음수면 읽을 수 없는 항목으로 본다. */
     private static long number(JsonNode item, String field) {
+        long value;
         try {
-            return Long.parseLong(numeric(item, field));
+            value = Long.parseLong(numeric(item, field));
         } catch (NumberFormatException e) {
             throw unreadable(field);
         }
+        if (value < 0) {
+            throw unreadable(field);
+        }
+        return value;
     }
 
     private static String numeric(JsonNode item, String field) {

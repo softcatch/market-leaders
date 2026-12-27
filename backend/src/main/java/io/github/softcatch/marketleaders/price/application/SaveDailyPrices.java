@@ -23,11 +23,7 @@ public class SaveDailyPrices {
             long marketCap) {
     }
 
-    /** @param quotes 비어 있으면 아무것도 하지 않는다 */
     public void save(LocalDate tradeDate, List<Quote> quotes) {
-        if (quotes.isEmpty()) {
-            return;
-        }
         prices.saveAll(quotes.stream().map(q -> new DailyPrice(q.code(), tradeDate, q.market(), q.openPrice(),
                 q.highPrice(), q.lowPrice(), q.closePrice(), q.priceChange(), q.volume(), q.tradingValue(),
                 q.listedShares(), q.marketCap())).toList());

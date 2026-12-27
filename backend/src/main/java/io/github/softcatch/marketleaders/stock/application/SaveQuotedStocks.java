@@ -21,11 +21,7 @@ public class SaveQuotedStocks {
     public record Quoted(String code, String isin, String name, String market) {
     }
 
-    /** @param quoted 비어 있으면 아무것도 하지 않는다 */
     public void save(LocalDate tradeDate, List<Quoted> quoted) {
-        if (quoted.isEmpty()) {
-            return;
-        }
         stocks.saveUnlisted(tradeDate, quoted.stream().map(q -> new Stock(q.code(), q.isin(), q.name(), q.market(),
                 StockType.classifyUnlisted(q.code()), null)).toList());
     }
