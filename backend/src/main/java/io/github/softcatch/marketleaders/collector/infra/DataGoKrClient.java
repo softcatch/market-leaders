@@ -64,8 +64,9 @@ class DataGoKrClient implements MarketDataClient {
     /** 하루치와 지수 전체 기간 응답은 약 1MB다. */
     private static final long MAX_BODY_BYTES = 16L << 20;
 
-    /** 정상 응답의 resultCode와 오류 응답(JSON, XML)의 returnReasonCode를 함께 찾는다. */
-    private static final Pattern RESULT_CODE = Pattern.compile("(?:resultCode|returnReasonCode)\\W+(\\w+)");
+    /** 정상 응답의 resultCode와 오류 응답(JSON, XML)의 returnReasonCode를 함께 찾는다. 따옴표, 태그, 숫자의 끝까지 값 전체를 읽는다. */
+    private static final Pattern RESULT_CODE = Pattern.compile("(?:resultCode|returnReasonCode)"
+            + "(?:\"\\s*:\\s*\"?+|>)((?<=\")[^\"]*|(?<=>)[^<]*|[^,}\\s]*)");
     /** 포털의 일시 장애와 시간 초과. */
     private static final Set<String> TEMPORARY_CODES = Set.of("01", "04", "05");
     /** 키, 권한, 한도 오류. 5xx로 와도 다시 시도하지 않는다. */
@@ -185,8 +186,7 @@ class DataGoKrClient implements MarketDataClient {
                     int status = response.statusCode();
                     var matcher = RESULT_CODE.matcher(response.body());
                     String code = matcher.find() ? matcher.group(1) : "";
-                    boolean noError = code.isEmpty() || code.equals("00");
-                    if (status == 200 && noError) {
+                    if (status == 200 && code.equals("00")) {
                         return response.body();
                     }
                     // 두 자리 숫자가 아니면 서버가 보낸 값을 남기지 않는다.
