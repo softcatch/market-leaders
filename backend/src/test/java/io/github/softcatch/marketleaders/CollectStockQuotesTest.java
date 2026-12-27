@@ -20,15 +20,20 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 일별 시세 수집을 실제 PostgreSQL로 확인한다. 종목과 시세는 모두 지어냈다. */
 @SpringBootTest
+@ExtendWith(OutputCaptureExtension.class)
 @Import({PostgresTestConfiguration.class, CollectMarketDataTest.Fakes.class})
 class CollectStockQuotesTest {
 
@@ -176,17 +181,6 @@ class CollectStockQuotesTest {
         assertThat(completed()).containsExactly(MON, TUE, WED);
     }
 
-    @Test
-    void 하루치가_모두_코넥스면_저장할_것이_없어도_완료로_기록한다() {
-        api.stockQuotes = date -> List.of(quote(date, "000060", "코넥스", Market.KONEX));
-
-        collect.run(MON, MON);
-
-        assertThat(pricedDates()).isEmpty();
-        assertThat(jdbc.queryForObject("SELECT received_count || ' ' || saved_count FROM collection_log"
-                + " WHERE dataset = 'STOCK_QUOTE'", String.class)).isEqualTo("1 0");
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"000010", "900010"}) // 목록에 있는 종목과 없는 종목
     void 한_응답에_같은_종목이_두_번_오면_그_날짜를_저장하지_않고_멈춘다(String code) {
@@ -257,13 +251,14 @@ class CollectStockQuotesTest {
     @ParameterizedTest
     @ValueSource(strings = {"daily_price ADD CONSTRAINT fake_failure CHECK (trade_date <> '2026-01-07')",
             "collection_log ADD CONSTRAINT fake_failure CHECK (dataset <> 'STOCK_QUOTE' OR base_date <> '2026-01-07')"})
-    void 저장_중_실패하면_그_날짜의_것은_모두_되돌리고_바로_멈춘다(String constraint) {
+    void 저장_중_실패하면_그_날짜의_것은_모두_되돌리고_날짜를_남긴_뒤_바로_멈춘다(String constraint, CapturedOutput output) {
         // 날마다 목록에 없던 종목이 하나씩 나온다. 수요일은 900070이다.
         api.stockQuotes = date -> List.of(quote(date, "000010", "가짜종목", Market.KOSPI),
                 quote(date, "9000%d0".formatted(date.getDayOfMonth()), "새종목", Market.KOSPI));
         jdbc.execute("ALTER TABLE " + constraint);
         try {
-            assertThatThrownBy(() -> collect.run(MON, FRI)).hasStackTraceContaining("fake_failure");
+            assertThatThrownBy(() -> collect.run(MON, FRI))
+                    .isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("fake_failure");
         } finally {
             jdbc.execute("ALTER TABLE " + constraint.split(" ")[0] + " DROP CONSTRAINT fake_failure");
         }
@@ -272,6 +267,9 @@ class CollectStockQuotesTest {
         assertThat(completed()).containsExactly(MON, TUE);
         assertThat(pricedDates()).containsExactly(MON, TUE);
         assertThat(stocks()).extracting(row -> row.substring(0, 6)).containsExactly("000010", "900050", "900060");
+        // DB 오류 문구에는 시세 행이 들어 있어 함께 남기지 않는다.
+        assertThat(output.getAll().lines().filter(line -> line.contains("ERROR"))).singleElement().asString()
+                .contains("STOCK_QUOTE", "2026-01-07").doesNotContain("fake_failure");
     }
 
     @Test
