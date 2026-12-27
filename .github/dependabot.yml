@@ -12,6 +12,10 @@ updates:
     groups:
       backend-minor-patch:
         update-types: [minor, patch]
+    ignore:
+      # Spring Boot는 4.1로 정했으므로 4.1.x 패치만 받는다. 4.2 이상은 직접 판단해 올린다.
+      - dependency-name: org.springframework.boot
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /backend
