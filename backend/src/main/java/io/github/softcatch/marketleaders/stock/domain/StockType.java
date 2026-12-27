@@ -8,9 +8,12 @@ public enum StockType {
     /** 출처에 펀드를 알려주는 항목이 없어 직접 적는다. 맥쿼리인프라, KB발해인프라, 맵스리얼티. */
     private static final Set<String> FUND_CODES = Set.of("088980", "415640", "094800");
 
+    /** 법인명 때문에 펀드로 잘못 걸린 일반 회사. Set.of("종목코드")처럼 적고 회사 이름을 여기에 남긴다. */
+    private static final Set<String> NOT_FUND_CODES = Set.of();
+
     /** 종목명으로 구분하지 않는다. "메리츠"가 리츠로 걸린다. */
     public static StockType classify(String stockCode, String corporationName) {
-        if (FUND_CODES.contains(stockCode)) {
+        if (isListedFund(stockCode)) {
             return FUND;
         }
         if (!stockCode.endsWith("0")) {
@@ -19,13 +22,15 @@ public enum StockType {
         if (corporationName.contains("기업인수목적")) {
             return SPAC;
         }
-        return corporationName.contains("부동산투자회사") ? REIT : COMMON;
+        if (corporationName.contains("부동산투자회사")) { // "투자회사"보다 먼저 본다.
+            return REIT;
+        }
+        boolean fundName = corporationName.contains("투자회사") || corporationName.contains("투융자회사");
+        return fundName && !NOT_FUND_CODES.contains(stockCode) ? FUND : COMMON;
     }
 
-    /** 펀드 목록에 새로 적어야 할 수 있는 종목. 사람이 확인한다. */
-    public static boolean mayBeNewFund(String stockCode, String corporationName) {
-        StockType type = classify(stockCode, corporationName);
-        return type != FUND && type != REIT
-                && (corporationName.contains("투자회사") || corporationName.contains("투융자회사"));
+    /** 법인명과 관계없이 펀드로 적어 둔 종목. */
+    public static boolean isListedFund(String stockCode) {
+        return FUND_CODES.contains(stockCode);
     }
 }

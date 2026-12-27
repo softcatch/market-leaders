@@ -17,7 +17,7 @@
         WHERE stock.last_listed_on IS NULL OR stock.last_listed_on &lt;= EXCLUDED.last_listed_on
     </insert>
 
-    <select id="findListedCodes" resultType="string">
-        SELECT stock_code FROM stock WHERE last_listed_on IS NOT NULL
+    <select id="findFundOrNewerCodes" resultType="string">
+        SELECT stock_code FROM stock WHERE stock_type = 'FUND' OR last_listed_on > #{listedOn}
     </select>
 </mapper>

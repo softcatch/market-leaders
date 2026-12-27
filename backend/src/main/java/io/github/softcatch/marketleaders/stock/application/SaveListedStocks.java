@@ -9,6 +9,8 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 하루치 상장종목 목록을 종류를 구분해 저장한다. 부르는 쪽의 트랜잭션에 들어간다. */
 @Service
@@ -27,16 +29,23 @@ public class SaveListedStocks {
     }
 
     public void save(LocalDate listedOn, List<Listing> listings) {
-        Set<String> known = stocks.findListedCodes();
-        List<String> suspects = listings.stream()
-                .filter(l -> !known.contains(l.code()) && StockType.mayBeNewFund(l.code(), l.corporationName()))
-                .map(Listing::code).toList();
+        List<Stock> rows = listings.stream().map(l -> new Stock(l.code(), l.isin(), l.name(), l.market(),
+                StockType.classify(l.code(), l.corporationName()), listedOn)).toList();
+        Set<String> unchanged = stocks.findFundOrNewerCodes(listedOn);
+        List<String> newFunds = rows.stream()
+                .filter(stock -> stock.type() == StockType.FUND && !StockType.isListedFund(stock.code()))
+                .map(Stock::code).filter(code -> !unchanged.contains(code)).toList();
 
-        stocks.saveAll(listings.stream().map(l -> new Stock(l.code(), l.isin(), l.name(), l.market(),
-                StockType.classify(l.code(), l.corporationName()), listedOn)).toList());
+        stocks.saveAll(rows);
 
-        if (!suspects.isEmpty()) {
-            log.warn("펀드인지 확인할 새 종목: {}", suspects);
+        if (!newFunds.isEmpty()) {
+            // 완료 기록까지 저장된 뒤에 알린다. 되돌려지면 남기지 않는다.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    log.warn("법인명 때문에 펀드로 구분한 새 종목. 일반 회사인지 확인한다: {}", newFunds);
+                }
+            });
         }
     }
 }
