@@ -22,6 +22,15 @@ class RelativeStrengthTest {
     }
 
     @Test
+    void 점수를_반올림하지_않는다() {
+        // 네 기간 수익률이 모두 0.00000001이고 가중치 합은 1
+        List<BigDecimal> closes = new ArrayList<>(Collections.nCopies(253, new BigDecimal("100")));
+        closes.set(252, new BigDecimal("100.000001"));
+
+        assertThat(RelativeStrength.score(closes, 252).orElseThrow()).isEqualByComparingTo("0.00000001");
+    }
+
+    @Test
     void 거래일이_253일_이상이어야_값이_있다() {
         List<BigDecimal> closes = Collections.nCopies(253, new BigDecimal("100"));
 
