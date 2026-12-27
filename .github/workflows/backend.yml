@@ -1,0 +1,77 @@
+name: backend
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - backend/**
+      - .github/workflows/backend.yml
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - .github/workflows/backend.yml
+  # 코드가 그대로여도 새로 공개된 취약점을 찾는다. 매주 월요일 09:17(한국 시간), UTC로 적는다.
+  schedule:
+    - cron: "17 0 * * 1"
+
+permissions:
+  contents: read
+
+# PR은 번호로 묶어 이전 실행을 취소한다. main push와 주간 실행은 실행마다 그룹이 달라 취소되지 않는다.
+concurrency:
+  group: backend-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          check-latest: true # runner에 미리 깔린 버전 대신 최신 보안 패치를 받는다
+          cache: gradle
+
+      - name: Build and test
+        run: ./gradlew build
+
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-report
+          path: backend/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # 잠금 파일이 없으면 검사기가 의존성을 읽지 못한다. 실행과 테스트 의존성을 담은 gradle.lockfile을 CI에서만 만든다.
+      - name: List runtime and test dependencies
+        run: |
+          cat > "$RUNNER_TEMP/lock.init.gradle" <<'EOF'
+          allprojects {
+              configurations.matching { it.name in ['runtimeClasspath', 'testRuntimeClasspath'] }.configureEach {
+                  resolutionStrategy.activateDependencyLocking()
+              }
+          }
+          EOF
+          ./gradlew -q -I "$RUNNER_TEMP/lock.init.gradle" dependencies --write-locks
+
+      # 심각도와 관계없이 알려진 취약점이 있거나 읽은 의존성이 0개면 실패한다.
+      # 예외는 backend/osv-scanner.toml에 이유와 만료일(effectiveUntil)을 적어 추가한다.
+      - name: Scan vulnerabilities (osv-scanner v2.8.0)
+        run: >-
+          docker run --rm -v "$PWD:/backend:ro"
+          ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e
+          scan source --lockfile /backend/gradle.lockfile
