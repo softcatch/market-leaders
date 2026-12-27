@@ -59,11 +59,16 @@ class DateByDateCollector {
                 failures.add(dataset + " " + date + " (" + e.getMessage() + ")");
                 continue;
             }
-            transaction.executeWithoutResult(status -> {
-                held.verify();
-                int saved = save.applyAsInt(date, rows);
-                completed.complete(dataset, date, rows.size(), saved, OffsetDateTime.now(clock));
-            });
+            try {
+                transaction.executeWithoutResult(status -> {
+                    held.verify();
+                    int saved = save.applyAsInt(date, rows);
+                    completed.complete(dataset, date, rows.size(), saved, OffsetDateTime.now(clock));
+                });
+            } catch (RuntimeException e) {
+                log.error("{} {} 저장 실패", dataset, date); // DB 오류 메시지에 행 내용이 들어 있을 수 있어 예외는 남기지 않는다.
+                throw e;
+            }
             log.info("{} {} 수집 완료: {}건 받음", dataset, date, rows.size());
         }
         return failures;
