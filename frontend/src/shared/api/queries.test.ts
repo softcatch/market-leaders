@@ -1,5 +1,6 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { afterEach, expect, test, vi } from 'vitest'
+import { shouldRetry } from './client.ts'
 import {
   candlesQuery,
   leadersQuery,
@@ -162,4 +163,24 @@ test('앞 날짜의 응답이 늦게 와도 새 날짜의 결과를 덮지 않�
   expect(observer.getCurrentResult().data).toEqual(resultB)
   expect(client.getQueryData(leadersQuery({ date: dateB }).queryKey)).toEqual(resultB)
   unsubscribe()
+})
+
+const failBody = (code: string) => JSON.stringify({ success: false, error: { code, message: '오류' } })
+
+test.each<[string, number, () => Promise<Response>]>([
+  ['400 실패 응답', 1, async () => new Response(failBody('COMMON-001'), { status: 400 })],
+  ['404 실패 응답', 1, async () => new Response(failBody('STOCK-001'), { status: 404 })],
+  ['네트워크 실패', 4, () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['502 HTML', 4, async () => new Response('<html></html>', { status: 502 })],
+])('%s이면 모두 %i번 요청한다', async (_, times, impl) => {
+  const fetchMock = vi.fn<typeof fetch>(impl)
+  vi.stubGlobal('fetch', fetchMock)
+  const retrying = new QueryClient({
+    defaultOptions: { queries: { retry: shouldRetry, retryDelay: 0 } },
+  })
+
+  // fetchQuery는 기본 옵션의 retry를 따른다
+  await expect(retrying.fetchQuery(leadersQuery({}))).rejects.toThrow()
+  expect(fetchMock).toHaveBeenCalledTimes(times)
+  retrying.clear()
 })
