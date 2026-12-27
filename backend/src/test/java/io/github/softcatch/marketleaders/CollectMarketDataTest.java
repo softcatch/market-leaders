@@ -3,6 +3,7 @@ package io.github.softcatch.marketleaders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.awaitility.Awaitility.await;
 
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.softcatch.marketleaders.collector.application.CollectMarketData;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -29,6 +31,7 @@ import java.util.TimeZone;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -39,6 +42,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -115,6 +119,20 @@ class CollectMarketDataTest {
         api.everyDay("200.25");
         collect.run(MONDAY, FRIDAY);
         assertThat(rows()).hasSize(10).allMatch(row -> row.endsWith(" 200.25"));
+    }
+
+    @Test
+    void 한_번에_저장하는_1000행을_넘어도_모두_저장한다() {
+        LocalDate from = TODAY.minusDays(1099);
+        api.quotes = IntStream.range(0, 2200).mapToObj(i -> new IndexQuote(i < 1100 ? Market.KOSPI : Market.KOSDAQ,
+                from.plusDays(i % 1100), new BigDecimal(i + 1))).toList();
+
+        collect.run(from, TODAY);
+
+        // 값이 저장 순서라서 묶음 경계의 행이 빠지거나 겹치면 드러난다.
+        assertThat(jdbc.queryForList("SELECT close_value::int FROM market_index_daily ORDER BY close_value", Integer.class))
+                .contains(1000, 1001, 2000, 2001)
+                .isEqualTo(IntStream.rangeClosed(1, 2200).boxed().toList());
     }
 
     @ParameterizedTest
@@ -213,6 +231,27 @@ class CollectMarketDataTest {
         assertThat(rows()).isEmpty();
 
         api.duringCall = () -> { };
+        collect.run(MONDAY, FRIDAY);
+        assertThat(rows()).hasSize(10);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SELECT false", "SELECT 1 / 0 = 1"})
+    void 연결은_살아_있는데_잠금을_풀지_못해도_다음_실행이_된다(String brokenUnlock, CapturedOutput output) {
+        // 이 테스트의 컨테이너에서만 잠금 해제 함수를 바꾼다. 내장 함수는 덮어써도 원래대로 동작해 이름을 바꾼다.
+        jdbc.execute("ALTER FUNCTION pg_catalog.pg_advisory_unlock(bigint) RENAME TO original_unlock");
+        try {
+            jdbc.execute("CREATE FUNCTION public.pg_advisory_unlock(bigint) RETURNS boolean LANGUAGE sql VOLATILE AS '"
+                    + brokenUnlock + "'");
+            collect.run(MONDAY, FRIDAY);
+        } finally {
+            jdbc.execute("DROP FUNCTION IF EXISTS public.pg_advisory_unlock(bigint)");
+            jdbc.execute("ALTER FUNCTION pg_catalog.original_unlock(bigint) RENAME TO pg_advisory_unlock");
+        }
+        assertThat(output).contains("수집 잠금을 풀지 못해");
+        // 풀은 버린 연결을 다른 스레드에서 닫는다.
+        await().atMost(Duration.ofSeconds(10)).until(() -> advisoryLocks() == 0);
+
         collect.run(MONDAY, FRIDAY);
         assertThat(rows()).hasSize(10);
     }
