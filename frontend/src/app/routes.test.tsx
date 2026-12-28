@@ -9,7 +9,7 @@ afterEach(cleanup)
 
 test.each([
   ['/', '주도주 보드'],
-  ['/stocks', '종목 목록'],
+  ['/stocks', '종목'],
   ['/watchlist', '관심 종목'],
   ['/stocks/005930', '종목 상세'],
   ['/sectors', '산업군 목록'],
