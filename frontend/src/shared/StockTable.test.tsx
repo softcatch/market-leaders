@@ -1,0 +1,89 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import type { ComponentProps } from 'react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, expect, test, vi } from 'vitest'
+import type { StockListItem } from './api/types.ts'
+import { StockTable } from './StockTable.tsx'
+import { save } from './storage.ts'
+
+afterEach(() => {
+  cleanup()
+  save('ml.fav', [])
+  localStorage.clear()
+})
+
+// 모두 지어낸 값이다
+const stock: StockListItem = {
+  code: 'T00001', name: '달빛중공업', market: 'KOSPI', sector: { id: 7, name: '조선' }, closePrice: 52300,
+  changeRate: 4.6, rs: 97, isDelisted: false, volumeRatio: 2.34, volume: 1840000, tradingValue: 94760000000,
+  marketCap: 2092000000000, isNewHigh: false,
+}
+const table = (props: Partial<ComponentProps<typeof StockTable>> = {}, url = '/') => (
+  <MemoryRouter initialEntries={[url]}>
+    <StockTable stocks={[stock]} sort={{ key: 'rs', dir: 'desc' }} onSort={vi.fn()} empty="없음" {...props} />
+  </MemoryRouter>
+)
+const header = (name: string) => screen.getByRole('columnheader', { name })
+
+test('열 제목과 정렬 메뉴는 고른 기준과 방향을 알리고, aria-sort는 지금 정렬을 나타낸다', () => {
+  const onSort = vi.fn()
+  const { rerender } = render(table({ onSort }))
+  expect(header('RS').getAttribute('aria-sort')).toBe('descending')
+  fireEvent.click(within(header('RS')).getByRole('button'))
+  fireEvent.click(within(header('종목')).getByRole('button'))
+  const { value } = screen.getByRole<HTMLOptionElement>('option', { name: '시가총액' })
+  fireEvent.change(screen.getByRole('combobox', { name: '정렬' }), { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: '높은 순' }))
+  expect(onSort.mock.calls.map(([sort]) => sort)).toEqual([
+    { key: 'rs', dir: 'asc' }, { key: 'name', dir: 'asc' }, { key: 'marketCap', dir: 'desc' }, { key: 'rs', dir: 'asc' },
+  ])
+  rerender(table({ sort: { key: 'name', dir: 'asc' } }))
+  expect(header('종목').getAttribute('aria-sort')).toBe('ascending')
+  expect(header('RS').hasAttribute('aria-sort')).toBe(false)
+})
+
+test('받은 순서를 바꾸지 않는다', () => {
+  render(table({ stocks: [3, 99, 50].map((rs) => ({ ...stock, code: `T${rs}`, name: `종목${rs}`, rs })) }))
+  expect(screen.getAllByRole('link', { name: /^종목/ }).map((a) => a.textContent)).toEqual(['종목3', '종목99', '종목50'])
+})
+
+test('산업군 열을 빼면 보조 줄에도 산업군이 없다', () => {
+  const { container } = render(table({ sector: false }))
+  expect(container.textContent).not.toMatch(/산업군|조선/)
+})
+
+test('신규 상장, 신고가, 상장폐지를 표시하고, 상장폐지된 줄에는 링크와 별이 없다', () => {
+  const stocks = [
+    { ...stock, code: 'A', rs: 1 },
+    { ...stock, code: 'B', isNewHigh: true },
+    { ...stock, code: 'C', rs: null, volumeRatio: null, isNewHigh: null, isDelisted: true },
+  ]
+  render(table({ stocks }))
+  const rows = screen.getAllByRole('row').slice(1)
+  expect(rows.map((row) => row.textContent?.match(/신고가|신규 상장|상장폐지/g) ?? [])).toEqual([
+    [], ['신고가'], ['신규 상장', '상장폐지'],
+  ])
+  expect(rows.map((row) => row.querySelectorAll('a, button, [tabindex]').length > 0)).toEqual([true, true, false])
+  // RS와 거래량 배율
+  expect(within(rows[2]).getAllByText('-')).toHaveLength(2)
+})
+
+test('별로 빼면 뺀 종목을 화면에 전달하고, 담을 때는 전달하지 않는다', () => {
+  const onRemoved = vi.fn()
+  render(table({ onRemoved }))
+  const star = screen.getByRole('button', { name: '달빛중공업 관심 종목' })
+  fireEvent.click(star)
+  expect(onRemoved).not.toHaveBeenCalled()
+  fireEvent.click(star)
+  expect(onRemoved.mock.calls).toEqual([['T00001']])
+})
+
+test('종목 링크는 주소의 date만 잇는다', () => {
+  render(table({}, '/stocks?date=2026-03-13&page=2'))
+  expect(screen.getByRole('link', { name: '달빛중공업' }).getAttribute('href')).toBe('/stocks/T00001?date=2026-03-13')
+})
+
+test('0건이면 화면이 정한 문구가 보인다', () => {
+  render(table({ stocks: [], empty: '조건에 맞는 종목이 없습니다.' }))
+  expect(screen.getByText('조건에 맞는 종목이 없습니다.')).toBeTruthy()
+})

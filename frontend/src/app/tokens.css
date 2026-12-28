@@ -63,7 +63,9 @@ main:focus-visible{outline:0}
 .past[hidden]{display:none}.past b{font-weight:600}.past button{height:28px;font-weight:600;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 
 .new{font-size:11px;font-weight:500;color:var(--ink-2);border-bottom:2px solid var(--line);line-height:1.2;white-space:nowrap}
+.endn{color:#6b7280}tr.ended td,tr.ended td *{color:#6b7280;cursor:default}tr.ended td .badge{background:none;border:1px solid #c3c8cc;color:#6b7280!important}tr.ended td .nh{border-color:#c3c8cc}tr.ended .track i{background:#aeb4b9}
 .none{padding:48px 16px;text-align:center;color:var(--ink-2);border-top:2px solid var(--rule);border-bottom:1px solid var(--line)}
+.none a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
 .retry{height:32px;margin-left:12px;padding:0 4px;color:var(--ink);font-weight:500;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .foot{margin:40px 0 32px;border-top:1px solid var(--line);padding-top:14px;font-size:var(--fs-s);color:var(--ink-2)}
 .foot p{margin:0 0 4px}
