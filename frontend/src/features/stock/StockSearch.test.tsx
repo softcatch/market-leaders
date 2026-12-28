@@ -43,12 +43,15 @@ afterEach(() => {
   localStorage.clear()
 })
 
+let client: QueryClient
+
 const renderSearch = (path = '/') => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const router = createMemoryRouter([{ path: '*', Component: StockSearch }], {
     initialEntries: [path],
   })
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
@@ -144,6 +147,37 @@ test('결과를 누르면 그 종목으로 이동하고 목록이 닫힌다', as
   fireEvent.click(options[2])
   await waitFor(() => expect(path()).toBe('/stocks/T3'))
   expectClosed()
+})
+
+test('고른 뒤 같은 검색어의 결과가 줄어들면 Enter는 첫 결과로 이동한다', async () => {
+  const path = renderSearch()
+  await search('달빛', THREE)
+  press('ArrowDown')
+  press('ArrowDown')
+
+  // 창에 다시 돌아왔을 때처럼 같은 검색어를 다시 요청한다
+  act(() => void client.invalidateQueries())
+  await waitFor(() => expect(requests).toHaveLength(2))
+  requests[1].answer([stock('T9', '달빛아홉')])
+  await waitFor(() => expect(names()).toEqual([expect.stringContaining('달빛아홉')]))
+
+  press('Enter')
+  await waitFor(() => expect(path()).toBe('/stocks/T9'))
+  expectClosed()
+})
+
+test.each(['클릭으로', 'Enter로'])('종목코드에 주소의 특수 글자가 있어도 %s 그 종목에 이동한다', async (how) => {
+  const path = renderSearch()
+  const code = 'a/b?x=1#y'
+  const [option] = await search('달빛', [stock(code, '달빛특수')])
+
+  if (how === '클릭으로') fireEvent.click(option)
+  else press('Enter')
+
+  await waitFor(() => expect(path()).not.toBe('/'))
+  const segments = path().split('/')
+  expect(segments).toHaveLength(3)
+  expect(segments.map(decodeURIComponent)).toEqual(['', 'stocks', code])
 })
 
 test('Esc는 목록을 닫고, 닫힌 뒤의 Enter는 이동하지 않는다', async () => {

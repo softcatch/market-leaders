@@ -12,12 +12,15 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const renderApp = () =>
+const renderApp = (initialEntries = ['/stocks']) => {
+  const router = createMemoryRouter(routes, { initialEntries })
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <RouterProvider router={createMemoryRouter(routes, { initialEntries: ['/stocks'] })} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
+}
 
 test('모든 화면의 틀에 검색, 출처 표시, 안내가 하나씩 있다', async () => {
   renderApp()
@@ -69,4 +72,29 @@ test('검색 중이거나 실패하면 결과 목록이 열리지 않고, 메뉴
 
   fireEvent.click(screen.getByRole('link', { name: '산업군' }))
   expect(await screen.findByRole('heading', { level: 1, name: '산업군 목록' })).toBeTruthy()
+})
+
+test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과가 열린 채 %s 목록이 닫히고 검색어가 비워진다', async (how) => {
+  const found = {
+    code: 'T1', name: '달빛하나', market: 'KOSDAQ', sector: { id: 1, name: '조선' },
+    closePrice: 1000, changeRate: 1, rs: 50, volumeRatio: 1,
+    volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
+  }
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found] } }),
+  )
+  const router = renderApp(['/sectors', '/stocks'])
+  const input = await screen.findByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
+  fireEvent.change(input, { target: { value: '달빛' } })
+  await screen.findByRole('option')
+
+  if (how === '뒤로 가면') await act(() => router.navigate(-1))
+  else fireEvent.click(screen.getByRole('link', { name: '산업군' }))
+
+  expect(await screen.findByRole('heading', { level: 1, name: '산업군 목록' })).toBeTruthy()
+  // 화면이 바뀌며 검색창을 새로 그려도 되므로 다시 찾는다
+  const after = screen.getByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
+  expect(after.value).toBe('')
+  expect(after.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('listbox')).toBeNull()
 })

@@ -3,11 +3,15 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { FAV_MAX, setFavorites, toggleFavorite, useFavorites } from './favorites.ts'
 import { MarketFilter } from './MarketFilter.tsx'
 import { StarButton } from './StarButton.tsx'
+import { save as resetSaved } from './storage.ts'
 import { Toast } from './Toast.tsx'
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  // 저장이 막혔을 때 메모리에 남은 값이 다음 테스트로 넘어가지 않게 한다
+  resetSaved('ml.fav', [])
+  resetSaved('ml.market', 'ALL')
   localStorage.clear()
 })
 
@@ -106,19 +110,39 @@ test('다른 탭에서 바꾼 관심 종목이 바로 보인다', () => {
   expect(star().getAttribute('aria-pressed')).toBe('false')
 })
 
-test('localStorage가 막혀 있어도 부품이 그려지고, 눌러도 오류가 나지 않는다', () => {
-  vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => {
-    throw new DOMException('막힘', 'SecurityError')
-  })
+const blocked = () => {
+  throw new DOMException('막힘', 'SecurityError')
+}
+
+test('읽기만 실패하면 저장된 관심 종목을 덮지 않고, 누른 별은 담긴 것으로 보인다', () => {
+  save('["T00001"]')
+  const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked)
+  render(<StarButton code="T00013" name="달빛중공업" />)
+
+  fireEvent.click(star())
+  expect.soft(star().getAttribute('aria-pressed')).toBe('true')
+
+  getItem.mockRestore()
+  expect(saved()).toEqual(['T00001'])
+})
+
+test.each<[string, () => unknown]>([
+  ['모두', () => vi.spyOn(window, 'localStorage', 'get').mockImplementation(blocked)],
+  ['쓰기만', () => vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked)],
+])('localStorage가 %s 막혀 있어도 누른 별과 시장이 그 화면에서 유지된다', (_, block) => {
+  block()
   render(
     <>
       <MarketFilter />
       <StarButton code="T00001" name="달빛중공업" />
     </>,
   )
+  const kosdaq = () => screen.getByRole('button', { name: '코스닥' })
+  expect(kosdaq().getAttribute('aria-pressed')).toBe('false')
+  expect(star().getAttribute('aria-pressed')).toBe('false')
 
-  fireEvent.click(screen.getByRole('button', { name: '코스닥' }))
+  fireEvent.click(kosdaq())
   fireEvent.click(star())
-  expect(() => toggleFavorite('T00013')).not.toThrow()
-  expect(star()).toBeTruthy()
+  expect(kosdaq().getAttribute('aria-pressed')).toBe('true')
+  expect(star().getAttribute('aria-pressed')).toBe('true')
 })
