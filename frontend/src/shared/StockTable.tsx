@@ -42,6 +42,8 @@ const HEADER_ONLY: (readonly [StockSort, string])[] = [
   ['sector', '산업군'],
 ]
 
+const isText = (key: StockSort) => ['name', 'market', 'sector'].includes(key)
+const firstDir = (key: StockSort): Sort['dir'] => (isText(key) ? 'asc' : 'desc')
 const reverse = ({ key, dir }: Sort): Sort => ({ key, dir: dir === 'asc' ? 'desc' : 'asc' })
 
 function Rate({ value }: { value: number }) {
@@ -56,14 +58,13 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
 
   const shownMetric = METRICS.some(([key]) => key === sort.key) ? sort.key : 'rs'
   const metricClass = (key: StockSort) => `m ${key}${key === shownMetric ? ' on' : ''}`
-  const directions = sort.key === 'name' ? ['가나다순', '가나다 역순'] : ['낮은 순', '높은 순']
+  const directions = isText(sort.key) ? ['가나다순', '가나다 역순'] : ['낮은 순', '높은 순']
 
   const header = (key: StockSort, label: string, className: string) => {
     const active = key === sort.key
-    const first = ['name', 'market', 'sector'].includes(key) ? 'asc' : 'desc'
     return (
       <th key={key} className={className} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
-        <button type="button" onClick={() => onSort(active ? reverse(sort) : { key, dir: first })}>
+        <button type="button" onClick={() => onSort(active ? reverse(sort) : { key, dir: firstDir(key) })}>
           {label}
           <span className="a" aria-hidden="true">
             {active && (sort.dir === 'asc' ? '▴' : '▾')}
@@ -82,7 +83,7 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
             value={sort.key}
             onChange={(e) => {
               const key = e.target.value as StockSort
-              onSort({ key, dir: key === 'name' ? 'asc' : 'desc' })
+              onSort({ key, dir: firstDir(key) })
             }}
           >
             {[...MENU, ...HEADER_ONLY.filter(([key]) => key === sort.key)].map(([key, label]) => (
