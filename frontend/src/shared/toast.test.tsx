@@ -67,3 +67,13 @@ test('새 안내는 앞 안내를 대신하고 6초를 새로 센다', () => {
   pass(1)
   expect(screen.queryByText('새 안내')).toBeNull()
 })
+
+test('취소가 새 안내를 띄우면 그 안내가 남는다', () => {
+  render(<Toast />)
+  act(() => showToast('앞 안내', () => showToast('새 안내')))
+
+  fireEvent.click(screen.getByRole('button', { name: '취소' }))
+
+  expect(screen.getByRole('status').textContent).toBe('새 안내')
+  expect(undoButton()).toBeNull()
+})
