@@ -6,6 +6,7 @@ import static java.util.stream.Collectors.partitioningBy;
 import static java.util.stream.Collectors.toSet;
 
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
+import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
@@ -13,6 +14,7 @@ import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
+import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
 import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
 import io.github.softcatch.marketleaders.stock.application.FindMissingStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks;
@@ -36,7 +38,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 기간의 시장 자료를 받아 저장한다. API 호출은 트랜잭션 밖에서 하고, 그동안 잠금 연결 하나만 쥔다. */
+/** 기간의 시장 자료를 받아 저장하고, 모두 받았으면 기준가 변경을 갱신한다. API 호출은 트랜잭션 밖에서 하고, 그동안 잠금 연결 하나만 쥔다. */
 @Service
 public class CollectMarketData {
 
@@ -45,6 +47,7 @@ public class CollectMarketData {
     private final MarketDataClient client;
     private final MarketIndexStore indexes;
     private final CollectionLock lock;
+    private final CollectionLog completed;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final DateByDateCollector dateByDate;
@@ -52,14 +55,16 @@ public class CollectMarketData {
     private final SaveQuotedStocks quotedStocks;
     private final SaveDailyPrices dailyPrices;
     private final FindMissingStocks missingStocks;
+    private final RefreshPriceAdjustments priceAdjustments;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
-            TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
+            CollectionLog completed, TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
             SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
-            FindMissingStocks missingStocks) {
+            FindMissingStocks missingStocks, RefreshPriceAdjustments priceAdjustments) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
+        this.completed = completed;
         this.transaction = transaction;
         this.clock = clock;
         this.dateByDate = dateByDate;
@@ -67,6 +72,7 @@ public class CollectMarketData {
         this.quotedStocks = quotedStocks;
         this.dailyPrices = dailyPrices;
         this.missingStocks = missingStocks;
+        this.priceAdjustments = priceAdjustments;
     }
 
     /** from과 to를 모두 포함한다. */
@@ -85,11 +91,33 @@ public class CollectMarketData {
             if (!failures.isEmpty()) {
                 throw new IncompleteDataException("완료하지 못한 날짜: " + String.join(", ", failures));
             }
+            verifyNoQuoteGaps();
+            transaction.executeWithoutResult(status -> {
+                held.verify();
+                priceAdjustments.refresh();
+            });
         }
     }
 
-    /** @return 기간의 거래일 */
-    private SortedSet<LocalDate> collectIndexes(CollectionLock.Held held, LocalDate from, LocalDate to) {
+    /** 받은 시세 사이에 거래일이 빠지면 다음 거래일의 평소 주가 변동이 기준가 변경으로 저장된다. 지난 실행에서 빠진 날도 본다. */
+    private void verifyNoQuoteGaps() {
+        SortedSet<LocalDate> done = new TreeSet<>(completed.findCompletedDates(Dataset.STOCK_QUOTE));
+        if (done.isEmpty()) {
+            return;
+        }
+        List<LocalDate> gaps = indexes.findDates(done.first(), done.last()).stream()
+                .filter(date -> !done.contains(date)).toList();
+        if (!gaps.isEmpty()) {
+            throw new IncompleteDataException("받은 시세 사이에 빠진 거래일이 있어 기준가 변경을 갱신하지 않았다. --from="
+                    + gaps.getFirst() + " --to=" + gaps.getLast() + "로 다시 받는다: " + gaps);
+        }
+    }
+
+    /** @return 요청한 기간의 거래일 */
+    private SortedSet<LocalDate> collectIndexes(CollectionLock.Held held, LocalDate requestedFrom, LocalDate to) {
+        // 지수가 0건이었거나 요청하지 않은 거래일도 빠진 날로 잡히도록 저장된 마지막 날의 다음 날부터 받는다.
+        LocalDate latest = indexes.findLatestDate();
+        LocalDate from = latest != null && latest.isBefore(requestedFrom) ? latest.plusDays(1) : requestedFrom;
         List<IndexQuote> quotes = new ArrayList<>(client.fetchIndex(Market.KOSPI, from, to));
         quotes.addAll(client.fetchIndex(Market.KOSDAQ, from, to));
 
@@ -112,7 +140,7 @@ public class CollectMarketData {
         });
         log.info("지수 수집 완료 {}~{}: 거래일 {}일, {}행 저장", from, to, tradingDays.size(), quotes.size());
         logMissingDays(from, to, tradingDays);
-        return tradingDays;
+        return tradingDays.tailSet(requestedFrom);
     }
 
     /** 휴장일과 아직 갱신되지 않은 날은 똑같이 0건으로 온다. 더 나중 지수가 있을 때만 휴장일로 본다. */

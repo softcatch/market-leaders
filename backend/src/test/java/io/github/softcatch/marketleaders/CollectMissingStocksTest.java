@@ -116,7 +116,7 @@ class CollectMissingStocksTest {
 
         api.listedCalls.clear();
         api.listed = normal;
-        collect.run(FRI, FRI);
+        collect.run(THU, FRI);
         assertThat(api.listedCalls).containsExactly(FRI, DEC_29);
         assertThat(stocks()).contains("000110 목록2025-12-29 COMMON 2025-12-29",
                 "000130 목록2026-01-06 COMMON 2026-01-06");
@@ -166,7 +166,7 @@ class CollectMissingStocksTest {
 
         api.listedCalls.clear();
         api.listed = listed;
-        collect.run(FRI, FRI);
+        collect.run(THU, FRI);
         assertThat(api.listedCalls).containsExactly(FRI, DEC_30);
         assertThat(stocks()).contains("000110 목록2025-12-30 COMMON 2025-12-30");
     }
