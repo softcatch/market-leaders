@@ -44,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   localStorage.clear()
 })
@@ -394,12 +395,15 @@ test('다시 시도하는 동안 버튼으로 옮긴 초점은 또 실패해도 
 
   const again = await retry()
   act(() => button.focus())
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus')
   again.fail()
 
   await waitFor(() => expect(failure()).not.toBe(alert))
   expect(failure()?.textContent).toContain('검색하지 못했습니다.')
   expect(retryButton()).toBe(button)
   expect(document.activeElement).toBe(button)
+  // 옮겼다가 돌아와도 화면 낭독기가 다시 읽을 수 있으므로 한 번도 옮기지 않아야 한다
+  expect(focus).not.toHaveBeenCalled()
 })
 
 test('이전 검색어의 실패가 늦게 와도 새 검색어의 결과를 덮지 않는다', async () => {

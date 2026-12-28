@@ -196,7 +196,7 @@ test.each<[string, string[], string, string]>([
 })
 
 test('담은 개수에 형식이 틀리거나 중복된 값은 빠지고 볼 수 없는 종목은 든다. 처음 나온 순서를 지킨다', () => {
-  save(JSON.stringify(['T00013', 'T0001', 'GON100', '', 'T00013', 'T000011', 'T0-001', '달빛중공업주', ' T00001', 'T00001\n', 'T00001', 'GON100']))
+  save(JSON.stringify(['T00013', 'T0001', 'GON100', '', 'T00013', 'T000011', 'T0-001', '달빛중공업주', ' T00001', 'T00001\n', 'T00001', 'GON100', 'gon101', 'T0000a']))
   const { result } = renderHook(() => useFavorites())
   expect(result.current).toEqual(['T00013', 'GON100', 'T00001'])
 })

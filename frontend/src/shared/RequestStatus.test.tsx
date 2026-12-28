@@ -172,9 +172,12 @@ describe.each([false, true])('LoadError의 초점(StrictMode %s)', (reactStrictM
     const { rerender } = render(error(), { reactStrictMode })
     const button = retryButton()
     act(() => button.focus())
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
 
     rerender(error())
     expect(document.activeElement).toBe(button)
+    // 옮겼다가 돌아와도 화면 낭독기가 다시 읽을 수 있으므로 한 번도 옮기지 않아야 한다
+    expect(focus).not.toHaveBeenCalled()
   })
 
   test('main이 없는 곳에서 사라져도 오류가 나지 않는다', () => {
