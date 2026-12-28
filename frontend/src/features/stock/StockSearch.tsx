@@ -17,6 +17,8 @@ export function StockSearch() {
   // 기다리는 중이거나 실패하면 목록을 열지 않는다
   const stocks = isSuccess ? data.data.stocks.slice(0, 8) : []
   const shown = open && isSuccess
+  // 고른 뒤 결과가 줄어 그 항목이 없어지면 고르지 않은 것으로 본다
+  const current = active < stocks.length ? active : -1
 
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
@@ -39,11 +41,11 @@ export function StockSearch() {
     if (stocks.length === 0) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
-      const next = event.key === 'ArrowDown' ? active + 1 : Math.max(active, 0) - 1
+      const next = event.key === 'ArrowDown' ? current + 1 : Math.max(current, 0) - 1
       setActive((next + stocks.length) % stocks.length)
       setOpen(true)
     } else if (event.key === 'Enter' && shown) {
-      navigate(`/stocks/${stocks[Math.max(active, 0)].code}`)
+      navigate(`/stocks/${encodeURIComponent(stocks[Math.max(current, 0)].code)}`)
       change('')
     }
   }
@@ -58,7 +60,7 @@ export function StockSearch() {
         role="combobox"
         aria-expanded={shown}
         aria-controls="stock-hits"
-        aria-activedescendant={shown && active >= 0 ? `stock-hit-${active}` : undefined}
+        aria-activedescendant={shown && current >= 0 ? `stock-hit-${current}` : undefined}
         autoComplete="off"
         value={text}
         onChange={(event) => change(event.target.value)}
@@ -71,8 +73,8 @@ export function StockSearch() {
             key={code}
             id={`stock-hit-${i}`}
             role="option"
-            aria-selected={i === active}
-            to={`/stocks/${code}`}
+            aria-selected={i === current}
+            to={`/stocks/${encodeURIComponent(code)}`}
             onClick={() => change('')}
           >
             <StockMark name={name} />

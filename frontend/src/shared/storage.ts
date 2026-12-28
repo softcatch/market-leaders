@@ -25,6 +25,7 @@ export const load = (key: string) => parse(read(key))
 export function save(key: string, value: unknown) {
   const text = JSON.stringify(value)
   try {
+    localStorage.getItem(key) // 읽지 못하는데 쓰면 화면이 모르는 기존 저장값을 덮는다
     localStorage.setItem(key, text)
     memory.delete(key)
   } catch {

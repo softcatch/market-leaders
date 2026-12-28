@@ -1,8 +1,9 @@
-import { Link, NavLink, Outlet } from 'react-router'
+import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { StockSearch } from '../features/stock/StockSearch.tsx'
 import { Toast } from '../shared/Toast.tsx'
 
 export function Layout() {
+  const { pathname } = useLocation()
   return (
     <>
       <header className="top">
@@ -16,7 +17,7 @@ export function Layout() {
             <NavLink to="/sectors">산업군</NavLink>
             <NavLink to="/watchlist">관심</NavLink>
           </nav>
-          <StockSearch />
+          <StockSearch key={pathname} />
         </div>
       </header>
       <main className="wrap">
