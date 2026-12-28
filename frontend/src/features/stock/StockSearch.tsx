@@ -1,0 +1,93 @@
+import { useQuery } from '@tanstack/react-query'
+import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router'
+import { stocksQuery } from '../../shared/api/queries.ts'
+import { MarketBadge } from '../../shared/MarketBadge.tsx'
+import { StockMark } from '../../shared/StockMark.tsx'
+
+export function StockSearch() {
+  const [text, setText] = useState('')
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const box = useRef<HTMLDivElement>(null)
+  const navigate = useNavigate()
+
+  const query = text.trim()
+  const { data, isSuccess } = useQuery({ ...stocksQuery({ query }), enabled: query !== '' })
+  // 기다리는 중이거나 실패하면 목록을 열지 않는다
+  const stocks = isSuccess ? data.data.stocks.slice(0, 8) : []
+  const shown = open && isSuccess
+  // 고른 뒤 결과가 줄어 그 항목이 없어지면 고르지 않은 것으로 본다
+  const current = active < stocks.length ? active : -1
+
+  useEffect(() => {
+    const closeOutside = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', closeOutside)
+    return () => document.removeEventListener('pointerdown', closeOutside)
+  }, [])
+
+  const change = (value: string) => {
+    setText(value)
+    setActive(-1)
+    setOpen(true)
+  }
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    // Safari는 한글 조합을 끝내는 키를 isComposing 없이 keyCode 229로 보낸다
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') setOpen(false)
+    if (stocks.length === 0) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const next = event.key === 'ArrowDown' ? current + 1 : Math.max(current, 0) - 1
+      setActive((next + stocks.length) % stocks.length)
+      setOpen(true)
+    } else if (event.key === 'Enter' && shown) {
+      navigate(`/stocks/${encodeURIComponent(stocks[Math.max(current, 0)].code)}`)
+      change('')
+    }
+  }
+
+  return (
+    <div className="find" ref={box}>
+      <input
+        className="search"
+        type="search"
+        placeholder="종목명, 종목코드"
+        aria-label="종목 검색"
+        role="combobox"
+        aria-expanded={shown}
+        aria-controls="stock-hits"
+        aria-activedescendant={shown && current >= 0 ? `stock-hit-${current}` : undefined}
+        autoComplete="off"
+        value={text}
+        onChange={(event) => change(event.target.value)}
+        onFocus={() => setOpen(true)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="hits" id="stock-hits" role="listbox" hidden={!shown}>
+        {stocks.map(({ code, name, market, sector }, i) => (
+          <Link
+            key={code}
+            id={`stock-hit-${i}`}
+            role="option"
+            aria-selected={i === current}
+            to={`/stocks/${encodeURIComponent(code)}`}
+            onClick={() => change('')}
+          >
+            <StockMark name={name} />
+            <span>
+              <b>{name}</b> <MarketBadge market={market} />
+              <small>
+                {code} {sector?.name}
+              </small>
+            </span>
+          </Link>
+        ))}
+        {isSuccess && stocks.length === 0 && <p>찾는 종목이 없습니다. 종목명이나 종목코드를 확인해 주세요.</p>}
+      </div>
+    </div>
+  )
+}

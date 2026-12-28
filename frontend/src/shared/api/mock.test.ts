@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { mockResponse } from './mock.ts'
 import type { stocksQuery } from './queries.ts'
-import type { Leaders, StockList, StockListItem } from './types.ts'
+import type { Leaders, StockDetail, StockList, StockListItem } from './types.ts'
 
 type Item = Record<string, unknown>
 type Body = { success: boolean; asOf: string; data: Item; error: { code: string; message: string } }
@@ -195,6 +195,30 @@ test('stocks는 codes나 sectorId가 있으면 page를 무시하고 모두 주�
   }
   for (const params of ['codes=NOPE00', 'sectorId=999999']) {
     expect(stockList(params), params).toEqual({ totalCount: 0, totalPages: 0, stocks: [] })
+  }
+})
+
+test('stocks는 codes나 sectorId가 있으면 50종목이 넘어도 한 번에 모두 준다', () => {
+  // 가짜 종목이 50개보다 적어 두 번째 인자로 늘린 목록을 넣는다
+  const [first] = stockList('').stocks
+  const detail = ok(`/api/stocks/${first.code}`).data as StockDetail
+  const many = Array.from({ length: 60 }, (_, i) => ({
+    ...first,
+    ...detail,
+    highGapPct: 0,
+    code: `M${i}`,
+    sector: { id: 1, name: '조선' },
+  }))
+  const list = (params: string) => {
+    const { body } = mockResponse(new URL(`/api/stocks?${params}`, 'http://localhost'), many)
+    return (body as { data: StockList }).data
+  }
+
+  expect(list('').stocks).toHaveLength(50)
+  for (const params of [`codes=${codesOf(many).join(',')}`, 'sectorId=1']) {
+    const { stocks, ...counts } = list(params)
+    expect(new Set(codesOf(stocks)), params).toEqual(new Set(codesOf(many)))
+    expect(counts, params).toEqual({ totalCount: 60, totalPages: 1 })
   }
 })
 
