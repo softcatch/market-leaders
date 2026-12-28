@@ -445,3 +445,31 @@ test('결과가 있던 검색어를 다시 받다가 실패하면 이전 결과�
   await wait()
   expect(path()).toBe('/')
 })
+
+test('전에 실패한 검색어를 다시 입력하면 기다리는 중에는 실패 문구를 보여주지 않는다', async () => {
+  renderSearch()
+  await searchAndFail('가')
+  await search('가나', THREE)
+
+  type('가')
+  await waitFor(() => expect(requests).toHaveLength(3))
+  await wait()
+  expect(failure()).toBeNull()
+  expectClosed()
+
+  requests[2].fail()
+  expect(await screen.findByRole('alert')).toBeTruthy()
+})
+
+// 입력 칸에서 누르는 Esc는 위의 '기다리는 중에는 열리지 않고' 테스트가 확인한다
+test('"다시 시도"에서 Esc를 누르면 실패 문구가 닫히고 초점이 입력 칸으로 간다', async () => {
+  renderSearch()
+  await searchAndFail('달빛')
+  act(() => retryButton().focus())
+
+  fireEvent.keyDown(retryButton(), { key: 'Escape' })
+  expect(failure()).toBeNull()
+  expectClosed()
+  expect(document.activeElement).toBe(input())
+  expect(requests).toHaveLength(1)
+})
