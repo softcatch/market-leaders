@@ -31,7 +31,12 @@ export function PastNotice({ asOf }: { asOf: string | undefined }) {
               </>
             )}
           </span>
-          <button type="button" onClick={() => setDate(undefined)}>
+          {/* 누르는 동안 날짜 칸을 떠나면 안내 줄 높이가 바뀌어 버튼이 밀리므로 초점을 옮기지 않는다 */}
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => setDate(undefined)}
+          >
             최근 날짜로
           </button>
         </>

@@ -25,11 +25,15 @@ export function useAsOf() {
 export function useSetDate() {
   const [, setParams] = useSearchParams()
   return (date: string | undefined) =>
-    setParams((params) => {
-      if (date) params.set('date', date)
-      else params.delete('date')
-      return params
-    })
+    setParams(
+      (params) => {
+        if (date) params.set('date', date)
+        else params.delete('date')
+        return params
+      },
+      // 휴대폰은 날짜 칸을 떠나자마자 클릭이 오므로, 그 클릭이 옛 날짜를 쓰지 않게 바로 다시 그린다
+      { flushSync: true },
+    )
 }
 
 // 다른 화면으로 가는 경로에 지금 주소의 date를 붙인다

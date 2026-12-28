@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
-import { useLocation, useNavigationType } from 'react-router'
+import { type MouseEvent, useState } from 'react'
+import { useLocation } from 'react-router'
 import { tradingDatesQuery } from '../api/queries.ts'
 import { showToast } from '../toast.ts'
 import { isDate, useAsOf, useSetDate } from './useAsOf.ts'
@@ -26,15 +26,13 @@ export function DatePicker() {
   const shown = date ? (dates.findLast((day) => day <= date) ?? date) : last
   const index = dates.findIndex((day) => day === shown)
 
-  // 치는 중인 값. Enter를 누르거나 칸을 떠나면 비운다
+  // 치는 중인 값. Enter를 누르거나 칸을 떠나거나 주소가 바뀌면 비운다
   const [typed, setTyped] = useState<string>()
   const { key } = useLocation()
-  const navigationType = useNavigationType()
   const [seenKey, setSeenKey] = useState(key)
   if (key !== seenKey) {
     setSeenKey(key)
-    // 입력칸에 있는 채로 뒤로 가면 주소의 날짜를 보여준다
-    if (navigationType === 'POP') setTyped(undefined)
+    setTyped(undefined)
   }
 
   const go = (day: string) => {
@@ -52,9 +50,18 @@ export function DatePicker() {
     else if (last) showToast(`${dotted(dates[0])}부터 ${dotted(last)}까지 고를 수 있습니다.`)
   }
 
+  // iOS는 버튼을 눌러도 칸에 초점이 남으므로, 직접 옮겨 친 날짜를 먼저 반영한다
+  const takeFocus = ({ currentTarget }: MouseEvent<HTMLElement>) => currentTarget.focus()
+
   return (
     <div className="day">
-      <button type="button" aria-label="이전 거래일" disabled={index < 1} onClick={() => go(dates[index - 1])}>
+      <button
+        type="button"
+        aria-label="이전 거래일"
+        disabled={index < 1}
+        onMouseDown={takeFocus}
+        onClick={() => go(dates[index - 1])}
+      >
         ‹
       </button>
       <div className="date">
@@ -86,6 +93,8 @@ export function DatePicker() {
             max={last}
             disabled={!last}
             value={shown ?? ''}
+            // 달력을 닫은 뒤 초점이 남은 채로 숫자를 치면 날짜가 바뀐다
+            onKeyDown={(event) => /^\d$/.test(event.key) && event.preventDefault()}
             onChange={({ target }) => inRange(target.value) && go(target.value)}
           />
         </i>
@@ -94,6 +103,7 @@ export function DatePicker() {
         type="button"
         aria-label="다음 거래일"
         disabled={index < 0 || shown === last}
+        onMouseDown={takeFocus}
         onClick={() => go(dates[index + 1])}
       >
         ›
