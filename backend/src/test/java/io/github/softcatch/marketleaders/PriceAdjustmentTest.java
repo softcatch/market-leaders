@@ -165,6 +165,7 @@ class PriceAdjustmentTest {
     void 구간에_시세가_없는_종목은_결과에_없고_기준_날짜가_종료일보다_앞이면_거절한다() {
         save(A, 1, "1000", "0", 10);
         save(B, 5, "1000", "0", 10);
+        save(D, 1, "1000", "0", 10); // 구간에 시세가 있지만 요청하지 않아 결과에 없어야 한다.
 
         assertThat(adjustedPrices.find(List.of(A, B, C), day(1), day(4), day(4))).containsOnlyKeys(A);
         assertThat(adjustedPrices.find(List.of(), day(1), day(4), day(4))).isEmpty();
