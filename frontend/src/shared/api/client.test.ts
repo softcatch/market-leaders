@@ -25,7 +25,7 @@ test('성공 응답이면 asOf와 data를 함께 돌려준다', async () => {
 
 test.each([
   [400, 'COMMON-001', '날짜 형식이 올바르지 않습니다.'],
-  [404, 'STOCK-001', '종목을 찾을 수 없습니다.'],
+  [404, 'STOCK-001', '볼 수 없는 종목입니다.'],
 ])('%i 실패 응답이면 code와 message를 가진 오류가 된다', async (status, code, message) => {
   respond(status, JSON.stringify({ success: false, error: { code, message } }))
 

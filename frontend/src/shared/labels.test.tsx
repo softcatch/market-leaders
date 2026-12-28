@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, test } from 'vitest'
+import { Delisted } from './Delisted.tsx'
 import { MarketBadge } from './MarketBadge.tsx'
 import { NewListing } from './NewListing.tsx'
 import { StockMark } from './StockMark.tsx'
@@ -30,4 +31,14 @@ test('RS가 null일 때만 "신규 상장"을 붙인다', () => {
     rerender(<NewListing rs={rs} />)
     expect(container.innerHTML, String(rs)).toBe('')
   }
+})
+
+test('상장폐지된 종목에만 "신규 상장"과 같은 모양으로 "상장폐지"를 붙이고 날짜는 붙이지 않는다', () => {
+  const newListing = render(<NewListing rs={null} />).container.innerHTML
+  const { container, rerender } = render(<Delisted isDelisted />)
+  expect(container.textContent).toBe('상장폐지')
+  expect(container.innerHTML.replace('상장폐지', '신규 상장')).toBe(newListing)
+
+  rerender(<Delisted isDelisted={false} />)
+  expect(container.innerHTML).toBe('')
 })
