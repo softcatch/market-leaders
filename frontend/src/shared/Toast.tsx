@@ -10,8 +10,9 @@ export function Toast() {
         <button
           type="button"
           onClick={() => {
-            undo()
+            // 먼저 닫아야 undo가 띄운 새 안내가 지워지지 않는다
             hideToast()
+            undo()
           }}
         >
           취소
