@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { mockResponse } from './mock.ts'
 import type { stocksQuery } from './queries.ts'
-import type { Leaders, StockDetail, StockList, StockListItem } from './types.ts'
+import type { Leaders, SectorList, StockDetail, StockList, StockListItem } from './types.ts'
 
 type Item = Record<string, unknown>
 type Body = { success: boolean; asOf: string; data: Item; error: { code: string; message: string } }
@@ -30,7 +30,7 @@ const stockPath = () => `/api/stocks/${String(items('/api/stocks', 'stocks')[0].
 const sectorPath = () => `/api/sectors/${String(items('/api/sectors', 'sectors')[0].id)}`
 
 // docs/04의 필드 표. 뒤에 ?가 붙은 필드는 null일 수 있지만 키는 있어야 한다
-const STOCK = 'code name market sector? closePrice changeRate rs? volumeRatio?'
+const STOCK = 'code name market sector? closePrice changeRate rs? isDelisted volumeRatio?'
 const SECTOR = 'id name stockCount kospiCount changeRate? rs? rank? rankChange? newHighCount'
 
 const expectFields = (item: Item, fields: string) => {
@@ -74,7 +74,7 @@ test.each<[string, () => Item[], string]>([
   [
     '/api/sectors 대표 종목',
     () => items('/api/sectors', 'sectors').map((sector) => sector.topStock as Item),
-    'code name market',
+    'code name market isDelisted',
   ],
   ['/api/sector-categories', () => items('/api/sector-categories', 'categories'), 'id name'],
   [
@@ -134,7 +134,7 @@ test.each<[string, () => string]>([
 test.each(['', '/candles'])('없는 종목코드는 상세와 차트에서 404와 STOCK-001로 답한다: %s', (child) => {
   const { status, body } = request(`/api/stocks/NOPE00${child}`)
   expect(status).toBe(404)
-  expect(body).toMatchObject({ success: false, error: { code: 'STOCK-001' } })
+  expect(body).toMatchObject({ success: false, error: { code: 'STOCK-001', message: '볼 수 없는 종목입니다.' } })
 })
 
 const stockList = (params: string) => ok(`/api/stocks?${params}`).data as StockList
@@ -254,4 +254,79 @@ test('leaders의 breakout 탭에서도 maxGap으로 counts.near를 센다', () =
   expect(narrow.counts.near).toBeLessThan(wide.counts.near)
   expect(wide.counts.near).toBe(leaders('near', 100).stocks.length)
   expect(narrow.stocks).toEqual(wide.stocks)
+})
+
+const sectorList = (params: string) => ok(`/api/sectors?${params}`).data as SectorList
+
+const expectUnavailable = (code: string) => {
+  for (const child of ['', '/candles']) {
+    expect(request(`/api/stocks/${code}${child}`), child).toMatchObject({
+      status: 404,
+      body: { success: false, error: { code: 'STOCK-001', message: '볼 수 없는 종목입니다.' } },
+    })
+  }
+}
+
+// 가짜 상장폐지 종목이 나오는 지난 날짜와 그 종목
+const findDelisted = () => {
+  for (const date of tradingDates().slice(0, -1).reverse()) {
+    const stock = stockList(`date=${date}`).stocks.find(({ isDelisted }) => isDelisted)
+    if (stock) return { date, stock }
+  }
+  throw new Error('지난 날짜의 목록에 isDelisted가 true인 가짜 종목이 있어야 한다')
+}
+
+test('상장폐지 종목은 지난 날짜의 목록에만 나오고 상세와 차트는 STOCK-001로 답한다', () => {
+  const { date, stock } = findDelisted()
+  const { code, name, sector } = stock
+  expect(codesOf(stockList(`date=${date}&codes=${code}`).stocks)).toEqual([code])
+
+  const last = tradingDates().at(-1)
+  const searches = ['', `query=${encodeURIComponent(name)}`, `query=${code}`, `codes=${code}`, `sectorId=${sector?.id}`]
+  for (const params of searches) {
+    // 최근 날짜는 date를 생략하거나 직접 적을 수 있다
+    for (const latest of [params, `${params}&date=${last}`]) {
+      const { totalCount, stocks } = stockList(latest)
+      expect(codesOf(stocks), latest).not.toContain(code)
+      expect(stocks.filter(({ isDelisted }) => isDelisted), latest).toEqual([])
+      expect(totalCount, latest).toBe(stocks.length)
+    }
+  }
+  expectUnavailable(code)
+})
+
+test('주도주 보드도 최근 날짜에서만 상장폐지 종목을 빼고 개수에 세지 않는다', () => {
+  const { date } = findDelisted()
+  const leaders = (params: string) => ok(`/api/leaders?maxGap=100&${params}`).data as Leaders
+
+  for (const day of [date, tradingDates().at(-1)]) {
+    const breakout = leaders(`tab=breakout&date=${day}`)
+    const near = leaders(`tab=near&date=${day}`)
+    // 같은 날 종목 목록의 RS 80 이상과 같은 종목이어야 한다
+    const expected = codesOf(stockList(`minRs=80&date=${day}`).stocks)
+    expect(new Set(codesOf([...breakout.stocks, ...near.stocks])), day).toEqual(new Set(expected))
+    expect(breakout.counts, day).toEqual({ breakout: breakout.stocks.length, near: near.stocks.length })
+  }
+  for (const tab of ['breakout', 'near']) {
+    expect(leaders(`tab=${tab}`).stocks.filter(({ isDelisted }) => isDelisted), tab).toEqual([])
+  }
+})
+
+test('대표 종목이 상장폐지된 산업군은 지난 날짜에 하나 있고 최근 날짜에는 없다', () => {
+  const delistedTops = (date: string) =>
+    sectorList(`date=${date}`)
+      .sectors.map(({ topStock }) => topStock)
+      .filter(({ isDelisted }) => isDelisted)
+  const dates = tradingDates()
+
+  const past = dates.slice(0, -1).findLast((date) => delistedTops(date).length > 0)
+  if (past === undefined) throw new Error('지난 날짜에 topStock.isDelisted가 true인 산업군이 있어야 한다')
+  const tops = delistedTops(past)
+  expect(tops).toHaveLength(1)
+  expectUnavailable(tops[0].code)
+
+  expect(delistedTops(dates[dates.length - 1])).toEqual([])
+  for (const { topStock } of [...sectorList('').sectors, ...sectorList(`date=${past}`).sectors]) {
+    expect(typeof topStock.isDelisted, topStock.code).toBe('boolean')
+  }
 })

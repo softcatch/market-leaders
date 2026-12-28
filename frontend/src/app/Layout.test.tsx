@@ -47,7 +47,7 @@ test('localStorage가 막혀 있어도 화면이 열린다', async () => {
   expect(screen.getByRole('combobox', { name: '종목 검색' })).toBeTruthy()
 })
 
-test('검색 중이거나 실패하면 결과 목록이 열리지 않고, 메뉴는 쓸 수 있다', async () => {
+test('검색 중에는 결과 목록이 열리지 않고, 실패하면 그 자리에 알리며, 메뉴는 쓸 수 있다', async () => {
   let fail = () => {}
   const fetched = vi.fn(
     () =>
@@ -58,28 +58,25 @@ test('검색 중이거나 실패하면 결과 목록이 열리지 않고, 메뉴
   vi.stubGlobal('fetch', fetched)
   renderApp()
   const input = await screen.findByRole('combobox', { name: '종목 검색' })
-  const expectClosed = () => {
-    expect(input.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.queryByRole('listbox')).toBeNull()
-  }
 
   fireEvent.change(input, { target: { value: '달빛' } })
   await waitFor(() => expect(fetched).toHaveBeenCalled())
-  expectClosed()
+  expect(input.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByRole('listbox')).toBeNull()
 
   fail()
-  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
-  expectClosed()
+  expect(await screen.findByText('검색하지 못했습니다.', { exact: false })).toBeTruthy()
   expect(screen.queryByText(/찾는 종목이 없습니다/)).toBeNull()
 
   fireEvent.click(screen.getByRole('link', { name: '산업군' }))
   expect(await screen.findByRole('heading', { level: 1, name: '산업군 목록' })).toBeTruthy()
+  expect(screen.queryByText('검색하지 못했습니다.', { exact: false })).toBeNull()
 })
 
 test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과가 열린 채 %s 목록이 닫히고 검색어가 비워진다', async (how) => {
   const found = {
     code: 'T1', name: '달빛하나', market: 'KOSDAQ', sector: { id: 1, name: '조선' },
-    closePrice: 1000, changeRate: 1, rs: 50, volumeRatio: 1,
+    closePrice: 1000, changeRate: 1, rs: 50, isDelisted: false, volumeRatio: 1,
     volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
   }
   vi.stubGlobal('fetch', async () =>

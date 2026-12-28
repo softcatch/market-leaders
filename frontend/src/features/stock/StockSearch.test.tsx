@@ -8,20 +8,24 @@ import { StockSearch } from './StockSearch.tsx'
 
 const stock = (code: string, name: string): StockListItem => ({
   code, name, market: 'KOSDAQ', sector: { id: 1, name: '조선' },
-  closePrice: 1000, changeRate: 1, rs: 50, volumeRatio: 1,
+  closePrice: 1000, changeRate: 1, rs: 50, isDelisted: false, volumeRatio: 1,
   volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
 })
 
 const THREE = [stock('T1', '달빛하나'), stock('T2', '달빛둘'), stock('T3', '달빛셋')]
 
-// 취소를 무시하고 answer를 부를 때만 응답하는 서버. 응답 순서를 테스트가 정한다
-let requests: { params: Record<string, string>; answer: (stocks: StockListItem[]) => void }[] = []
+// 취소를 무시하고 answer나 fail을 부를 때만 응답하는 서버. 응답 순서를 테스트가 정한다
+let requests: {
+  params: Record<string, string>
+  answer: (stocks: StockListItem[]) => void
+  fail: () => void
+}[] = []
 
 beforeEach(() => {
   requests = []
   vi.stubGlobal('fetch', (input: unknown) => {
     const { searchParams } = new URL(String(input), 'http://localhost')
-    return new Promise<Response>((resolve) => {
+    return new Promise<Response>((resolve, reject) => {
       requests.push({
         params: Object.fromEntries(searchParams),
         answer: (stocks) =>
@@ -32,6 +36,7 @@ beforeEach(() => {
               data: { totalCount: stocks.length, totalPages: Math.min(stocks.length, 1), stocks },
             }),
           ),
+        fail: () => reject(new TypeError('연결 실패')),
       })
     })
   })
@@ -290,4 +295,153 @@ test.each([
   await wait(500)
   expectClosed()
   expect(requests).toHaveLength(1)
+})
+
+const failure = () => screen.queryByRole('alert')
+const retryButton = () => screen.getByRole<HTMLButtonElement>('button', { name: '다시 시도' })
+
+const searchAndFail = async (query: string) => {
+  act(() => input().focus())
+  type(query)
+  const request = await requested(query)
+  request.fail()
+  await screen.findByRole('alert')
+}
+
+// 버튼에 초점을 두고 누른 뒤, 다시 보낸 요청을 돌려준다
+const retry = async () => {
+  const count = requests.length
+  act(() => retryButton().focus())
+  fireEvent.click(retryButton())
+  await waitFor(() => expect(requests).toHaveLength(count + 1))
+  return requests[count]
+}
+
+test('기다리는 중에는 열리지 않고, 실패하면 결과 목록 자리에 문구와 "다시 시도"를 보여준다', async () => {
+  const path = renderSearch()
+  type('달빛')
+  const request = await requested('달빛')
+  await wait()
+  expectClosed()
+  expect(failure()).toBeNull()
+
+  request.fail()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('검색하지 못했습니다.')
+  expect(alert.closest('.hits')).not.toBeNull()
+  expect(alert.closest('.hits')?.contains(retryButton())).toBe(true)
+  expect(retryButton().tabIndex).toBe(0)
+  expect(screen.queryByText(/찾는 종목이 없습니다/)).toBeNull()
+
+  // 실패 문구는 고를 수 있는 항목이 아니다
+  expect(names()).toEqual([])
+  for (const key of ['ArrowDown', 'ArrowUp', 'Enter']) press(key)
+  await wait()
+  expect(input().hasAttribute('aria-activedescendant')).toBe(false)
+  expect(path()).toBe('/')
+  expect(failure()).not.toBeNull()
+
+  press('Escape')
+  expectClosed()
+  expect(failure()).toBeNull()
+})
+
+test.each<[string, StockListItem[]]>([
+  ['결과가 있으면', THREE],
+  ['0건이면', []],
+])('"다시 시도"가 성공해 %s 실패 문구가 결과로 바뀌고, 그동안 목록과 초점을 잃지 않는다', async (_, stocks) => {
+  renderSearch()
+  await searchAndFail('달빛')
+  const expectFocusKept = () =>
+    expect(document.querySelector('.find')?.contains(document.activeElement)).toBe(true)
+
+  const again = await retry()
+  expect(again.params).toEqual({ query: '달빛' })
+  await wait()
+  expect(failure()?.textContent).toContain('검색하지 못했습니다.')
+  expectFocusKept()
+
+  again.answer(stocks)
+  await waitFor(() => expect(failure()).toBeNull())
+  expect(names()).toHaveLength(stocks.length)
+  expect(screen.queryAllByText(/찾는 종목이 없습니다/)).toHaveLength(stocks.length === 0 ? 1 : 0)
+  expect(input().getAttribute('aria-expanded')).toBe('true')
+  expectFocusKept()
+})
+
+test('"다시 시도"가 또 실패해도 문구가 남고 다시 누를 수 있다', async () => {
+  renderSearch()
+  await searchAndFail('달빛')
+
+  const second = await retry()
+  second.fail()
+  await wait()
+  expect(failure()).not.toBeNull()
+
+  const third = await retry()
+  third.answer(THREE)
+  expect(await screen.findAllByRole('option')).toHaveLength(3)
+  expect(failure()).toBeNull()
+})
+
+test('이전 검색어의 실패가 늦게 와도 새 검색어의 결과를 덮지 않는다', async () => {
+  renderSearch()
+  type('가')
+  const late = await requested('가')
+  await search('가나', [stock('T2', '가나상사')])
+
+  late.fail()
+  await wait()
+  expect(names()).toEqual([expect.stringContaining('가나상사')])
+  expect(failure()).toBeNull()
+})
+
+test('이전 검색어의 결과가 늦게 와도 새 검색어의 실패를 덮지 않는다', async () => {
+  renderSearch()
+  type('가')
+  const late = await requested('가')
+  await searchAndFail('가나')
+
+  late.answer([stock('T1', '가람전자')])
+  await wait()
+  expect(names()).toEqual([])
+  expect(failure()).not.toBeNull()
+})
+
+test.each(['실패', '결과'])('다시 시도하는 중에 검색어를 바꾸면 늦게 온 이전 %s가 새 검색어를 덮지 않는다', async (kind) => {
+  renderSearch()
+  await searchAndFail('가')
+  const late = await retry()
+
+  type('가나')
+  const next = await requested('가나')
+  // 새 검색어를 기다리는 동안 이전 실패를 새 검색어의 실패처럼 보여주지 않는다
+  expect(failure()).toBeNull()
+  expectClosed()
+
+  if (kind === '실패') late.fail()
+  else late.answer([stock('T1', '가람전자')])
+  await wait()
+  expect(failure()).toBeNull()
+  expectClosed()
+
+  next.answer([stock('T2', '가나상사')])
+  await screen.findByRole('option')
+  expect(names()).toEqual([expect.stringContaining('가나상사')])
+  expect(failure()).toBeNull()
+})
+
+test('결과가 있던 검색어를 다시 받다가 실패하면 이전 결과를 남기지 않고 Enter로 이동하지 않는다', async () => {
+  const path = renderSearch()
+  await search('달빛', THREE)
+
+  act(() => void client.invalidateQueries())
+  await waitFor(() => expect(requests).toHaveLength(2))
+  requests[1].fail()
+
+  await screen.findByRole('alert')
+  expect(names()).toEqual([])
+  press('Enter')
+  await wait()
+  expect(path()).toBe('/')
 })
