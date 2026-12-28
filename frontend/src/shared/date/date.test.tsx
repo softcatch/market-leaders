@@ -313,6 +313,48 @@ test.each([
   expectNoToast()
 })
 
+// 코드로 준 초점은 마우스로 눌러도 테두리가 남는다
+test.each(['이전 거래일', '다음 거래일'])('"%s"을 마우스로 누르면 친 날짜를 먼저 반영하고 버튼에 초점을 주지 않는다', async (name) => {
+  const { params } = renderAt('/?date=2025-10-02')
+  await expectPast('2025-10-02')
+
+  type('20250314')
+  fireEvent.mouseDown(button(name))
+
+  expect(document.activeElement).toBe(document.body)
+  await expectPast('2025-03-14')
+  expect(params()).toEqual({ date: '2025-03-14' })
+})
+
+test.each(['Enter', '최근 날짜로'])('"%s" 뒤 초점이 남은 칸을 다시 누르면 전체 선택되고, 치는 중에 누르면 그대로다', async (how) => {
+  renderAt('/?date=2025-10-02')
+  await expectPast('2025-10-02')
+  const selection = () => [input().selectionStart, input().selectionEnd]
+  const clickAt = async (caret: number) => {
+    input().setSelectionRange(caret, caret)
+    fireEvent.click(input())
+    await wait()
+  }
+
+  if (how === 'Enter') {
+    pick('20250314')
+    await expectPast('2025-03-14')
+    await wait()
+    expect(selection()).toEqual([0, 10])
+  } else {
+    act(() => input().focus())
+    fireEvent.click(button(how))
+    await expectLatest()
+  }
+  expect(document.activeElement).toBe(input())
+  await clickAt(4)
+  expect(selection()).toEqual([0, 10])
+
+  type('2025.03')
+  await clickAt(4)
+  expect(selection()).toEqual([4, 4])
+})
+
 test('날짜를 치고 바로 "최근 날짜로"를 누르면 최근 날짜로 간다', async () => {
   const { params } = renderAt('/?date=2025-10-02')
   await expectPast('2025-10-02')
@@ -347,6 +389,14 @@ test('달력에 초점이 남아 있어도 숫자 키로 날짜가 바뀌지 않
 
   act(() => calendar().focus())
   for (const key of '0123456789') expect(fireEvent.keyDown(calendar(), { key }), key).toBe(false)
+})
+
+test.each(['metaKey', 'ctrlKey'])('달력에 초점이 남아 있을 때 %s와 함께 누른 숫자 키는 막지 않는다', async (modifier) => {
+  renderAt('/')
+  await expectLatest()
+
+  act(() => calendar().focus())
+  expect(fireEvent.keyDown(calendar(), { key: '1', [modifier]: true })).toBe(true)
 })
 
 test('달력에 초점이 남아 있을 때 Tab은 막지 않는다', async () => {
