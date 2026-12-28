@@ -1,3 +1,126 @@
+import { useQuery } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
+import { Link, useParams } from 'react-router'
+import { ApiError } from '../../shared/api/client.ts'
+import { stockQuery } from '../../shared/api/queries.ts'
+import type { StockDetail } from '../../shared/api/types.ts'
+import { useDateLink } from '../../shared/date/useAsOf.ts'
+import { count, won } from '../../shared/format.ts'
+import { MarketBadge } from '../../shared/MarketBadge.tsx'
+import { NewListing } from '../../shared/NewListing.tsx'
+import { Loading, LoadError, StockUnavailable } from '../../shared/RequestStatus.tsx'
+import { StarButton } from '../../shared/StarButton.tsx'
+import { StockMark } from '../../shared/StockMark.tsx'
+import { CandlePanel } from './CandlePanel.tsx'
+import { firstCandles, type Interval } from './candleRange.ts'
+import './StockDetailPage.css'
+
+const INTERVALS: [Interval, string][] = [
+  ['day', '일'],
+  ['week', '주'],
+  ['month', '월'],
+  ['year', '년'],
+]
+
+const isUnavailable = (error: Error | null) => error instanceof ApiError && error.code === 'STOCK-001'
+
 export function StockDetailPage() {
-  return <h1>종목 상세</h1>
+  const { code = '' } = useParams()
+  return (
+    <div className="stock-detail">
+      {/^[0-9A-Za-z]{6}$/.test(code) ? <Detail key={code} code={code} /> : <StockUnavailable />}
+    </div>
+  )
+}
+
+// 차트의 요청 구간을 기준일로 정하므로 요약값을 먼저 받는다
+function Detail({ code }: { code: string }) {
+  const { data, error, refetch } = useQuery(stockQuery(code))
+  if (isUnavailable(error)) return <StockUnavailable />
+  if (data) return <Stock stock={data.data} asOf={data.asOf} />
+  return error ? <LoadError onRetry={refetch} /> : <Loading />
+}
+
+function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
+  const withDate = useDateLink()
+  const [interval, setInterval] = useState<Interval>('day')
+  const { data, error, refetch } = useQuery(firstCandles(s.code, interval, asOf))
+  if (isUnavailable(error)) return <StockUnavailable />
+
+  const [, month, day] = asOf.split('-').map(Number)
+  const sign = s.priceChange > 0 ? '+' : s.priceChange < 0 ? '−' : ''
+  return (
+    <>
+      <div className="title">
+        <StockMark name={s.name} />
+        <h1>{s.name}</h1>
+        <span className="dim">{s.code}</span>
+        <MarketBadge market={s.market} />
+        <NewListing rs={s.rs} />
+        {s.rs === null && <span className="dim">RS는 상장하고 1년 뒤부터 나옵니다</span>}
+        {s.sector && (
+          <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
+            {s.sector.name}
+          </Link>
+        )}
+        <StarButton code={s.code} name={s.name} />
+      </div>
+      <div className="price">
+        <b>{count(s.closePrice)}원</b>
+        <span className={sign === '+' ? 'up' : sign ? 'down' : 'dim'}>
+          {sign}
+          {count(Math.abs(s.priceChange))}원 ({Math.abs(s.changeRate).toFixed(2)}%)
+        </span>
+        <span className="dim">
+          {month}월 {day}일 종가
+        </span>
+      </div>
+      <dl className="facts">
+        <Fact name="1일 범위">
+          <Range low={s.lowPrice} high={s.highPrice} close={s.closePrice} />
+        </Fact>
+        <Fact name="52주 범위">
+          <Range low={s.low52w} high={s.high52w} close={s.closePrice} />
+        </Fact>
+        <Fact name="RS">{s.rs ?? '-'}</Fact>
+        <Fact name="거래량 배율">{s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`}</Fact>
+        <Fact name="거래대금">{won(s.tradingValue)}원</Fact>
+        <Fact name="시가총액">{won(s.marketCap)}원</Fact>
+      </dl>
+      <div className="units" role="group" aria-label="봉 단위">
+        {INTERVALS.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={key === interval} onClick={() => setInterval(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {data ? (
+        <CandlePanel key={`${interval} ${asOf}`} code={s.code} asOf={asOf} interval={interval} recent={data.data.candles} />
+      ) : (
+        <div className="box">{error ? <LoadError onRetry={refetch} /> : <Loading />}</div>
+      )}
+    </>
+  )
+}
+
+const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div>
+    <dt>{name}</dt>
+    <dd>{children}</dd>
+  </div>
+)
+
+function Range({ low, high, close }: { low: number | null; high: number | null; close: number }) {
+  if (low === null || high === null) return '-'
+  // 상한가로만 거래된 날처럼 저가와 고가가 같으면 가운데에 둔다
+  const position = high > low ? ((close - low) / (high - low)) * 100 : 50
+  return (
+    <div className="rng">
+      {count(low)}
+      <span>
+        <i style={{ left: `${position}%` }} />
+      </span>
+      {count(high)}
+    </div>
+  )
 }
