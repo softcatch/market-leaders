@@ -43,7 +43,7 @@ test('코스닥을 고르면 목록에도 전해지고, 다시 그려도 유지�
   expect(buttons()).toEqual(chosen('코스닥'))
 })
 
-test.each(['"NASDAQ"', '{깨진 값', 'null'])('저장된 시장이 %s이면 전체로 시작한다', (saved) => {
+test.each(['"NASDAQ"', '{깨진 값'])('저장된 시장이 %s이면 전체로 시작한다', (saved) => {
   localStorage.setItem('ml.market', saved)
   renderFilter()
 

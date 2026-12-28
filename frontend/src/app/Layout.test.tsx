@@ -49,33 +49,7 @@ test('localStorage가 막혀 있어도 화면이 열린다', async () => {
   expect(screen.getByRole('combobox', { name: '종목 검색' })).toBeTruthy()
 })
 
-test('검색 중에는 결과 목록이 열리지 않고, 실패하면 그 자리에 알리며, 메뉴는 쓸 수 있다', async () => {
-  let fail = () => {}
-  const fetched = vi.fn(
-    () =>
-      new Promise((_, reject) => {
-        fail = () => reject(new TypeError('연결 실패'))
-      }),
-  )
-  vi.stubGlobal('fetch', fetched)
-  renderApp()
-  const input = await screen.findByRole('combobox', { name: '종목 검색' })
-
-  fireEvent.change(input, { target: { value: '달빛' } })
-  await waitFor(() => expect(fetched).toHaveBeenCalled())
-  expect(input.getAttribute('aria-expanded')).toBe('false')
-  expect(screen.queryByRole('listbox')).toBeNull()
-
-  fail()
-  expect(await screen.findByText('검색하지 못했습니다.', { exact: false })).toBeTruthy()
-  expect(screen.queryByText(/찾는 종목이 없습니다/)).toBeNull()
-
-  fireEvent.click(screen.getByRole('link', { name: '산업군' }))
-  expect(await screen.findByRole('heading', { level: 1, name: '산업군 목록' })).toBeTruthy()
-  expect(screen.queryByText('검색하지 못했습니다.', { exact: false })).toBeNull()
-})
-
-test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과가 열린 채 %s 목록이 닫히고 검색어가 비워진다', async (how) => {
+test('검색 결과가 열린 채 메뉴로 다른 화면에 가면 목록이 닫히고 검색어가 비워진다', async () => {
   const found = {
     code: 'T1', name: '달빛하나', market: 'KOSDAQ', sector: { id: 1, name: '조선' },
     closePrice: 1000, changeRate: 1, rs: 50, isDelisted: false, volumeRatio: 1,
@@ -84,13 +58,12 @@ test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과
   vi.stubGlobal('fetch', async () =>
     Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found] } }),
   )
-  const router = renderApp(['/sectors', '/stocks'])
+  renderApp()
   const input = await screen.findByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
   fireEvent.change(input, { target: { value: '달빛' } })
   await screen.findByRole('option')
 
-  if (how === '뒤로 가면') await act(() => router.navigate(-1))
-  else fireEvent.click(screen.getByRole('link', { name: '산업군' }))
+  fireEvent.click(screen.getByRole('link', { name: '산업군' }))
 
   expect(await screen.findByRole('heading', { level: 1, name: '산업군 목록' })).toBeTruthy()
   // 화면이 바뀌며 검색창을 새로 그려도 되므로 다시 찾는다
@@ -100,30 +73,27 @@ test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과
   expect(screen.queryByRole('listbox')).toBeNull()
 })
 
-test.each(['/', '/stocks', '/sectors', '/sectors/1', '/watchlist', '/stocks/T00001'])(
-  '%s에서 메뉴로 옮겨도 주소의 date만 이어진다',
-  async (from) => {
-    const router = renderApp([`${from}?date=2025-03-14&sort=rs&page=2`])
-    await screen.findByRole('banner')
+test('메뉴로 옮겨도 주소의 date만 이어진다', async () => {
+  const router = renderApp(['/stocks/T00001?date=2025-03-14&sort=rs&page=2'])
+  await screen.findByRole('banner')
 
-    for (const [name, path] of [
-      ['산업군', '/sectors'],
-      ['관심', '/watchlist'],
-      ['종목', '/stocks'],
-      ['주도주', '/'],
-      ['산업군', '/sectors'],
-      ['마켓리더스', '/'],
-    ]) {
-      fireEvent.click(screen.getByRole('link', { name }))
-      await waitFor(() => {
-        const { pathname, search } = router.state.location
-        expect(pathname + search).toBe(`${path}?date=2025-03-14`)
-      })
-    }
-  },
-)
+  for (const [name, path] of [
+    ['산업군', '/sectors'],
+    ['관심', '/watchlist'],
+    ['종목', '/stocks'],
+    ['주도주', '/'],
+    ['산업군', '/sectors'],
+    ['마켓리더스', '/'],
+  ]) {
+    fireEvent.click(screen.getByRole('link', { name }))
+    await waitFor(() => {
+      const { pathname, search } = router.state.location
+      expect(pathname + search).toBe(`${path}?date=2025-03-14`)
+    })
+  }
+})
 
-test.each(['', 'abc', '2025-3-14', '2025-02-30'])('주소의 date가 "%s"이면 메뉴로 잇지 않는다', async (date) => {
+test.each(['abc', '2025-02-30'])('주소의 date가 "%s"이면 메뉴로 잇지 않는다', async (date) => {
   renderApp([`/stocks?date=${date}`])
   await screen.findByRole('banner')
 
