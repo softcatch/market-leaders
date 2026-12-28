@@ -31,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -48,6 +49,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -330,6 +332,48 @@ class CollectMarketDataTest {
     }
 
     @Test
+    void 지난_실행에서_빠진_거래일이_사이에_있으면_알리고_사건을_그대로_둔다() {
+        화요일이_빠진_채_월요일만_받는다();
+        // 지금 시세로는 나오지 않는 사건이라 다시 계산하면 없어진다.
+        jdbc.update("INSERT INTO price_adjustment VALUES ('000010', ?, 500, 1000)", MONDAY);
+
+        Throwable failure = catchThrowable(() -> collect.run(MONDAY.plusDays(2), MONDAY.plusDays(2)));
+
+        assertThat(adjustmentRows()).containsExactly("000010 2026-01-05 500 1000");
+        assertThat(failure).isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-06");
+        assertThat(jdbc.queryForList("SELECT close_price::int FROM daily_price ORDER BY trade_date", Integer.class))
+                .containsExactly(1000, 1210);
+        assertThat(completedQuoteDates()).containsExactly(MONDAY, MONDAY.plusDays(2));
+    }
+
+    @Test
+    void 빠진_거래일을_받으면_갱신하고_평소의_주가_변동은_사건으로_보지_않는다() {
+        화요일이_빠진_채_월요일만_받는다();
+        catchThrowable(() -> collect.run(MONDAY.plusDays(2), MONDAY.plusDays(2))); // 결과는 위 테스트가 본다.
+        clearInvocations(adjustments);
+        api.stockQuotes = CollectMarketDataTest::risingQuotes;
+
+        collect.run(MONDAY.plusDays(1), MONDAY.plusDays(1));
+
+        verify(adjustments).refresh();
+        assertThat(completedQuoteDates()).containsExactly(MONDAY, MONDAY.plusDays(1), MONDAY.plusDays(2));
+        assertThat(adjustmentRows()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2026-01-09, 2026-01-05, 2026-01-08", "2026-01-05, 2026-01-06, 2026-01-09"})
+    void 받은_기간의_앞이나_뒤에서_빠진_거래일은_갱신을_막지_않는다(LocalDate missing, LocalDate from, LocalDate to) {
+        var quotes = api.stockQuotes;
+        api.stockQuotes = date -> List.of();
+        assertThatThrownBy(() -> collect.run(missing, missing)).isInstanceOf(IncompleteDataException.class);
+        api.stockQuotes = quotes;
+
+        collect.run(from, to);
+
+        assertThat(adjustmentRows()).hasSize(3); // 받은 4일 가운데 첫날만 사건이 아니다.
+    }
+
+    @Test
     void 수정계수_저장에_실패하면_이전_사건과_원본_시세가_남고_다음_실행은_된다() {
         collect.run(MONDAY, FRIDAY);
         List<String> before = adjustmentRows();
@@ -440,6 +484,26 @@ class CollectMarketDataTest {
     private List<String> adjustmentRows() {
         return jdbc.queryForList("SELECT concat_ws(' ', stock_code, trade_date, trim_scale(base_price),"
                 + " trim_scale(prev_close)) FROM price_adjustment ORDER BY stock_code, trade_date", String.class);
+    }
+
+    private void 화요일이_빠진_채_월요일만_받는다() {
+        api.stockQuotes = date -> date.equals(MONDAY.plusDays(1)) ? List.of() : risingQuotes(date);
+        assertThatThrownBy(() -> collect.run(MONDAY, MONDAY.plusDays(1)))
+                .isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-06");
+    }
+
+    /** 월요일부터 종가 1000, 1100, 1210이다. 전일대비가 종가 차이와 같아 기준가 변경이 없다. */
+    private static List<StockQuote> risingQuotes(LocalDate date) {
+        int day = (int) MONDAY.until(date, ChronoUnit.DAYS);
+        BigDecimal close = new BigDecimal(List.of(1000, 1100, 1210).get(day));
+        BigDecimal change = new BigDecimal(List.of(0, 100, 110).get(day));
+        return List.of(new StockQuote(date, "000010", "KR7000010000", "가짜종목", Market.KOSPI, close, close, close,
+                close, change, 1, 1, 1, 1));
+    }
+
+    private List<LocalDate> completedQuoteDates() {
+        return jdbc.queryForList("SELECT base_date FROM collection_log WHERE dataset = 'STOCK_QUOTE' ORDER BY base_date",
+                LocalDate.class);
     }
 
     private static String noDataLogs(CapturedOutput output) {
