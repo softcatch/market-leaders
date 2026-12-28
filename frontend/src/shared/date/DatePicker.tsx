@@ -67,9 +67,10 @@ export function DatePicker() {
           onChange={({ target }) => setTyped(target.value)}
           onFocus={({ target }) => target.select()}
           onBlur={commit}
-          onKeyDown={({ key: pressed, nativeEvent }) => {
-            // 한글을 조합하는 중의 Enter는 조합을 끝내는 키다
-            if (pressed === 'Enter' && !nativeEvent.isComposing) commit()
+          onKeyDown={({ key: pressed, keyCode, nativeEvent }) => {
+            // Safari는 한글 조합을 끝내는 키를 isComposing 없이 keyCode 229로 보낸다
+            if (nativeEvent.isComposing || keyCode === 229) return
+            if (pressed === 'Enter') commit()
           }}
         />
         <i>
