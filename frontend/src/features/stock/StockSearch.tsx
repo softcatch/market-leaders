@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { stocksQuery } from '../../shared/api/queries.ts'
+import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { StockMark } from '../../shared/StockMark.tsx'
 
@@ -11,6 +12,7 @@ export function StockSearch() {
   const [active, setActive] = useState(-1)
   const box = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
+  const withDate = useDateLink()
 
   const query = text.trim()
   const { data, isSuccess } = useQuery({ ...stocksQuery({ query }), enabled: query !== '' })
@@ -45,7 +47,7 @@ export function StockSearch() {
       setActive((next + stocks.length) % stocks.length)
       setOpen(true)
     } else if (event.key === 'Enter' && shown) {
-      navigate(`/stocks/${encodeURIComponent(stocks[Math.max(current, 0)].code)}`)
+      navigate(withDate(`/stocks/${encodeURIComponent(stocks[Math.max(current, 0)].code)}`))
       change('')
     }
   }
@@ -74,7 +76,7 @@ export function StockSearch() {
             id={`stock-hit-${i}`}
             role="option"
             aria-selected={i === current}
-            to={`/stocks/${encodeURIComponent(code)}`}
+            to={withDate(`/stocks/${encodeURIComponent(code)}`)}
             onClick={() => change('')}
           >
             <StockMark name={name} />

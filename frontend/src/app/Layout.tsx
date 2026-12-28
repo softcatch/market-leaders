@@ -1,21 +1,23 @@
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { StockSearch } from '../features/stock/StockSearch.tsx'
 import { Toast } from '../shared/Toast.tsx'
+import { useDateLink } from '../shared/date/useAsOf.ts'
 
 export function Layout() {
   const { pathname } = useLocation()
+  const withDate = useDateLink()
   return (
     <>
       <header className="top">
         <div className="wrap">
-          <Link className="brand" to="/">
+          <Link className="brand" to={withDate('/')}>
             마켓리더스
           </Link>
           <nav className="nav" aria-label="주요 메뉴">
-            <NavLink to="/">주도주</NavLink>
-            <NavLink to="/stocks">종목</NavLink>
-            <NavLink to="/sectors">산업군</NavLink>
-            <NavLink to="/watchlist">관심</NavLink>
+            <NavLink to={withDate('/')}>주도주</NavLink>
+            <NavLink to={withDate('/stocks')}>종목</NavLink>
+            <NavLink to={withDate('/sectors')}>산업군</NavLink>
+            <NavLink to={withDate('/watchlist')}>관심</NavLink>
           </nav>
           <StockSearch key={pathname} />
         </div>
