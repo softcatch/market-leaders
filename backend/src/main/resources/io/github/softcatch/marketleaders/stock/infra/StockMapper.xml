@@ -64,4 +64,45 @@
     <select id="findServiceCodes" resultType="string">
         SELECT stock_code FROM stock WHERE <include refid="serviceStock"/>
     </select>
+
+    <!-- 하루치 목록을 그 날짜 앞의 마지막 행과 비교해 달라진 종목만 남긴다. 다시 저장하면 그 날짜의 행을 새 목록에 맞춘다.
+         뒤 날짜의 행은 고치지 않으므로 hasTypeHistoryAfter가 false일 때만 부른다.
+         세 배열은 같은 순서이고 길이가 같다. 빈 목록을 넘기면 모든 종목이 UNKNOWN이 된다. -->
+    <update id="saveTypeHistory">
+        MERGE INTO stock_type_history saved
+        USING (SELECT stock_code, coalesce(listed.stock_type, 'UNKNOWN') AS stock_type, listed.corporation_name
+               FROM unnest(#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                           #{types,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                           #{corporationNames,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[])
+                        AS listed (stock_code, stock_type, corporation_name)
+               FULL JOIN (SELECT DISTINCT ON (stock_code) stock_code, stock_type, corporation_name
+                          FROM stock_type_history WHERE valid_from &lt; #{date}
+                          ORDER BY stock_code, valid_from DESC) previous USING (stock_code)
+               WHERE (coalesce(listed.stock_type, 'UNKNOWN'), listed.corporation_name)
+                     IS DISTINCT FROM (previous.stock_type, previous.corporation_name)) changed
+        ON saved.stock_code = changed.stock_code AND saved.valid_from = #{date}
+        WHEN MATCHED AND (saved.stock_type, saved.corporation_name)
+                         IS DISTINCT FROM (changed.stock_type, changed.corporation_name) THEN
+            UPDATE SET stock_type = changed.stock_type, corporation_name = changed.corporation_name
+        WHEN NOT MATCHED THEN
+            INSERT (stock_code, valid_from, stock_type, corporation_name)
+            VALUES (changed.stock_code, #{date}, changed.stock_type, changed.corporation_name)
+        WHEN NOT MATCHED BY SOURCE AND saved.valid_from = #{date} THEN
+            DELETE
+    </update>
+
+    <!-- date 당일의 행은 세지 않는다. 그날은 다시 저장해도 된다. -->
+    <select id="hasTypeHistoryAfter" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM stock_type_history WHERE valid_from > #{date})
+    </select>
+
+    <!-- date 당일의 종류로 고른 서비스 대상. notForeignCompany를 쓰려고 별칭을 stock으로 둔다. -->
+    <select id="findServiceCodesOn" resultType="string">
+        SELECT stock_code
+        FROM (SELECT DISTINCT ON (stock_code) stock_code, stock_type
+              FROM stock_type_history WHERE valid_from &lt;= #{date}
+              ORDER BY stock_code, valid_from DESC) stock
+        WHERE stock_type = 'COMMON' AND <include refid="notForeignCompany"/>
+        ORDER BY stock_code
+    </select>
 </mapper>
