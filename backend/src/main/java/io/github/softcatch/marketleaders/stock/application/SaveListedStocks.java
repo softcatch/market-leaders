@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-/** 하루치 상장종목 목록을 종류를 구분해 저장한다. 부르는 쪽의 트랜잭션에 들어간다. */
+/** 하루치 상장종목 목록을 종류를 구분해 저장하고, 종류나 법인명이 바뀐 종목은 이력에 남긴다. 부르는 쪽의 트랜잭션에 들어간다. */
 @Service
 public class SaveListedStocks {
 
@@ -28,6 +28,12 @@ public class SaveListedStocks {
     public record Listing(String code, String isin, String name, String market, String corporationName) {
     }
 
+    /** date보다 뒤 날짜의 이력이 있으면 date의 목록을 저장하면 안 된다. */
+    public boolean hasTypeHistoryAfter(LocalDate date) {
+        return stocks.hasTypeHistoryAfter(date);
+    }
+
+    /** 날짜 순서대로 부른다. 빈 목록을 넘기면 모든 종목이 UNKNOWN이 된다. */
     public void save(LocalDate listedOn, List<Listing> listings) {
         List<Stock> rows = listings.stream().map(l -> new Stock(l.code(), l.isin(), l.name(), l.market(),
                 StockType.classify(l.code(), l.corporationName()), listedOn)).toList();
@@ -37,6 +43,9 @@ public class SaveListedStocks {
                 .map(Stock::code).filter(code -> !unchanged.contains(code)).toList();
 
         stocks.saveAll(rows);
+        stocks.saveTypeHistory(listedOn, rows.stream().map(Stock::code).toArray(String[]::new),
+                rows.stream().map(stock -> stock.type().name()).toArray(String[]::new),
+                listings.stream().map(Listing::corporationName).toArray(String[]::new));
 
         if (!newFunds.isEmpty()) {
             // 완료 기록까지 저장된 뒤에 알린다. 되돌려지면 남기지 않는다.

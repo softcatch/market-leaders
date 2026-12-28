@@ -1,7 +1,8 @@
 package io.github.softcatch.marketleaders.stock.application;
 
 import io.github.softcatch.marketleaders.stock.domain.StockStore;
-import java.util.Set;
+import java.time.LocalDate;
+import java.util.List;
 import org.springframework.stereotype.Service;
 
 /** RS, 신고가, 산업군 계산에 쓰는 서비스 대상 종목을 찾는다. 다른 기능은 기준을 복사하지 않고 이것을 부른다. */
@@ -14,7 +15,8 @@ public class FindServiceStocks {
         this.stocks = stocks;
     }
 
-    public Set<String> codes() {
-        return stocks.findServiceCodes();
+    /** 지금 종류가 아니라 date 당일의 종류로 고른다. */
+    public List<String> on(LocalDate date) {
+        return stocks.findServiceCodesOn(date);
     }
 }
