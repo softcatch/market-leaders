@@ -14,6 +14,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -21,7 +22,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -189,6 +192,85 @@ class SlackWebhookTest {
         assertSendFailsQuietly(webhook, output);
 
         assertPostThrowsWithoutSecret(webhook);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://example.invalid/", "http://127.0.0.1@example.invalid/",
+            "http://127.0.0.1.example.invalid/"})
+    void https가_아닌_주소로는_보내지_않는다(String httpUrl, CapturedOutput output) {
+        var webhook = new SlackWebhook(httpUrl + SECRET, TIMEOUT);
+
+        assertSendFailsQuietly(webhook, output);
+
+        // 도메인을 찾지 못한 실패와 구분한다.
+        assertThat(catchThrowable(() -> webhook.post("문구"))).hasMessageContaining("SLACK_WEBHOOK_URL 형식이 틀렸다");
+        assertPostThrowsWithoutSecret(webhook);
+    }
+
+    /** JDK는 잘못된 상태 줄을 예외 메시지에 그대로 넣는다. HttpServer로는 이런 응답을 보낼 수 없다. */
+    @Test
+    void 잘못된_상태_줄에_주소가_있어도_남기지_않는다(CapturedOutput output) throws IOException {
+        try (var socketServer = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            executor.submit(() -> {
+                while (true) { // 서버 소켓이 닫히면 예외로 끝난다.
+                    try (var socket = socketServer.accept()) {
+                        // 본문을 남기고 닫으면 응답 대신 연결 재설정이 전달될 수 있어 JSON이 끝나는 }까지 읽는다.
+                        var request = new StringBuilder();
+                        for (int c; (c = socket.getInputStream().read()) != -1 && c != '}'; ) {
+                            request.append((char) c);
+                        }
+                        String path = request.toString().split(" ")[1];
+                        socket.getOutputStream().write(("garbage " + path + "\r\n\r\n")
+                                .getBytes(StandardCharsets.UTF_8));
+                    }
+                }
+            });
+            var webhook = new SlackWebhook(
+                    "http://127.0.0.1:" + socketServer.getLocalPort() + "/fake-hook/" + SECRET, TIMEOUT);
+
+            assertSendFailsQuietly(webhook, output);
+
+            assertThat(output.getAll()).doesNotContain("시간 초과"); // 응답을 실제로 받았는지 확인한다.
+            assertPostThrowsWithoutSecret(webhook);
+        }
+    }
+
+    @Test
+    void 연결_실패의_종류를_로그에서_구분할_수_있다(CapturedOutput output) {
+        reply = exchange -> { };
+        // 도메인 조회가 느려도 시간 초과가 되지 않게 넉넉히 준다.
+        Duration enough = Duration.ofSeconds(5);
+        operator(new SlackWebhook(url, enough)).send("응답 없이 끊김");
+        server.stop(0);
+        operator(new SlackWebhook(url, enough)).send("연결 거부");
+        operator(new SlackWebhook("https://example.invalid/" + SECRET, enough)).send("모르는 도메인");
+
+        // 클래스 이름 뒤에 원인 메시지가 붙으면 줄 끝까지 맞지 않는다.
+        List<String> causes = Pattern.compile("연결 오류 (\\w+)\\R").matcher(output.getAll()).results()
+                .map(match -> match.group(1)).toList();
+        assertThat(causes).hasSize(3).doesNotHaveDuplicates();
+        assertThat(output.getAll()).doesNotContain(SECRET);
+    }
+
+    @Test
+    void 시간이_초과되면_연결을_끊는다() throws InterruptedException {
+        var disconnected = new CountDownLatch(1);
+        reply = exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            try {
+                for (int i = 0; i < 150; i++) { // 3초. 끊긴 연결에 쓰면 IOException이 난다.
+                    exchange.getResponseBody().write(' ');
+                    exchange.getResponseBody().flush();
+                    Thread.sleep(20);
+                }
+            } catch (IOException e) {
+                disconnected.countDown();
+            }
+        };
+
+        assertThat(catchThrowable(() -> new SlackWebhook(url, TIMEOUT).post("문구"))).hasMessage("시간 초과");
+
+        assertThat(disconnected.await(1, TimeUnit.SECONDS)).isTrue();
     }
 
     @ParameterizedTest
