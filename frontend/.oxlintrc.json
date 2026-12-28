@@ -7,11 +7,24 @@
   },
   "overrides": [
     {
+      "files": ["src/**"],
+      "excludeFiles": ["**/*.test.*"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "regex": "/mock(\\.[jt]s)?$",
+          "message": "가짜 응답은 테스트와 vite.config.ts에서만 import합니다."
+        }] }]
+      }
+    },
+    {
       "files": ["src/features/leaders/**"],
       "rules": {
         "no-restricted-imports": ["error", { "patterns": [{
           "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|stock|sector)(/|$)",
           "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }, {
+          "regex": "/mock(\\.[jt]s)?$",
+          "message": "가짜 응답은 테스트와 vite.config.ts에서만 import합니다."
         }] }]
       }
     },
@@ -21,6 +34,9 @@
         "no-restricted-imports": ["error", { "patterns": [{
           "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|leaders|sector)(/|$)",
           "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }, {
+          "regex": "/mock(\\.[jt]s)?$",
+          "message": "가짜 응답은 테스트와 vite.config.ts에서만 import합니다."
         }] }]
       }
     },
@@ -30,6 +46,9 @@
         "no-restricted-imports": ["error", { "patterns": [{
           "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|leaders|stock)(/|$)",
           "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }, {
+          "regex": "/mock(\\.[jt]s)?$",
+          "message": "가짜 응답은 테스트와 vite.config.ts에서만 import합니다."
         }] }]
       }
     },
@@ -38,6 +57,18 @@
       "rules": {
         "no-restricted-imports": ["error", { "patterns": [{
           "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|features)(/|$)",
+          "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
+        }, {
+          "regex": "/mock(\\.[jt]s)?$",
+          "message": "가짜 응답은 테스트와 vite.config.ts에서만 import합니다."
+        }] }]
+      }
+    },
+    {
+      "files": ["src/features/**/*.test.*", "src/shared/**/*.test.*"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": [{
+          "regex": "^((\\./)*\\.\\./|@/|/?src/)(.*/)?(app|features|leaders|stock|sector)(/|$)",
           "message": "의존 방향은 app → features → shared이고, feature끼리 import하지 않습니다."
         }] }]
       }
