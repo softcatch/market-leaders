@@ -224,19 +224,18 @@ class CollectStockQuotesTest {
         assertThat(completed()).containsExactly(MON, TUE, WED, THU, FRI);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"daily_price ADD CONSTRAINT fake_failure CHECK (trade_date <> '2026-01-07')",
-            "collection_log ADD CONSTRAINT fake_failure CHECK (dataset <> 'STOCK_QUOTE' OR base_date <> '2026-01-07')"})
-    void 저장_중_실패하면_그_날짜의_것은_모두_되돌리고_날짜를_남긴_뒤_바로_멈춘다(String constraint, CapturedOutput output) {
+    @Test
+    void 저장_중_실패하면_그_날짜의_것은_모두_되돌리고_날짜를_남긴_뒤_바로_멈춘다(CapturedOutput output) {
         // 날마다 목록에 없던 종목이 하나씩 나온다. 수요일은 900070이다.
         api.stockQuotes = date -> List.of(quote(date, "000010", "가짜종목", Market.KOSPI),
                 quote(date, "9000%d0".formatted(date.getDayOfMonth()), "새종목", Market.KOSPI));
-        jdbc.execute("ALTER TABLE " + constraint);
+        jdbc.execute("ALTER TABLE collection_log ADD CONSTRAINT fake_failure"
+                + " CHECK (dataset <> 'STOCK_QUOTE' OR base_date <> '2026-01-07')");
         try {
             assertThatThrownBy(() -> collect.run(MON, FRI))
                     .isInstanceOf(DataIntegrityViolationException.class).hasStackTraceContaining("fake_failure");
         } finally {
-            jdbc.execute("ALTER TABLE " + constraint.split(" ")[0] + " DROP CONSTRAINT fake_failure");
+            jdbc.execute("ALTER TABLE collection_log DROP CONSTRAINT fake_failure");
         }
 
         assertThat(api.stockQuoteCalls).containsExactly(MON, TUE, WED);

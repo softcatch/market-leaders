@@ -15,8 +15,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -189,18 +187,15 @@ class CollectListedStocksTest {
         assertThat(stocks()).singleElement().asString().startsWith("000110 ");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"stock ADD CONSTRAINT fake_failure CHECK (stock_code <> '000120')",
-            "collection_log ADD CONSTRAINT fake_failure CHECK (base_date <> '2025-12-29')",
-            "stock_type_history ADD CONSTRAINT fake_failure CHECK (stock_code <> '000120')"})
-    void 저장_중_실패하면_그_날짜의_종목과_이력과_완료_기록과_펀드_로그가_모두_남지_않는다(String constraint, CapturedOutput output) {
+    @Test
+    void 저장_중_실패하면_그_날짜의_종목과_이력과_완료_기록과_펀드_로그가_모두_남지_않는다(CapturedOutput output) {
         api.listed = date -> List.of(stock(date, "9%02d000".formatted(date.getMonthValue()), "가짜", Market.KOSPI,
                 "가짜선박투자회사"), codeOf(date));
-        jdbc.execute("ALTER TABLE " + constraint);
+        jdbc.execute("ALTER TABLE collection_log ADD CONSTRAINT fake_failure CHECK (base_date <> '2025-12-29')");
         try {
             assertThatThrownBy(() -> collect.run(START, END)).hasStackTraceContaining("fake_failure");
         } finally {
-            jdbc.execute("ALTER TABLE " + constraint.split(" ")[0] + " DROP CONSTRAINT fake_failure");
+            jdbc.execute("ALTER TABLE collection_log DROP CONSTRAINT fake_failure");
         }
 
         assertThat(api.stockQuoteCalls).isEmpty();

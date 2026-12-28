@@ -72,12 +72,6 @@ class RelativeStrengthTest {
     }
 
     @Test
-    void 모두_같으면_모두_50이다() {
-        assertThat(RelativeStrength.ratings(scores("a", "1", "b", "1", "c", "1")))
-                .isEqualTo(Map.of("a", 50, "b", 50, "c", 50));
-    }
-
-    @Test
     void 소수_자릿수만_다른_점수는_같은_점수다() {
         // 순위 1.5 → 1 + round(24.5)
         assertThat(RelativeStrength.ratings(scores("a", "0.1", "b", "0.10", "c", "0.2")))

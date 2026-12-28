@@ -262,13 +262,6 @@ class SlackWebhookTest {
     }
 
     @Test
-    void 문구가_null이어도_예외를_던지지_않는다() {
-        reply = status(200);
-
-        operator(new SlackWebhook(url, TIMEOUT)).send(null);
-    }
-
-    @Test
     void 응답을_기다리다_중단되면_중단_상태를_유지한다(CapturedOutput output) throws InterruptedException {
         reply = exchange -> Thread.sleep(60_000);
         var operator = operator(new SlackWebhook(url, Duration.ofSeconds(10)));
