@@ -1,0 +1,30 @@
+/* 표의 기본 모양은 shared/table.css에 있고, 여기에는 이 화면에만 있는 모양을 둔다 */
+.leaders .head{gap:16px;margin-bottom:14px}
+.leaders .tabs{display:flex;gap:24px}
+.leaders .tabs button{font-size:var(--fs-l);color:var(--ink-3);padding:4px 0;border-bottom:3px solid transparent}
+.leaders .tabs button[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--rule)}
+.leaders .bar{justify-content:space-between;gap:14px 24px;min-height:48px;padding:8px 0}
+.leaders .near{display:flex;align-items:center;gap:10px}
+.leaders .near label{display:inline;min-height:0}
+.leaders .near input[type=range]{width:180px;accent-color:var(--ink)}
+.leaders .near input[type=number]{width:62px;height:32px;border:1px solid var(--line);border-radius:2px;text-align:right;padding:0 6px}
+.leaders .rail{display:flex;align-items:center;justify-content:flex-end;gap:12px}
+.leaders .rail b{font-weight:400;width:52px}
+.leaders .track{position:relative;width:150px;height:12px}
+.leaders .track::before{content:"";position:absolute;left:0;right:0;top:5.5px;height:1px;background:#aeb4b8}
+.leaders .track::after{content:"";position:absolute;right:0;top:0;width:2px;height:12px;background:var(--ink)}
+.leaders .track i{position:absolute;top:2px;width:8px;height:8px;margin-left:-8px;background:var(--ink);transform:rotate(45deg) scale(.82)}
+.leaders .hot{font-weight:600}
+.leaders .none{padding:48px 0}
+@media (max-width:960px){
+  .leaders .c-sec,.leaders .c-px{display:none}
+  .leaders .nm .sub{display:block}
+  .leaders .track{width:90px}
+}
+@media (max-width:720px){
+  .leaders .c-gap,.leaders .mark,.leaders .st{display:none}
+  .leaders .nm .badge{margin-top:1px}
+  .leaders .near{width:100%}
+  .leaders .near input[type=range]{flex:1;width:auto;min-width:0}
+  .leaders .c-vol .sub{display:block}
+}
