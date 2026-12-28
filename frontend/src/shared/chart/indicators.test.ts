@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import type { Candle } from '../api/types.ts'
-import { indicators } from './indicators.ts'
+import { indicators } from './indicators/registry.ts'
+import type { LineSetting } from './indicators/types.ts'
 
 const candle = (day: number, closePrice: number, volume: number): Candle => ({
   date: `2026-03-${String(day).padStart(2, '0')}`,
@@ -11,7 +12,7 @@ const find = (id: string) => {
   if (!indicator) throw new Error(`"${id}" 지표가 없다`)
   return indicator
 }
-const line = (period: number) => ({ id: `l${period}`, period, color: '#000000', visible: true })
+const line = (period: number): LineSetting => ({ id: `l${period}`, period, color: '#000000', visible: true })
 
 test('이동평균은 거래 없는 날의 종가도 넣고, 봉이 부족한 앞부분은 값이 없다', () => {
   const candles = [1, 2, 3, 4, 5, 9].map((close, i) => candle(i + 1, close, 0))
