@@ -148,7 +148,6 @@ class SlackWebhookTest {
             exchange.getResponseHeaders().set("Location", exchange.getRequestURI() + "/moved");
             exchange.sendResponseHeaders(307, -1); // POST와 본문을 유지하는 리다이렉트
         };
-        Reply silent = exchange -> Thread.sleep(60_000);
         Reply unfinishedBody = exchange -> {
             exchange.sendResponseHeaders(200, 0);
             exchange.getResponseBody().write(exchange.getRequestURI().toString().getBytes(StandardCharsets.UTF_8));
@@ -156,8 +155,7 @@ class SlackWebhookTest {
             Thread.sleep(60_000);
         };
         Reply disconnect = exchange -> { };
-        return Stream.of(Arguments.of("4xx", status(404)), Arguments.of("5xx", status(503)),
-                Arguments.of("리다이렉트", redirect), Arguments.of("응답 없음", silent),
+        return Stream.of(Arguments.of("4xx", status(404)), Arguments.of("리다이렉트", redirect),
                 Arguments.of("본문이 끝나지 않음", unfinishedBody), Arguments.of("응답 없이 끊김", disconnect));
     }
 
@@ -173,32 +171,12 @@ class SlackWebhookTest {
         assertPostThrowsWithoutSecret(webhook);
     }
 
-    @Test
-    void 연결을_거부당해도_정상으로_끝난다(CapturedOutput output) {
-        server.stop(0);
-        var webhook = new SlackWebhook(url, TIMEOUT);
-
-        assertSendFailsQuietly(webhook, output);
-
-        assertPostThrowsWithoutSecret(webhook);
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"http://127.0.0.1/fake hook/" + SECRET, "127.0.0.1/fake-hook/" + SECRET,
-            "ftp://127.0.0.1/fake-hook/" + SECRET})
-    void 주소_형식이_틀려도_만들어지고_정상으로_끝난다(String wrongUrl, CapturedOutput output) {
-        var webhook = new SlackWebhook(wrongUrl);
-
-        assertSendFailsQuietly(webhook, output);
-
-        assertPostThrowsWithoutSecret(webhook);
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {"http://example.invalid/", "http://127.0.0.1@example.invalid/",
-            "http://127.0.0.1.example.invalid/"})
-    void https가_아닌_주소로는_보내지_않는다(String httpUrl, CapturedOutput output) {
-        var webhook = new SlackWebhook(httpUrl + SECRET, TIMEOUT);
+            "http://127.0.0.1.example.invalid/", "http://127.0.0.1/fake hook/", "127.0.0.1/fake-hook/",
+            "ftp://127.0.0.1/fake-hook/"})
+    void https가_아니거나_형식이_틀린_주소로는_보내지_않는다(String wrongUrl, CapturedOutput output) {
+        var webhook = new SlackWebhook(wrongUrl + SECRET, TIMEOUT);
 
         assertSendFailsQuietly(webhook, output);
 

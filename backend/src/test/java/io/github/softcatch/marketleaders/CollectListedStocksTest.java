@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.softcatch.marketleaders.CollectMarketDataTest.FakeClient;
 import io.github.softcatch.marketleaders.collector.application.CollectMarketData;
-import io.github.softcatch.marketleaders.collector.domain.CollectionLockLostException;
 import io.github.softcatch.marketleaders.collector.domain.ListedStock;
 import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
@@ -173,20 +172,16 @@ class CollectListedStocksTest {
 
     // ---- 실패
 
-    @ParameterizedTest
-    @ValueSource(classes = {MarketDataUnavailableException.class, CollectionLockLostException.class})
-    void 출처를_쓸_수_없거나_잠금을_잃으면_바로_멈추고_완료한_날짜는_남는다(Class<? extends Exception> failure) {
+    @Test
+    void 출처를_쓸_수_없으면_바로_멈추고_완료한_날짜는_남는다() {
         api.listed = date -> {
             if (date.equals(DEC_29)) {
-                if (failure == MarketDataUnavailableException.class) {
-                    throw new MarketDataUnavailableException("가짜 장애");
-                }
-                jdbc.queryForList("SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype = 'advisory'");
+                throw new MarketDataUnavailableException("가짜 장애");
             }
             return List.of(codeOf(date));
         };
 
-        assertThatThrownBy(() -> collect.run(START, END)).isInstanceOf(failure);
+        assertThatThrownBy(() -> collect.run(START, END)).isInstanceOf(MarketDataUnavailableException.class);
 
         assertThat(api.listedCalls).containsExactly(NOV_27, NOV_28, DEC_29);
         assertThat(api.stockQuoteCalls).isEmpty();

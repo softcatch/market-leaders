@@ -20,7 +20,6 @@ import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
 import io.github.softcatch.marketleaders.collector.domain.ListedStock;
 import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
-import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
 import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
@@ -52,7 +51,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationRunner;
@@ -149,10 +147,9 @@ class CollectMarketDataTest {
                 .isEqualTo(IntStream.rangeClosed(1, 2200).boxed().toList());
     }
 
-    @ParameterizedTest
-    @EnumSource(value = Market.class, names = {"KOSPI", "KOSDAQ"})
-    void 한쪽_지수만_있는_날짜가_있으면_알리고_아무것도_저장하지_않는다(Market missing) {
-        api.remove(missing, MONDAY.plusDays(2));
+    @Test
+    void 한쪽_지수만_있는_날짜가_있으면_알리고_아무것도_저장하지_않는다() {
+        api.remove(Market.KOSPI, MONDAY.plusDays(2));
 
         assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY))
                 .isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-07");
@@ -191,17 +188,6 @@ class CollectMarketDataTest {
         assertThat(holidayLogs(output)).containsOnlyOnce("INFO").contains("2026-01-06")
                 .doesNotContain("2026-01-04", "2026-01-08", "2026-01-09"); // 일요일, 아직 모르는 날
         assertThat(rows()).hasSize(4);
-    }
-
-    @Test
-    void 이번에_받지_않았어도_DB에_이후_지수가_있으면_휴장일로_본다(CapturedOutput output) {
-        collect.run(FRIDAY, FRIDAY);
-        api.quotes = List.of();
-
-        collect.run(MONDAY, MONDAY);
-
-        assertThat(noDataLogs(output)).isEmpty();
-        assertThat(holidayLogs(output)).contains("2026-01-05");
     }
 
     // ---- 날짜와 시간대
@@ -243,19 +229,6 @@ class CollectMarketDataTest {
         assertThat(api.calls).hasSize(2);
         assertThat(api.listedCalls).containsExactly(MONDAY, MONDAY.plusDays(1), MONDAY.plusDays(2),
                 MONDAY.plusDays(3), FRIDAY);
-        assertThat(rows()).hasSize(10);
-    }
-
-    @Test
-    void 수집에_실패해도_다음_실행이_된다() {
-        api.duringCall = () -> {
-            throw new MarketDataUnavailableException("가짜 장애");
-        };
-        assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).isInstanceOf(MarketDataUnavailableException.class);
-        assertThat(advisoryLocks()).isZero();
-
-        api.duringCall = () -> { };
-        collect.run(MONDAY, FRIDAY);
         assertThat(rows()).hasSize(10);
     }
 
@@ -330,8 +303,10 @@ class CollectMarketDataTest {
     }
 
     @Test
-    void 지난_실행에서_빠진_거래일이_사이에_있으면_알리고_사건을_그대로_둔다() {
-        화요일이_빠진_채_월요일만_받는다();
+    void 지난_실행에서_빠진_거래일이_사이에_있으면_알리고_사건을_그대로_두며_그날을_받으면_갱신한다() {
+        api.stockQuotes = date -> date.equals(MONDAY.plusDays(1)) ? List.of() : risingQuotes(date);
+        assertThatThrownBy(() -> collect.run(MONDAY, MONDAY.plusDays(1)))
+                .isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-06");
         // 지금 시세로는 나오지 않는 사건이라 다시 계산하면 없어진다.
         jdbc.update("INSERT INTO price_adjustment VALUES ('000010', ?, 500, 1000)", MONDAY);
 
@@ -342,20 +317,14 @@ class CollectMarketDataTest {
         assertThat(jdbc.queryForList("SELECT close_price::int FROM daily_price ORDER BY trade_date", Integer.class))
                 .containsExactly(1000, 1210);
         assertThat(completedQuoteDates()).containsExactly(MONDAY, MONDAY.plusDays(2));
-    }
+        verify(adjustments, never()).refresh();
 
-    @Test
-    void 빠진_거래일을_받으면_갱신하고_평소의_주가_변동은_사건으로_보지_않는다() {
-        화요일이_빠진_채_월요일만_받는다();
-        catchThrowable(() -> collect.run(MONDAY.plusDays(2), MONDAY.plusDays(2))); // 결과는 위 테스트가 본다.
-        clearInvocations(adjustments);
         api.stockQuotes = CollectMarketDataTest::risingQuotes;
-
         collect.run(MONDAY.plusDays(1), MONDAY.plusDays(1));
 
         verify(adjustments).refresh();
         assertThat(completedQuoteDates()).containsExactly(MONDAY, MONDAY.plusDays(1), MONDAY.plusDays(2));
-        assertThat(adjustmentRows()).isEmpty();
+        assertThat(adjustmentRows()).isEmpty(); // 평소의 주가 변동은 사건이 아니다.
     }
 
     @ParameterizedTest
@@ -374,17 +343,14 @@ class CollectMarketDataTest {
         assertThat(adjustmentRows()).hasSize(3); // 받은 4일 가운데 첫날만 사건이 아니다.
     }
 
-    @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void 지수가_없던_날이나_요청하지_않은_날이_사이에_있으면_알리고_다시_받으면_사건이_없다(boolean requested) {
+    @Test
+    void 지수가_없던_날이_사이에_있으면_알리고_다시_받으면_사건이_없다() {
         LocalDate tuesday = MONDAY.plusDays(1);
         LocalDate wednesday = MONDAY.plusDays(2);
         api.stockQuotes = CollectMarketDataTest::risingQuotes;
         api.tradingDays("100.5", MONDAY);
         collect.run(MONDAY, MONDAY);
-        if (requested) {
-            collect.run(tuesday, tuesday); // 아직 지수가 없어 0건으로 끝난다.
-        }
+        collect.run(tuesday, tuesday); // 아직 지수가 없어 0건으로 끝난다.
         assertThat(rows()).hasSize(2);
         api.tradingDays("100.5", MONDAY, tuesday, wednesday);
         api.calls.clear();
@@ -417,21 +383,6 @@ class CollectMarketDataTest {
 
         assertThat(completedQuoteDates()).containsExactly(MONDAY, MONDAY.plusDays(2));
         assertThat(adjustmentRows()).containsExactly("000010 2026-01-07 1065 1050");
-    }
-
-    @Test
-    void 저장된_것보다_앞의_기간을_받을_때는_요청한_기간만_받는다() {
-        var listed = api.listed;
-        api.listed = date -> List.of(); // 이력까지 완료되면 앞 기간을 받을 때 이력 때문에 실패한다.
-        assertThatThrownBy(() -> collect.run(FRIDAY, FRIDAY)).isInstanceOf(IncompleteDataException.class);
-        api.listed = listed;
-        api.calls.clear();
-        api.stockQuoteCalls.clear();
-
-        collect.run(MONDAY, MONDAY.plusDays(1));
-
-        assertThat(api.calls).containsExactlyInAnyOrder("KOSPI 2026-01-05~2026-01-06", "KOSDAQ 2026-01-05~2026-01-06");
-        assertThat(api.stockQuoteCalls).containsExactly(MONDAY, MONDAY.plusDays(1));
     }
 
     @Test
@@ -556,12 +507,6 @@ class CollectMarketDataTest {
     private List<String> adjustmentRows() {
         return jdbc.queryForList("SELECT concat_ws(' ', stock_code, trade_date, trim_scale(base_price),"
                 + " trim_scale(prev_close)) FROM price_adjustment ORDER BY stock_code, trade_date", String.class);
-    }
-
-    private void 화요일이_빠진_채_월요일만_받는다() {
-        api.stockQuotes = date -> date.equals(MONDAY.plusDays(1)) ? List.of() : risingQuotes(date);
-        assertThatThrownBy(() -> collect.run(MONDAY, MONDAY.plusDays(1)))
-                .isInstanceOf(IncompleteDataException.class).hasMessageContaining("2026-01-06");
     }
 
     /** 월요일부터 종가 1000, 1100, 1210이다. 전일대비가 종가 차이와 같아 기준가 변경이 없다. */

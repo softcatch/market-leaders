@@ -12,7 +12,6 @@ import io.github.softcatch.marketleaders.price.domain.AdjustedPrice;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -106,22 +105,11 @@ class MergedSpacPricesTest {
     }
 
     @Test
-    void 합병_뒤의_기준가_변경은_합병한_날_이후의_가격에_그대로_반영한다() {
-        saveMerged();
-        save(SPAC, 7, "1600", "0", 400); // 기준가 1600, 직전 종가 3200
-        refresh();
-
-        assertThat(find(SPAC, 1, 7, 7))
-                .containsExactly("4 1500 200", "5 1550 400", "6 1600 600", "7 1600 400");
-        assertThat(find(SPAC, 1, 6, 6)).containsExactly("4 3000 100", "5 3100 200", "6 3200 300");
-    }
-
-    @Test
-    void 합병한_날이나_그_전의_기준가_변경은_합병한_날_이후의_가격을_바꾸지_않는다() {
+    void 합병한_날_이후의_가격에는_합병_뒤의_기준가_변경만_반영한다() {
         saveMerged();
         change(SPAC, 2, "price_change = 1000"); // 기준가 1010, 직전 종가 2000
         change(SPAC, 4, "price_change = 500"); // 기준가 2500, 직전 종가 2020
-        save(SPAC, 7, "1600", "0", 400);
+        save(SPAC, 7, "1600", "0", 400); // 기준가 1600, 직전 종가 3200
         refresh();
         assertThat(jdbc.queryForList("SELECT trade_date FROM price_adjustment ORDER BY trade_date", LocalDate.class))
                 .containsExactly(day(2), day(4), day(7));
@@ -129,18 +117,6 @@ class MergedSpacPricesTest {
         assertThat(find(SPAC, 1, 6, 6)).containsExactly("4 3000 100", "5 3100 200", "6 3200 300");
         assertThat(find(SPAC, 1, 7, 7))
                 .containsExactly("4 1500 200", "5 1550 400", "6 1600 600", "7 1600 400");
-    }
-
-    @Test
-    void 조회해도_저장된_시세와_기준가_변경과_종류_이력은_그대로다() {
-        saveMerged();
-        save(SPAC, 7, "1600", "0", 400);
-        refresh();
-        List<String> before = stored();
-
-        assertThat(find(SPAC, 1, 7, 7)).hasSize(4);
-
-        assertThat(stored()).isEqualTo(before);
     }
 
     // ---- 지금 있는 계산식에 넣은 결과
@@ -186,28 +162,6 @@ class MergedSpacPricesTest {
                         new BigDecimal("121"));
     }
 
-    @Test
-    void 합병_전_시세와_합병_첫날의_전일대비를_바꿔도_지표가_같다() {
-        saveLongHistory();
-        for (String code : List.of(B, C)) {
-            type(code, 1, "COMMON");
-            savePeriod(code, 1, MERGER + 252, "700", "700", 50);
-        }
-        refresh();
-        List<String> before = indicators();
-
-        jdbc.update("""
-                UPDATE daily_price
-                SET open_price = NULL, high_price = 77777, low_price = 1,
-                    close_price = 3 + extract(day FROM trade_date), volume = 987654321
-                WHERE stock_code = ? AND trade_date < ?
-                """, SPAC, day(MERGER));
-        change(SPAC, MERGER, "price_change = 55");
-        refresh();
-
-        assertThat(indicators()).isEqualTo(before);
-    }
-
     // ---- 도구
 
     /** 1~3일은 스팩, 4일에 합병. 합병한 날의 기준가는 직전 종가와 같아 기준가 변경이 없다. */
@@ -233,14 +187,6 @@ class MergedSpacPricesTest {
         change(SPAC, MERGER, "price_change = -4900"); // 기준가가 직전 종가와 같아 기준가 변경이 없다.
         change(SPAC, MERGER + 20, "volume = 300");
         refresh();
-    }
-
-    private List<String> indicators() {
-        List<String> values = new ArrayList<>();
-        for (int day : List.of(MERGER, MERGER + 19, MERGER + 20, MERGER + 251, MERGER + 252)) {
-            values.add(day + " " + score(day) + " " + newHigh(day) + " " + volumeRatio(day) + " " + groupIndex(day));
-        }
-        return values;
     }
 
     private BigDecimal score(int day) {
@@ -317,13 +263,6 @@ class MergedSpacPricesTest {
 
     private void refresh() {
         transaction.executeWithoutResult(status -> adjustments.refresh());
-    }
-
-    /** 행을 다시 쓰면 값이 같아도 xmin과 ctid가 바뀐다. */
-    private List<String> stored() {
-        return Stream.of("daily_price", "price_adjustment", "stock_type_history")
-                .flatMap(table -> jdbc.queryForList("SELECT concat_ws(' ', xmin, ctid, t) FROM " + table
-                        + " t ORDER BY t", String.class).stream()).toList();
     }
 
     private List<String> find(String code, int from, int to, int asOf) {

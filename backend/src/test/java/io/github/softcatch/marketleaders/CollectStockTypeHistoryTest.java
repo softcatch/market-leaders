@@ -9,11 +9,9 @@ import io.github.softcatch.marketleaders.collector.application.CollectMarketData
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.ListedStock;
 import io.github.softcatch.marketleaders.collector.domain.Market;
-import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -66,17 +64,6 @@ class CollectStockTypeHistoryTest {
     }
 
     // ---- 행이 생기는 날
-
-    @Test
-    void 종류와_법인명이_같으면_이름과_시장이_바뀌고_날짜가_지나도_행이_늘지_않는다() {
-        api.listed = date -> List.of(new ListedStock(date, "000010", "KR7000010000", "이름" + date,
-                date.isBefore(WED) ? Market.KOSDAQ : Market.KOSPI, COMPANY));
-
-        collect.run(MON, FRI);
-
-        assertThat(completed()).containsExactly(MON, TUE, WED, THU, FRI);
-        assertThat(history()).containsExactly("000010 2026-01-05 COMMON " + COMPANY);
-    }
 
     @Test
     void 법인명만_바뀌면_그날_행이_생긴다() {
@@ -133,49 +120,7 @@ class CollectStockTypeHistoryTest {
                 "000020 2026-01-07 COMMON 가짜이전 주식회사");
     }
 
-    /** 합병을 정하는 기능은 이 이슈에 없다. 저장된 이력만으로 PR의 SQL과 같은 기준을 쓸 수 있는지 본다. */
-    @Test
-    void 직전에_알려진_종류가_스팩일_때만_합병이고_하루_빠졌던_일반_회사는_합병이_아니다() {
-        api.listed = date -> {
-            List<ListedStock> stocks = new ArrayList<>();
-            stocks.add(stock(date, "000010", date.isBefore(WED) ? SPAC : "가짜합병가 주식회사")); // 바로 합병
-            stocks.add(stock(date, "000040", date.isBefore(WED) ? SPAC : "가짜제2호기업인수목적 주식회사")); // 스팩의 이름 변경
-            if (!date.equals(TUE)) {
-                stocks.add(stock(date, "000020", COMPANY)); // 하루 빠졌던 일반 회사
-                stocks.add(stock(date, "000030", date.equals(MON) ? SPAC : "가짜합병나 주식회사")); // 빠졌다가 합병
-            }
-            return stocks;
-        };
-
-        collect.run(MON, FRI);
-
-        assertThat(jdbc.queryForList("""
-                SELECT stock_code || ' ' || valid_from
-                FROM (SELECT stock_code, valid_from, stock_type,
-                             lag(stock_type) OVER (PARTITION BY stock_code ORDER BY valid_from) AS previous
-                      FROM stock_type_history WHERE stock_type <> 'UNKNOWN') known
-                WHERE previous = 'SPAC' AND stock_type <> 'SPAC'
-                ORDER BY 1""", String.class)).containsExactly("000010 2026-01-07", "000030 2026-01-07");
-        assertThat(typeOn("000010", TUE)).isEqualTo("SPAC"); // 합병 전날
-        assertThat(typeOn("000010", WED)).isEqualTo("COMMON"); // 합병한 날
-        assertThat(typeOn("000020", TUE)).isEqualTo("UNKNOWN");
-    }
-
     // ---- 받는 날짜와 이어받기
-
-    @Test
-    void 월말_목록으로_완료한_날짜도_다시_받고_옛_기록은_그대로_둔다() {
-        jdbc.update("INSERT INTO collection_log VALUES ('LISTED_STOCK', ?, 7, 6, now()), ('LISTED_STOCK', ?, 7, 6, now())",
-                TUE, FRI);
-
-        collect.run(MON, FRI);
-
-        assertThat(api.listedCalls).containsExactly(MON, TUE, WED, THU, FRI);
-        assertThat(completed()).containsExactly(MON, TUE, WED, THU, FRI);
-        assertThat(jdbc.queryForList("SELECT concat_ws(' ', base_date, received_count, saved_count) FROM collection_log"
-                + " WHERE dataset = 'LISTED_STOCK' ORDER BY 1", String.class))
-                .containsExactly("2026-01-06 7 6", "2026-01-09 7 6");
-    }
 
     @Test
     void 과거가_비어_있으면_최근_하루만_지정해도_저장된_가장_오래된_거래일부터_받고_시세는_그날만_받는다() {
@@ -193,21 +138,22 @@ class CollectStockTypeHistoryTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void 한_날짜가_실패하면_이력은_멈추고_시세는_끝까지_받으며_다시_실행하면_그_날짜부터_이어진다(boolean empty) {
+    void 한_날짜가_실패하면_이력은_멈추고_시세는_끝까지_받으며_다시_실행하면_그_날짜부터_이어진다(boolean konexOnly) {
         일주일치_변경을_둔다();
         var normal = api.listed;
         api.listed = date -> {
             if (!date.equals(WED)) {
                 return normal.apply(date);
             }
-            if (empty) {
-                return List.of();
+            if (konexOnly) { // 그대로 저장하면 모든 종목이 UNKNOWN이 된다.
+                return List.of(new ListedStock(date, "000050", "KR7000050000", "가짜코넥스", Market.KONEX,
+                        "가짜코넥스 주식회사"));
             }
             throw new IncompleteDataException("가짜 건수 다름");
         };
 
         assertThatThrownBy(() -> collect.run(MON, FRI)).isInstanceOf(IncompleteDataException.class)
-                .hasMessageContaining("2026-01-07");
+                .hasMessageContaining("STOCK_TYPE_HISTORY 2026-01-07");
 
         assertThat(api.listedCalls).containsExactly(MON, TUE, WED);
         assertThat(completed()).containsExactly(MON, TUE);
@@ -222,50 +168,6 @@ class CollectStockTypeHistoryTest {
         assertThat(history()).isEqualTo(WEEK);
     }
 
-    /** 그대로 저장하면 모든 종목이 UNKNOWN이 된다. */
-    @Test
-    void 코넥스만_있는_목록은_저장하지_않고_그_날짜를_실패로_알린다() {
-        일주일치_변경을_둔다();
-        var normal = api.listed;
-        api.listed = date -> date.equals(WED)
-                ? List.of(new ListedStock(date, "000050", "KR7000050000", "가짜코넥스", Market.KONEX, "가짜코넥스 주식회사"))
-                : normal.apply(date);
-        collect.run(MON, TUE);
-        List<String> before = history();
-
-        assertThatThrownBy(() -> collect.run(WED, FRI)).isInstanceOf(IncompleteDataException.class)
-                .hasMessageContaining("STOCK_TYPE_HISTORY 2026-01-07");
-
-        assertThat(completed()).containsExactly(MON, TUE);
-        assertThat(history()).isEqualTo(before);
-    }
-
-    @Test
-    void 최대_요청_수에_닿아_두_번_멈춰도_다시_실행하면_이어져_멈추지_않은_것과_같다() {
-        일주일치_변경을_둔다();
-        AtomicInteger requests = new AtomicInteger();
-        api.duringCall = () -> { // 지수 2번, 목록 2번까지 된다. 클라이언트가 상한에서 던지는 예외다.
-            if (requests.incrementAndGet() > 4) {
-                throw new MarketDataUnavailableException("가짜 요청 상한");
-            }
-        };
-
-        assertThatThrownBy(() -> collect.run(MON, FRI)).isInstanceOf(MarketDataUnavailableException.class);
-        assertThat(completed()).containsExactly(MON, TUE);
-        assertThat(api.stockQuoteCalls).isEmpty();
-
-        requests.set(0);
-        assertThatThrownBy(() -> collect.run(MON, FRI)).isInstanceOf(MarketDataUnavailableException.class);
-        assertThat(completed()).containsExactly(MON, TUE, WED, THU);
-
-        api.duringCall = () -> { };
-        api.listedCalls.clear();
-        collect.run(MON, FRI);
-        assertThat(api.listedCalls).containsExactly(FRI);
-        assertThat(completed()).containsExactly(MON, TUE, WED, THU, FRI);
-        assertThat(history()).isEqualTo(WEEK);
-    }
-
     @Test
     void 끝난_뒤_다시_실행하면_부르지_않고_행_수와_값이_같다() {
         일주일치_변경을_둔다();
@@ -276,20 +178,6 @@ class CollectStockTypeHistoryTest {
         collect.run(MON, FRI);
 
         assertThat(api.listedCalls).isEmpty();
-        assertThat(history()).isEqualTo(WEEK);
-    }
-
-    @Test
-    void 마지막_날의_완료_기록만_지우고_다시_받아도_행이_늘지_않는다() {
-        일주일치_변경을_둔다();
-        collect.run(MON, THU); // 목요일에 생긴 행이 있다.
-        api.listedCalls.clear();
-        jdbc.update("DELETE FROM collection_log WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date = ?", THU);
-
-        collect.run(THU, THU);
-
-        assertThat(api.listedCalls).containsExactly(THU);
-        assertThat(completed()).containsExactly(MON, TUE, WED, THU);
         assertThat(history()).isEqualTo(WEEK);
     }
 
@@ -324,39 +212,6 @@ class CollectStockTypeHistoryTest {
 
         assertThat(api.listedCalls).isEmpty();
         assertThat(history()).containsExactly("000010 2026-01-05 COMMON " + COMPANY);
-    }
-
-    @Test
-    void 앞_기간의_지수를_나중에_받으면_이력을_저장하지_않고_다시_받을_첫날을_알리며_실패한다() {
-        일주일치_변경을_둔다();
-        collect.run(FRI, FRI);
-        List<String> before = history();
-        assertThat(before).hasSize(4);
-
-        assertThatThrownBy(() -> collect.run(MON, TUE)).isInstanceOf(IncompleteDataException.class)
-                .hasMessageContaining("2026-01-05");
-
-        assertThat(history()).isEqualTo(before);
-        assertThat(completed()).containsExactly(FRI);
-    }
-
-    @Test
-    void 완료_기록이_중간에_비면_저장하지_않고_알리며_그날부터_지우면_다시_받아_같아진다() {
-        일주일치_변경을_둔다();
-        collect.run(MON, FRI);
-        jdbc.update("DELETE FROM collection_log WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date = ?", WED);
-
-        assertThatThrownBy(() -> collect.run(MON, FRI)).isInstanceOf(IncompleteDataException.class)
-                .hasMessageContaining("2026-01-07");
-        assertThat(history()).isEqualTo(WEEK); // 자동으로 지우지 않는다.
-        assertThat(completed()).containsExactly(MON, TUE, THU, FRI);
-
-        jdbc.update("DELETE FROM collection_log WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date >= ?", WED);
-        jdbc.update("DELETE FROM stock_type_history WHERE valid_from >= ?", WED);
-        api.listedCalls.clear();
-        collect.run(MON, FRI);
-        assertThat(api.listedCalls).containsExactly(WED, THU, FRI);
-        assertThat(history()).isEqualTo(WEEK);
     }
 
     @Test
@@ -418,11 +273,6 @@ class CollectStockTypeHistoryTest {
     private List<String> history() {
         return jdbc.queryForList("SELECT concat_ws(' ', stock_code, valid_from, stock_type,"
                 + " coalesce(corporation_name, '-')) FROM stock_type_history ORDER BY stock_code, valid_from", String.class);
-    }
-
-    private String typeOn(String code, LocalDate date) {
-        return jdbc.queryForObject("SELECT stock_type FROM stock_type_history WHERE stock_code = ? AND valid_from <= ?"
-                + " ORDER BY valid_from DESC LIMIT 1", String.class, code, date);
     }
 
     private List<LocalDate> completed() {

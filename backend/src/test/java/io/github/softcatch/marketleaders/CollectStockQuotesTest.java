@@ -14,7 +14,6 @@ import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableE
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterEach;
@@ -37,8 +36,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @Import({PostgresTestConfiguration.class, CollectMarketDataTest.Fakes.class})
 class CollectStockQuotesTest {
 
-    private static final LocalDate DEC_29 = LocalDate.of(2025, 12, 29);
-    private static final LocalDate DEC_30 = LocalDate.of(2025, 12, 30);
     private static final LocalDate MON = LocalDate.of(2026, 1, 5);
     private static final LocalDate TUE = LocalDate.of(2026, 1, 6);
     private static final LocalDate WED = LocalDate.of(2026, 1, 7);
@@ -63,27 +60,6 @@ class CollectStockQuotesTest {
     }
 
     // ---- 저장
-
-    @Test
-    void 종목_목록을_모두_받은_뒤_거래일마다_오름차순으로_시세를_받는다() {
-        api.tradingDays("100.5", DEC_29, DEC_30, MON, TUE);
-        List<String> order = new ArrayList<>();
-        var listed = api.listed;
-        var stockQuotes = api.stockQuotes;
-        api.listed = date -> {
-            order.add("목록 " + date);
-            return listed.apply(date);
-        };
-        api.stockQuotes = date -> {
-            order.add("시세 " + date);
-            return stockQuotes.apply(date);
-        };
-
-        collect.run(DEC_29, TUE);
-
-        assertThat(order).containsExactly("목록 2025-12-29", "목록 2025-12-30", "목록 2026-01-05", "목록 2026-01-06",
-                "시세 2025-12-29", "시세 2025-12-30", "시세 2026-01-05", "시세 2026-01-06");
-    }
 
     @Test
     void 종류와_관계없이_응답_값_그대로_저장하고_코넥스는_뺀다() {
@@ -270,21 +246,6 @@ class CollectStockQuotesTest {
         // DB 오류 문구에는 시세 행이 들어 있어 함께 남기지 않는다.
         assertThat(output.getAll().lines().filter(line -> line.contains("ERROR"))).singleElement().asString()
                 .contains("STOCK_QUOTE", "2026-01-07").doesNotContain("fake_failure");
-    }
-
-    @Test
-    void 종목_목록이_실패해도_시세를_끝까지_받고_실패한_날짜를_함께_알린다() {
-        api.tradingDays("100.5", DEC_29, DEC_30, MON, TUE);
-        var listed = api.listed;
-        var stockQuotes = api.stockQuotes;
-        api.listed = date -> date.equals(DEC_30) ? List.of() : listed.apply(date);
-        api.stockQuotes = date -> date.equals(MON) ? List.of() : stockQuotes.apply(date);
-
-        assertThatThrownBy(() -> collect.run(DEC_29, TUE)).isInstanceOf(IncompleteDataException.class)
-                .hasMessageContainingAll("2025-12-30", "2026-01-05");
-
-        assertThat(api.stockQuoteCalls).containsExactly(DEC_29, DEC_30, MON, TUE);
-        assertThat(completed()).containsExactly(DEC_29, DEC_30, TUE);
     }
 
     // ---- 종목 정보

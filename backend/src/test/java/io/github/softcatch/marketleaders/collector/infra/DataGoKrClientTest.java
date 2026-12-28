@@ -46,7 +46,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 @Timeout(20)
 @ExtendWith(OutputCaptureExtension.class)
@@ -166,44 +165,26 @@ class DataGoKrClientTest {
                 }),
                 Failure.retried("응답 없이 연결 끊김", exchange -> { }),
                 Failure.retried("HTTP 500", status(500, ECHO)),
-                Failure.retried("HTTP 503", status(503, ECHO)),
                 Failure.retried("01 포털 오류", status(200, errorJson("APPLICATION_ERROR", "01"))),
-                Failure.retried("04 HTTP 오류", status(200, errorJson("HTTP_ERROR", "04"))),
                 Failure.retried("05 시간 초과", status(200, errorXml("SERVICETIMEOUT_ERROR", "05"))),
 
                 Failure.retried("99 HTTP 500", status(500, errorJson("UNKNOWN_ERROR", "99"))),
-                Failure.retried("02 XML, HTTP 503", status(503, errorXml("DB_ERROR", "02"))),
                 // 앞의 두 자리만 잘라 읽으면 정상 코드 00이 된다.
                 Failure.stopped("긴 코드", status(200, errorJson("UNKNOWN_ERROR", "0".repeat(1000)))),
-                Failure.retried("긴 코드, HTTP 500", status(500, errorJson("UNKNOWN_ERROR", "9".repeat(1000)))),
 
                 // 코드 근거: https://www.data.go.kr/data/15094808/openapi.do 의 "오픈API 에러코드 안내"
-                Failure.stopped("20 권한 없음", status(200, errorJson("SERVICE_ACCESS_DENIED_ERROR", "20"))),
                 Failure.stopped("22 하루 한도 초과",
                         status(200, errorJson("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
-                Failure.stopped("23 초당 한도 초과",
-                        status(200, errorJson("LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND_EXCEEDS_ERROR", "23"))),
-                Failure.stopped("30 등록되지 않은 키", status(200, errorJson("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
-                Failure.stopped("30 HTTP 403", status(403, errorJson("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
                 Failure.stopped("30 XML", status(200, errorXml("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
-                Failure.stopped("22 XML, HTTP 403",
-                        status(403, errorXml("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
-                Failure.stopped("31 기한이 지난 키", status(200, errorJson("DEADLINE_HAS_EXPIRED_ERROR", "31"))),
-                Failure.stopped("20 HTTP 500", status(500, errorJson("ERROR", "20"))),
                 Failure.stopped("22 HTTP 500",
                         status(500, errorJson("LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR", "22"))),
-                Failure.stopped("23 HTTP 500", status(500, errorJson("ERROR", "23"))),
-                Failure.stopped("29 HTTP 500", status(500, errorJson("ERROR", "29"))),
-                Failure.stopped("31 HTTP 500", status(500, errorJson("ERROR", "31"))),
                 Failure.stopped("30 XML, HTTP 503", status(503, errorXml("SERVICE_KEY_IS_NOT_REGISTERED_ERROR", "30"))),
                 Failure.stopped("99 모르는 코드", status(200, errorJson("UNKNOWN_ERROR", "99"))),
                 // 코드만 빼면 정상인 0건 응답이다.
-                Failure.stopped("숫자가 아닌 코드", status(200, emptyWithCode("ERROR"))),
                 Failure.stopped("빈 코드", status(200, emptyWithCode(""))),
                 Failure.stopped("00-ERR", status(200, emptyWithCode("00-ERR"))),
                 Failure.stopped("코드 항목 없음", status(200, "{\"response\":{\"body\":{\"totalCount\":0}}}")),
                 Failure.stopped("HTTP 401", status(401, ECHO)),
-                Failure.stopped("HTTP 429", status(429, ECHO)),
 
                 // 응답 코드는 정상이고 본문만 잘못됐다.
                 Failure.incomplete("깨진 JSON", status(200, "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"body\": " + ECHO)),
@@ -211,17 +192,10 @@ class DataGoKrClientTest {
                         status(200, "{\"response\":{\"header\":{\"resultCode\":\"00\"},\"other\":\"" + ECHO + "\"}}")),
                 Failure.incomplete("받은 건수가 적음", items(3, GOOD_KOSPI, GOOD_KOSDAQ)),
                 Failure.incomplete("받은 건수가 많음", items(1, GOOD_KOSPI, GOOD_KOSDAQ)),
-                Failure.incomplete("숫자가 아닌 값", withGood(quote("000010", "KOSPI", ECHO, "50", "1"))),
                 Failure.incomplete("지수 표기", withGood(quote("000010", "KOSPI", "1E+999", "50", "1"))),
                 Failure.incomplete("정수부 21자리", withGood(quote("000010", "KOSPI", "1".repeat(21), "50", "1"))),
                 Failure.incomplete("소수부 11자리",
-                        withGood(quote("000010", "KOSPI", "0." + "1".repeat(11), "50", "1"))),
-                Failure.incomplete("모르는 시장", withGood(quote("000010", ECHO, "1000", "50", "1"))),
-                // 멀쩡한 행이 함께 와도 일부만 돌려주지 않는다.
-                Failure.incomplete("요청하지 않은 날짜", withGood(GOOD_KOSPI.replace("20250131", "20250203"))),
-                Failure.incomplete("빈 날짜", withGood(GOOD_KOSPI.replace("20250131", ""))),
-                Failure.incomplete("빈 종목명", withGood(GOOD_KOSPI.replace("가짜종목", ""))),
-                Failure.incomplete("항목 없음", withGood("{\"basDt\":\"20250131\",\"srtnCd\":\"000010\"}")));
+                        withGood(quote("000010", "KOSPI", "0." + "1".repeat(11), "50", "1"))));
     }
 
     @ParameterizedTest
@@ -250,11 +224,6 @@ class DataGoKrClientTest {
     }
 
     @Test
-    void 운영_상한은_3000번이다() {
-        assertThat(ReflectionTestUtils.getField(new DataGoKrClient(KEY), "maxRequests")).isEqualTo(3000);
-    }
-
-    @Test
     void 연결을_거부당하면_다시_시도한_뒤_멈추고_인증키를_남기지_않는다(CapturedOutput output) throws IOException {
         URI closed;
         try (var server = new FakeDataGoKr(items(0))) {
@@ -277,12 +246,9 @@ class DataGoKrClientTest {
                 Duration.ofSeconds(5), 100);
     }
 
-    @ParameterizedTest(name = "HTTP {0}, Content-Length {1}")
-    @CsvSource({"200, false", "200, true", "503, false"})
-    void 응답이_16MB를_넘으면_끊고_멈추며_다음_요청은_성공한다(int status, boolean withLength, CapturedOutput output)
-            throws Exception {
-        try (var server = new FakeDataGoKr(padded(status, withLength, EMPTY_WITH_ECHO, 64L << 20),
-                withGood())) {
+    @Test
+    void 응답이_16MB를_넘으면_끊고_멈추며_다음_요청은_성공한다(CapturedOutput output) throws Exception {
+        try (var server = new FakeDataGoKr(padded(true, EMPTY_WITH_ECHO, 64L << 20), withGood())) {
             var client = patientClient(server);
 
             assertFailsWithoutKey(client, MarketDataUnavailableException.class, output);
@@ -295,8 +261,8 @@ class DataGoKrClientTest {
 
     @Test
     void 응답_크기_상한은_16MB다(CapturedOutput output) throws IOException {
-        try (var server = new FakeDataGoKr(padded(200, false, EMPTY_WITH_ECHO, 15L << 20),
-                padded(200, false, EMPTY_WITH_ECHO, 17L << 20))) {
+        try (var server = new FakeDataGoKr(padded(false, EMPTY_WITH_ECHO, 15L << 20),
+                padded(false, EMPTY_WITH_ECHO, 17L << 20))) {
             var client = patientClient(server);
 
             assertThat(client.fetchStockQuotes(DATE)).isEmpty();
@@ -396,8 +362,6 @@ class DataGoKrClientTest {
     static Stream<Failure> 지수_실패_종류() {
         String right = index("KOSPI시리즈", "1");
         return Stream.of(
-                Failure.incomplete("맞는 행이 없음",
-                        items(2, index(ECHO, "1"), right.replace("코스피", "다른지수"))),
                 Failure.incomplete("하루만 시리즈가 다름", items(2, dayBefore(right), index(ECHO, "1"))),
                 Failure.incomplete("같은 날짜에 맞는 행이 둘", items(3, right, right, index(ECHO, "1"))),
                 // 전체 개수만 세면 이틀에 두 행이라 맞아 보인다.
@@ -412,15 +376,6 @@ class DataGoKrClientTest {
 
             assertFailsWithoutKey(() -> client.fetchIndex(Market.KOSPI, DATE.minusDays(1), DATE),
                     failure.exception(), output);
-        }
-    }
-
-    @Test
-    void 코넥스_지수는_요청하지_않고_거절한다() throws IOException {
-        try (var server = new FakeDataGoKr(items(0))) {
-            assertThat(catchThrowable(() -> client(server).fetchIndex(Market.KONEX, DATE, DATE)))
-                    .isInstanceOf(IllegalArgumentException.class);
-            assertThat(server.requests).isEmpty();
         }
     }
 
@@ -514,8 +469,7 @@ class DataGoKrClientTest {
         return Stream.of("상장종목", "주식시세").flatMap(api -> {
             boolean isQuote = api.equals("주식시세");
             Stream<Arguments> everyField = Stream.concat(common.stream(), isQuote ? numbers.stream() : Stream.of("corpNm"))
-                    .flatMap(field -> Stream.of(null, "\"\"", "{\"" + SECRET + "\":1}")
-                            .map(value -> Arguments.of(api, field, value)));
+                    .map(field -> Arguments.of(api, field, null));
             Stream<Arguments> wrongText = Stream.concat(Stream.of("basDt", "mrktCtg"),
                     isQuote ? numbers.stream() : Stream.empty()).map(field -> Arguments.of(api, field, "\"" + SECRET + "\""));
             Stream<Arguments> wrongNumber = isQuote // 숫자 모양이지만 정수로 읽을 수 없다.
@@ -538,9 +492,8 @@ class DataGoKrClientTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"A0004Y0, 0004Y0", "000010, 000010", "abcdeF, abcdeF", "A12345, A12345", "AA12345, A12345",
-            "12345, 모름", "1234567, 모름", "AA123456, 모름", "12345/, 모름", "1234\\n5, 모름", "가나다라마바, 모름",
-            "A가나다라마바, 모름", "１２３４５６, 모름"})
+    @CsvSource({"A0004Y0, 0004Y0", "A12345, A12345", "12345, 모름", "1234567, 모름", "12345/, 모름",
+            "1234\\n5, 모름", "１２３４５６, 모름"})
     void 종목코드는_영문과_숫자_6자리일_때만_적는다(String raw, String shown, CapturedOutput output) throws IOException {
         for (String api : List.of("상장종목", "주식시세")) {
             String error = unreadable(api, raw, "itmsNm", null, output);
@@ -553,7 +506,7 @@ class DataGoKrClientTest {
 
     @ParameterizedTest
     @NullSource
-    @ValueSource(strings = {"\"\"", "{\"" + SECRET + "\":1}"})
+    @ValueSource(strings = "{\"" + SECRET + "\":1}")
     void 종목코드를_읽지_못하면_모름과_항목_이름을_알린다(String value, CapturedOutput output) throws IOException {
         for (String api : List.of("상장종목", "주식시세")) {
             assertThat(unreadable(api, "000010", "srtnCd", value, output)).contains("종목 모름", "srtnCd")

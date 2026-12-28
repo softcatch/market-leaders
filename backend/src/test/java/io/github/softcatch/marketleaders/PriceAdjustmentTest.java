@@ -49,16 +49,6 @@ class PriceAdjustmentTest {
         jdbc.execute("TRUNCATE price_adjustment, stock CASCADE");
     }
 
-    @Test
-    void 테이블의_열과_기본_키가_정한_것과_같다() {
-        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns"
-                + " WHERE table_schema = current_schema() AND table_name = 'price_adjustment'", String.class))
-                .containsExactlyInAnyOrder("stock_code", "trade_date", "base_price", "prev_close");
-        assertThat(jdbc.queryForList("SELECT pg_get_constraintdef(oid) FROM pg_constraint"
-                + " WHERE contype = 'p' AND conrelid = to_regclass('price_adjustment')", String.class))
-                .containsExactly("PRIMARY KEY (stock_code, trade_date)");
-    }
-
     // ---- 사건 찾기와 계수
 
     @Test

@@ -14,12 +14,11 @@ import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
 import java.util.Arrays;
 
-/** 실제 코드의 모듈 경계 검사. 규칙이 위반을 잡는지는 {@link ModuleBoundaryRuleTest}가 확인한다. */
+/** 실제 코드의 모듈 경계 검사. */
 @AnalyzeClasses(packagesOf = MarketLeadersApplication.class, importOptions = ImportOption.DoNotIncludeTests.class)
 class ModuleBoundaryTest {
 
-    // *는 marketleaders 자리다. 예제 클래스(violation, allowed)에도 같은 규칙을 쓰려고 열어 둔다.
-    private static final String ROOT = "io.github.softcatch.*.";
+    private static final String ROOT = "io.github.softcatch.marketleaders.";
     private static final String COMMON = ROOT + "common..";
     private static final String COLLECTOR_INFRA = ROOT + "collector.infra..";
 

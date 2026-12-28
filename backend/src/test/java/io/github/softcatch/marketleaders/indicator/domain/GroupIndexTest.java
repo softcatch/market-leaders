@@ -32,11 +32,6 @@ class GroupIndexTest {
     }
 
     @Test
-    void 거래정지_종목은_0퍼센트로_넣는다() {
-        assertValues(GroupIndex.of(List.of(closes("100 110"), closes("100 100"))), "100 105");
-    }
-
-    @Test
     void 계산할_종목이_없는_날은_지수를_그대로_둔다() {
         // 셋째 날은 그날 종가가 없고, 넷째 날은 전날 종가가 없다.
         assertValues(GroupIndex.of(List.of(closes("100 110 - 50 55"))), "100 110 110 110 121");

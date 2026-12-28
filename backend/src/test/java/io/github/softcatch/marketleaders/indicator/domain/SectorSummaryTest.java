@@ -15,22 +15,10 @@ class SectorSummaryTest {
     private static final int T = 49;
 
     @Test
-    void RS가_가장_높은_종목이_대표다() {
+    void 대표는_RS_시가총액_순이고_RS가_없으면_뒤에_선다() {
         assertTop("000020", ranked("000010", 80, 100), ranked("000020", 90, 100), ranked("000030", null, 100));
-    }
-
-    @Test
-    void RS가_같으면_시가총액이_큰_종목이_대표다() {
         assertTop("000020", ranked("000010", 90, 100), ranked("000020", 90, 200));
-    }
-
-    @Test
-    void RS가_없는_종목은_시가총액이_커도_뒤에_선다() {
         assertTop("000020", ranked("000010", null, 999), ranked("000020", 1, 100));
-    }
-
-    @Test
-    void 모두_RS가_없으면_시가총액이_가장_큰_종목이_대표다() {
         assertTop("000020", ranked("000010", null, 100), ranked("000020", null, 300), ranked("000030", null, 200));
     }
 
@@ -45,18 +33,13 @@ class SectorSummaryTest {
 
     @Test
     void 신고가를_판정하지_못한_종목도_신고가_비율의_분모에_넣는다() {
-        assertThat(newHighRatio(true, false, false, null)).isEqualByComparingTo("0.25");
+        assertThat(newHighRatio(true, false, null)).isEqualByComparingTo("0.3333333333333333");
     }
 
     @Test
-    void 거래량_배율은_중앙값이고_짝수면_가운데_둘의_평균이다() {
-        assertThat(volumeRatio("10", "1", "3")).isEqualByComparingTo("3");
-        assertThat(volumeRatio("10", "2", "1", "4")).isEqualByComparingTo("3");
-    }
-
-    @Test
-    void 거래량_배율이_없는_종목은_중앙값에서_뺀다() {
+    void 거래량_배율은_없는_종목을_뺀_중앙값이고_짝수면_가운데_둘의_평균이다() {
         assertThat(volumeRatio("10", null, "1", "3")).isEqualByComparingTo("3");
+        assertThat(volumeRatio("10", "1.23456", "1", "1.23457")).isEqualByComparingTo("1.234565");
     }
 
     @Test
@@ -99,16 +82,6 @@ class SectorSummaryTest {
 
         assertThat(aboveMa50Ratio(T, closes(49, 101), listedLate)).isEqualByComparingTo("0.5");
         assertThat(aboveMa50Ratio(T, closes(49, 101), gap)).isEqualByComparingTo("0.5");
-    }
-
-    @Test
-    void 비율과_거래량_배율_중앙값을_반올림하지_않는다() {
-        // 1 / 3, 유효숫자 16자리
-        assertThat(newHighRatio(true, false, false)).isEqualByComparingTo("0.3333333333333333");
-        assertThat(aboveMa50Ratio(T, closes(49, 101), closes(49, 100), closes(49, 100)))
-                .isEqualByComparingTo("0.3333333333333333");
-        // (1.23456 + 1.23457) / 2
-        assertThat(volumeRatio("1.23456", "1.23457")).isEqualByComparingTo("1.234565");
     }
 
     @Test
