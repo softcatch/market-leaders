@@ -35,13 +35,14 @@ class DateByDateCollector {
     }
 
     /**
-     * 응답이 빠진 날짜는 건너뛴다. 다른 오류는 바로 던진다.
+     * 응답이 빠진 날짜는 완료하지 않고 알린다. 다른 오류는 바로 던진다.
      *
+     * @param stopAtFailure 응답이 빠진 날짜에서 멈추고 뒤 날짜를 받지 않는다
      * @param save 저장하고, 저장 대상 건수를 돌려준다
-     * @return 건너뛴 날짜와 이유
+     * @return 받지 못한 날짜와 이유
      */
     <T> List<String> collect(CollectionLock.Held held, Dataset dataset, Collection<LocalDate> dates,
-            Function<LocalDate, List<T>> fetch, ToIntBiFunction<LocalDate, List<T>> save) {
+            boolean stopAtFailure, Function<LocalDate, List<T>> fetch, ToIntBiFunction<LocalDate, List<T>> save) {
         Set<LocalDate> done = completed.findCompletedDates(dataset);
         List<String> failures = new ArrayList<>();
         for (LocalDate date : dates) {
@@ -55,8 +56,11 @@ class DateByDateCollector {
                     throw new IncompleteDataException("0건을 받았다");
                 }
             } catch (IncompleteDataException e) {
-                log.warn("{} {} 건너뜀: {}", dataset, date, e.getMessage()); // 뒤에서 다른 오류로 멈춰도 남는다.
+                log.warn("{} {} 받지 못함: {}", dataset, date, e.getMessage()); // 뒤에서 다른 오류로 멈춰도 남는다.
                 failures.add(dataset + " " + date + " (" + e.getMessage() + ")");
+                if (stopAtFailure) {
+                    break;
+                }
                 continue;
             }
             try {

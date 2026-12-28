@@ -10,13 +10,13 @@ import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
+import io.github.softcatch.marketleaders.collector.domain.ListedStock;
 import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
 import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
-import io.github.softcatch.marketleaders.stock.application.FindMissingStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks.Listing;
 import io.github.softcatch.marketleaders.stock.application.SaveQuotedStocks;
@@ -24,9 +24,7 @@ import io.github.softcatch.marketleaders.stock.application.SaveQuotedStocks.Quot
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,13 +52,12 @@ public class CollectMarketData {
     private final SaveListedStocks listedStocks;
     private final SaveQuotedStocks quotedStocks;
     private final SaveDailyPrices dailyPrices;
-    private final FindMissingStocks missingStocks;
     private final RefreshPriceAdjustments priceAdjustments;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
             CollectionLog completed, TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
             SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
-            FindMissingStocks missingStocks, RefreshPriceAdjustments priceAdjustments) {
+            RefreshPriceAdjustments priceAdjustments) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
@@ -71,11 +68,10 @@ public class CollectMarketData {
         this.listedStocks = listedStocks;
         this.quotedStocks = quotedStocks;
         this.dailyPrices = dailyPrices;
-        this.missingStocks = missingStocks;
         this.priceAdjustments = priceAdjustments;
     }
 
-    /** from과 to를 모두 포함한다. */
+    /** from과 to를 모두 포함한다. 종목 종류 이력은 이 기간과 관계없이 받지 않은 가장 오래된 거래일부터 받는다. */
     public void run(LocalDate from, LocalDate to) {
         LocalDate today = LocalDate.now(clock);
         if (from.isAfter(to) || to.isAfter(today)) {
@@ -84,10 +80,8 @@ public class CollectMarketData {
         }
         try (var held = lock.acquire()) {
             SortedSet<LocalDate> tradingDays = collectIndexes(held, from, to);
-            Collection<LocalDate> monthEnds = lastDaysOfMonths(tradingDays);
-            List<String> failures = new ArrayList<>(collectListedStocks(held, monthEnds));
+            List<String> failures = new ArrayList<>(collectTypeHistory(held));
             failures.addAll(collectStockQuotes(held, tradingDays));
-            failures.addAll(collectMissingStocks(held, monthEnds));
             if (!failures.isEmpty()) {
                 throw new IncompleteDataException("완료하지 못한 날짜: " + String.join(", ", failures));
             }
@@ -158,26 +152,25 @@ public class CollectMarketData {
         }
     }
 
-    /** 상장폐지된 종목의 종류도 알 수 있게 달마다 마지막 거래일의 목록을 받는다. */
-    private static Collection<LocalDate> lastDaysOfMonths(SortedSet<LocalDate> tradingDays) {
-        Map<YearMonth, LocalDate> lastDays = new TreeMap<>();
-        tradingDays.forEach(date -> lastDays.put(YearMonth.from(date), date));
-        return lastDays.values();
-    }
-
     /**
-     * 월말 목록에 없던 종목을 마지막 시세 날짜의 목록에서 찾는다. 앞선 실행이 멈췄어도 이어지도록 기간과 관계없이 DB에서 고른다.
-     *
-     * @param tried 이번 실행에서 이미 부른 목록 날짜. 실패한 날짜도 다음 실행에서 다시 받는다
+     * 종류나 법인명이 바뀐 날만 저장하므로 날짜 순서대로 받는다. 중간이 비지 않도록 요청한 기간과 관계없이
+     * 저장된 거래일 가운데 완료하지 않은 가장 오래된 날부터 받고, 한 날짜가 실패하면 멈춘다.
      */
-    private List<String> collectMissingStocks(CollectionLock.Held held, Collection<LocalDate> tried) {
-        List<LocalDate> dates = missingStocks.lastTradeDates().stream()
-                .filter(date -> !tried.contains(date)).toList();
-        return collectListedStocks(held, dates);
-    }
-
-    private List<String> collectListedStocks(CollectionLock.Held held, Collection<LocalDate> dates) {
-        return dateByDate.collect(held, Dataset.LISTED_STOCK, dates, client::fetchListedStocks,
+    private List<String> collectTypeHistory(CollectionLock.Held held) {
+        Set<LocalDate> done = completed.findCompletedDates(Dataset.STOCK_TYPE_HISTORY);
+        List<LocalDate> dates = indexes.findDates(LocalDate.EPOCH, LocalDate.now(clock)).stream()
+                .filter(date -> !done.contains(date)).toList();
+        if (dates.isEmpty()) {
+            return List.of();
+        }
+        LocalDate first = dates.getFirst();
+        if (done.stream().anyMatch(first::isBefore) || listedStocks.hasTypeHistoryAfter(first)) {
+            String failure = Dataset.STOCK_TYPE_HISTORY + " " + first + " (뒤 날짜의 이력이나 완료 기록이 있어 받지 않았다. "
+                    + first + "부터의 이력과 완료 기록을 직접 지운 뒤 다시 실행한다)";
+            log.warn(failure); // 뒤에서 다른 오류로 멈춰도 남는다.
+            return List.of(failure);
+        }
+        return dateByDate.collect(held, Dataset.STOCK_TYPE_HISTORY, dates, true, this::fetchListedStocks,
                 (date, rows) -> {
                     List<Listing> listings = rows.stream().filter(stock -> stock.market() != Market.KONEX)
                             .map(stock -> new Listing(stock.code(), stock.isin(), stock.name(), stock.market().name(),
@@ -187,8 +180,17 @@ public class CollectMarketData {
                 });
     }
 
+    /** 빈 목록을 저장하면 모든 종목이 UNKNOWN이 되므로, 코넥스만 있어도 받지 못한 것으로 본다. */
+    private List<ListedStock> fetchListedStocks(LocalDate date) {
+        List<ListedStock> rows = client.fetchListedStocks(date);
+        if (rows.stream().allMatch(stock -> stock.market() == Market.KONEX)) {
+            throw new IncompleteDataException("코스피와 코스닥 종목이 0건이다");
+        }
+        return rows;
+    }
+
     private List<String> collectStockQuotes(CollectionLock.Held held, SortedSet<LocalDate> tradingDays) {
-        return dateByDate.collect(held, Dataset.STOCK_QUOTE, tradingDays, client::fetchStockQuotes, (date, rows) -> {
+        return dateByDate.collect(held, Dataset.STOCK_QUOTE, tradingDays, false, client::fetchStockQuotes, (date, rows) -> {
             List<StockQuote> quotes = rows.stream().filter(quote -> quote.market() != Market.KONEX).toList();
             quotedStocks.save(date, quotes.stream()
                     .map(q -> new Quoted(q.code(), q.isin(), q.name(), q.market().name())).toList());

@@ -81,7 +81,7 @@ class CollectStockQuotesTest {
 
         collect.run(DEC_29, TUE);
 
-        assertThat(order).containsExactly("목록 2025-12-30", "목록 2026-01-06",
+        assertThat(order).containsExactly("목록 2025-12-29", "목록 2025-12-30", "목록 2026-01-05", "목록 2026-01-06",
                 "시세 2025-12-29", "시세 2025-12-30", "시세 2026-01-05", "시세 2026-01-06");
     }
 
@@ -326,7 +326,9 @@ class CollectStockQuotesTest {
 
     private void collectUnlisted(LocalDate date, StockQuote... quotes) {
         api.stockQuotes = any -> List.of(quotes);
-        collect.run(date, date);
+        api.listed = any -> List.of(); // 이력까지 완료되면 앞 날짜의 지수를 나중에 받을 수 없다. 시세는 그래도 저장된다.
+        assertThatThrownBy(() -> collect.run(date, date)).isInstanceOf(IncompleteDataException.class);
+        assertThat(completed()).contains(date);
     }
 
     @Test

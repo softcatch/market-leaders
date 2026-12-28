@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
@@ -21,7 +23,7 @@ import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
-import io.github.softcatch.marketleaders.stock.application.FindMissingStocks;
+import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
@@ -91,7 +93,7 @@ class CollectMarketDataTest {
     @MockitoSpyBean
     private RefreshPriceAdjustments adjustments;
     @MockitoSpyBean
-    private FindMissingStocks missingStocks;
+    private SaveDailyPrices dailyPrices;
 
     @BeforeAll
     static void 기본_시간대를_GMT로_바꾼다() { // 앱이 뜨기 전에 실행된다.
@@ -239,7 +241,8 @@ class CollectMarketDataTest {
         collect.run(MONDAY, FRIDAY);
 
         assertThat(api.calls).hasSize(2);
-        assertThat(api.listedCalls).containsExactly(FRIDAY);
+        assertThat(api.listedCalls).containsExactly(MONDAY, MONDAY.plusDays(1), MONDAY.plusDays(2),
+                MONDAY.plusDays(3), FRIDAY);
         assertThat(rows()).hasSize(10);
     }
 
@@ -294,14 +297,9 @@ class CollectMarketDataTest {
 
     @Test
     void 모든_자료를_받은_뒤_같은_잠금과_한_트랜잭션에서_수정계수를_계산한다() {
-        // 목록에 없는 종목이 있어 시세 뒤에 1월 5일 목록을 한 번 더 받는다.
-        api.stockQuotes = date -> date.equals(MONDAY)
-                ? List.of(FakeClient.quote(date, "000010", "가짜종목", Market.KOSPI),
-                        FakeClient.quote(date, "000020", "목록에 없음", Market.KOSPI))
-                : List.of(FakeClient.quote(date, "000010", "가짜종목", Market.KOSPI));
         doAnswer(invocation -> {
             assertThat(api.stockQuoteCalls).hasSize(5);
-            assertThat(api.listedCalls).containsExactly(FRIDAY, MONDAY);
+            assertThat(api.listedCalls).hasSize(5);
             assertThat(advisoryLocks()).isEqualTo(1);
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
             assertThat(failureInOtherThread(MONDAY, FRIDAY)).isInstanceOf(CollectionAlreadyRunningException.class);
@@ -311,7 +309,7 @@ class CollectMarketDataTest {
         collect.run(MONDAY, FRIDAY);
 
         verify(adjustments).refresh(); // 거절된 실행은 부르지 않는다.
-        assertThat(api.listedCalls).hasSize(2);
+        assertThat(api.listedCalls).hasSize(5);
         assertThat(adjustmentRows()).containsExactly("000010 2026-01-06 1065 1050", "000010 2026-01-07 1065 1050",
                 "000010 2026-01-08 1065 1050", "000010 2026-01-09 1065 1050");
     }
@@ -364,9 +362,12 @@ class CollectMarketDataTest {
     @CsvSource({"2026-01-09, 2026-01-05, 2026-01-08", "2026-01-05, 2026-01-06, 2026-01-09"})
     void 받은_기간의_앞이나_뒤에서_빠진_거래일은_갱신을_막지_않는다(LocalDate missing, LocalDate from, LocalDate to) {
         var quotes = api.stockQuotes;
+        var listed = api.listed;
         api.stockQuotes = date -> List.of();
+        api.listed = date -> List.of(); // 이력까지 완료되면 앞 기간을 받을 때 이력 때문에 실패한다.
         assertThatThrownBy(() -> collect.run(missing, missing)).isInstanceOf(IncompleteDataException.class);
         api.stockQuotes = quotes;
+        api.listed = listed;
 
         collect.run(from, to);
 
@@ -396,8 +397,8 @@ class CollectMarketDataTest {
         assertThat(failure).isInstanceOf(IncompleteDataException.class)
                 .hasMessageContaining("--from=2026-01-06 --to=2026-01-06");
         assertThat(api.calls).containsExactlyInAnyOrder("KOSPI 2026-01-06~2026-01-07", "KOSDAQ 2026-01-06~2026-01-07");
-        assertThat(api.listedCalls).containsExactly(wednesday); // 목록과 시세는 요청한 날만 받는다.
-        assertThat(api.stockQuoteCalls).containsExactly(wednesday);
+        assertThat(api.listedCalls).containsExactly(tuesday, wednesday); // 이력은 기간과 관계없이 빠진 날부터 받는다.
+        assertThat(api.stockQuoteCalls).containsExactly(wednesday); // 시세는 요청한 날만 받는다.
         clearInvocations(adjustments);
 
         collect.run(tuesday, tuesday); // 안내한 기간
@@ -420,7 +421,10 @@ class CollectMarketDataTest {
 
     @Test
     void 저장된_것보다_앞의_기간을_받을_때는_요청한_기간만_받는다() {
-        collect.run(FRIDAY, FRIDAY);
+        var listed = api.listed;
+        api.listed = date -> List.of(); // 이력까지 완료되면 앞 기간을 받을 때 이력 때문에 실패한다.
+        assertThatThrownBy(() -> collect.run(FRIDAY, FRIDAY)).isInstanceOf(IncompleteDataException.class);
+        api.listed = listed;
         api.calls.clear();
         api.stockQuoteCalls.clear();
 
@@ -464,10 +468,11 @@ class CollectMarketDataTest {
 
     @Test
     void 자료를_모두_저장한_뒤_잠금을_잃으면_수정계수를_계산하지_않는다() {
-        doAnswer(invocation -> { // 시세를 저장한 뒤에 불린다.
+        doAnswer(invocation -> { // 잠금은 저장하기 전에 확인하므로 마지막 날의 시세까지 저장된다.
+            invocation.callRealMethod();
             jdbc.queryForList("SELECT pg_terminate_backend(pid, 5000) FROM pg_locks WHERE locktype = 'advisory'");
-            return invocation.callRealMethod();
-        }).when(missingStocks).lastTradeDates();
+            return null;
+        }).when(dailyPrices).save(eq(FRIDAY), any());
 
         assertThatThrownBy(() -> collect.run(MONDAY, FRIDAY)).isInstanceOf(CollectionLockLostException.class);
 

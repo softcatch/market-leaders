@@ -38,6 +38,8 @@ class CollectorTablesTest {
                     "high_price=110.5", "low_price=90.75", "close_price=105.25", "price_change=-1.25",
                     "volume=3000000000", "trading_value=3000000001", "listed_shares=3000000002",
                     "market_cap=3000000003"),
+            "stock_type_history", row("stock_code=000001", "valid_from=2026-01-02", "stock_type=COMMON",
+                    "corporation_name=가짜종목 주식회사"),
             "collection_log", row("dataset=STOCK_QUOTE", "base_date=2026-01-02", "received_count=10",
                     "saved_count=9", "completed_at=2026-01-03T01:00:00Z"));
 
@@ -49,6 +51,7 @@ class CollectorTablesTest {
             stock              | stock_code
             market_index_daily | index_code, trade_date
             daily_price        | stock_code, trade_date
+            stock_type_history | stock_code, valid_from
             collection_log     | dataset, base_date
             """)
     void 마이그레이션한_테이블의_열과_기본_키가_정한_것과_같다(String table, String key) {
@@ -61,7 +64,7 @@ class CollectorTablesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"stock", "market_index_daily", "daily_price", "collection_log"})
+    @ValueSource(strings = {"stock", "market_index_daily", "daily_price", "stock_type_history", "collection_log"})
     void 정상_행은_값_그대로_저장되고_같은_키는_거절된다(String table) {
         insertParent(table);
         insert(table, Map.of());
@@ -79,6 +82,7 @@ class CollectorTablesTest {
         "daily_price, stock_code", "daily_price, trade_date", "daily_price, market", "daily_price, close_price",
         "daily_price, price_change", "daily_price, volume", "daily_price, trading_value",
         "daily_price, listed_shares", "daily_price, market_cap",
+        "stock_type_history, stock_code", "stock_type_history, valid_from", "stock_type_history, stock_type",
         "collection_log, dataset", "collection_log, base_date", "collection_log, received_count",
         "collection_log, saved_count", "collection_log, completed_at"
     })
@@ -101,16 +105,18 @@ class CollectorTablesTest {
         "stock, market=KOSDAQ", "stock, stock_type=PREFERRED", "stock, stock_type=SPAC", "stock, stock_type=REIT",
         "stock, stock_type=FUND", "stock, stock_type=UNKNOWN", "market_index_daily, index_code=KOSDAQ",
         "daily_price, market=KOSDAQ", "collection_log, dataset=LISTED_STOCK",
+        "collection_log, dataset=STOCK_TYPE_HISTORY", "stock_type_history, stock_type=UNKNOWN;corporation_name",
+        "stock_type_history, stock_type=SPAC",
         "collection_log, saved_count=0", "collection_log, saved_count=10"
     })
-    void 허용한_값은_들어간다(String table, String change) {
+    void 허용한_값은_들어간다(String table, String changes) {
         insertParent(table);
-        insert(table, row(change));
+        insert(table, row(changes.split(";")));
     }
 
     @ParameterizedTest
     @CsvSource({
-        "stock, market=KONEX", "stock, stock_type=ETF", "market_index_daily, index_code=KONEX",
+        "stock, market=KONEX", "stock, stock_type=ETF", "stock_type_history, stock_type=ETF", "market_index_daily, index_code=KONEX",
         "daily_price, market=KONEX", "daily_price, open_price=0", "daily_price, high_price=0",
         "daily_price, low_price=0", "collection_log, dataset=OTHER", "collection_log, saved_count=-1",
         "collection_log, saved_count=11", "collection_log, received_count=0;saved_count=0"
@@ -120,9 +126,10 @@ class CollectorTablesTest {
         assertRejected(CHECK, table, row(changes.split(";")));
     }
 
-    @Test
-    void 종목이_없는_시세는_거절된다() {
-        assertRejected(FOREIGN_KEY, "daily_price", Map.of());
+    @ParameterizedTest
+    @ValueSource(strings = {"daily_price", "stock_type_history"})
+    void 종목이_없는_시세와_이력은_거절된다(String table) {
+        assertRejected(FOREIGN_KEY, table, Map.of());
     }
 
     @Test
@@ -133,7 +140,7 @@ class CollectorTablesTest {
     }
 
     private void insertParent(String table) {
-        if (table.equals("daily_price")) {
+        if (table.equals("daily_price") || table.equals("stock_type_history")) {
             insert("stock", Map.of());
         }
     }
