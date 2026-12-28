@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router'
 import { stocksQuery } from '../../shared/api/queries.ts'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
+import { SearchError } from '../../shared/RequestStatus.tsx'
 import { StockMark } from '../../shared/StockMark.tsx'
 
 export function StockSearch() {
@@ -11,12 +12,18 @@ export function StockSearch() {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
   const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
   const withDate = useDateLink()
 
   const query = text.trim()
-  const { data, isSuccess } = useQuery({ ...stocksQuery({ query }), enabled: query !== '' })
-  // 기다리는 중이거나 실패하면 목록을 열지 않는다
+  const { data, isSuccess, isFetchedAfterMount, refetch } = useQuery({
+    ...stocksQuery({ query }),
+    enabled: query !== '',
+  })
+  // 다시 시도하면 상태가 error에서 pending으로 돌아가므로 isError 대신 이 검색어로 응답을 받은 적이 있는지 본다
+  const failed = !isSuccess && isFetchedAfterMount
+  // 기다리는 중에는 목록을 열지 않는다
   const stocks = isSuccess ? data.data.stocks.slice(0, 8) : []
   const shown = open && isSuccess
   // 고른 뒤 결과가 줄어 그 항목이 없어지면 고르지 않은 것으로 본다
@@ -34,6 +41,17 @@ export function StockSearch() {
     setText(value)
     setActive(-1)
     setOpen(true)
+  }
+
+  const retry = () => {
+    input.current?.focus() // 버튼이 사라져도 초점을 잃지 않게 한다
+    void refetch()
+  }
+
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return
+    input.current?.focus() // 초점을 받으면 열리므로 닫기 전에 옮긴다
+    setOpen(false)
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -55,6 +73,7 @@ export function StockSearch() {
   return (
     <div className="find" ref={box}>
       <input
+        ref={input}
         className="search"
         type="search"
         placeholder="종목명, 종목코드"
@@ -90,6 +109,11 @@ export function StockSearch() {
         ))}
         {isSuccess && stocks.length === 0 && <p>찾는 종목이 없습니다. 종목명이나 종목코드를 확인해 주세요.</p>}
       </div>
+      {open && failed && (
+        <div className="hits" onKeyDown={closeOnEscape}>
+          <SearchError onRetry={retry} />
+        </div>
+      )}
     </div>
   )
 }

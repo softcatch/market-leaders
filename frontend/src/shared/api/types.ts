@@ -10,6 +10,7 @@ export type StockBase = {
   closePrice: number
   changeRate: number
   rs: number | null
+  isDelisted: boolean
   volumeRatio: number | null
 }
 
@@ -77,7 +78,7 @@ export type SectorBase = {
 }
 
 export type SectorListItem = SectorBase & {
-  topStock: { code: string; name: string; market: Market }
+  topStock: { code: string; name: string; market: Market; isDelisted: boolean }
 }
 
 export type SectorList = { sectors: SectorListItem[] }
