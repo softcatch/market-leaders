@@ -18,8 +18,7 @@ export function useAsOf() {
   // 목록이 없으면 범위 확인은 서버에 맡긴다
   const inRange = dates.length === 0 || (asked >= dates[0] && asked < dates[dates.length - 1])
   const date = isDate(asked) && inRange ? asked : undefined
-  const isLatest = date === undefined
-  return { date, ready, isLatest, dayWord: isLatest ? '오늘' : '이날' }
+  return { date, ready, dayWord: date ? '이날' : '오늘' }
 }
 
 // 주소의 다른 값은 두고 date만 바꾼다. undefined면 최근 날짜다

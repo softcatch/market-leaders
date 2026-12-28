@@ -1,3 +1,6 @@
+import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { tradingDatesQuery } from '../api/queries.ts'
 import { useAsOf, useSetDate } from './useAsOf.ts'
 
 const korean = (date: string) => {
@@ -9,6 +12,12 @@ const korean = (date: string) => {
 export function PastNotice({ asOf }: { asOf: string | undefined }) {
   const { date, ready } = useAsOf()
   const setDate = useSetDate()
+  const { data, refetch } = useQuery(tradingDatesQuery())
+  const last = data?.data.dates.at(-1)
+  // 화면을 열어 둔 사이 새 기준일이 공개되면 날짜 칸만 옛 날짜로 남으므로, 두 값이 바뀔 때만 목록을 다시 받는다
+  useEffect(() => {
+    if (asOf && last && asOf > last) void refetch()
+  }, [asOf, last, refetch])
   const past = ready && date !== undefined
   return (
     <p className="past" role="status" hidden={!past}>
