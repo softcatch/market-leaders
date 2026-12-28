@@ -98,3 +98,26 @@ test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과
   expect(after.getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByRole('listbox')).toBeNull()
 })
+
+test.each(['/', '/stocks', '/sectors', '/sectors/1', '/watchlist', '/stocks/T00001'])(
+  '%s에서 메뉴로 옮겨도 주소의 date만 이어진다',
+  async (from) => {
+    const router = renderApp([`${from}?date=2025-03-14&sort=rs&page=2`])
+    await screen.findByRole('banner')
+
+    for (const [name, path] of [
+      ['산업군', '/sectors'],
+      ['관심', '/watchlist'],
+      ['종목', '/stocks'],
+      ['주도주', '/'],
+      ['산업군', '/sectors'],
+      ['마켓리더스', '/'],
+    ]) {
+      fireEvent.click(screen.getByRole('link', { name }))
+      await waitFor(() => {
+        const { pathname, search } = router.state.location
+        expect(pathname + search).toBe(`${path}?date=2025-03-14`)
+      })
+    }
+  },
+)
