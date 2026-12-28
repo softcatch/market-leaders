@@ -44,10 +44,11 @@ afterEach(() => {
 })
 
 let client: QueryClient
+let router: ReturnType<typeof createMemoryRouter>
 
 const renderSearch = (path = '/') => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createMemoryRouter([{ path: '*', Component: StockSearch }], {
+  router = createMemoryRouter([{ path: '*', Component: StockSearch }], {
     initialEntries: [path],
   })
   render(
@@ -147,6 +148,33 @@ test('결과를 누르면 그 종목으로 이동하고 목록이 닫힌다', as
   fireEvent.click(options[2])
   await waitFor(() => expect(path()).toBe('/stocks/T3'))
   expectClosed()
+})
+
+test.each(['클릭으로', 'Enter로'])('%s 종목 상세에 가도 주소의 date만 이어진다', async (how) => {
+  const path = renderSearch('/stocks?date=2025-03-14&sort=rs')
+  const [option] = await search('달빛', THREE)
+
+  if (how === '클릭으로') fireEvent.click(option)
+  else press('Enter')
+
+  await waitFor(() => expect(path()).toBe('/stocks/T1'))
+  expect(router.state.location.search).toBe('?date=2025-03-14')
+})
+
+test.each([
+  ['클릭으로', 'abc'],
+  ['Enter로', 'abc'],
+  ['클릭으로', '2025-02-30'],
+  ['Enter로', '2025-02-30'],
+])('%s 종목 상세에 갈 때 형식이 틀린 date(%s)는 잇지 않는다', async (how, date) => {
+  const path = renderSearch(`/stocks?date=${date}`)
+  const [option] = await search('달빛', THREE)
+
+  if (how === '클릭으로') fireEvent.click(option)
+  else press('Enter')
+
+  await waitFor(() => expect(path()).toBe('/stocks/T1'))
+  expect(router.state.location.search).toBe('')
 })
 
 test('고른 뒤 같은 검색어의 결과가 줄어들면 Enter는 첫 결과로 이동한다', async () => {

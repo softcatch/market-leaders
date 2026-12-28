@@ -3,7 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, expect, test, vi } from 'vitest'
+import { DatePicker } from '../shared/date/DatePicker.tsx'
 import { showToast } from '../shared/toast.ts'
+import { Layout } from './Layout.tsx'
 import { routes } from './routes.ts'
 
 afterEach(() => {
@@ -97,4 +99,74 @@ test.each(['메뉴로 다른 화면에 가면', '뒤로 가면'])('검색 결과
   expect(after.value).toBe('')
   expect(after.getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByRole('listbox')).toBeNull()
+})
+
+test.each(['/', '/stocks', '/sectors', '/sectors/1', '/watchlist', '/stocks/T00001'])(
+  '%s에서 메뉴로 옮겨도 주소의 date만 이어진다',
+  async (from) => {
+    const router = renderApp([`${from}?date=2025-03-14&sort=rs&page=2`])
+    await screen.findByRole('banner')
+
+    for (const [name, path] of [
+      ['산업군', '/sectors'],
+      ['관심', '/watchlist'],
+      ['종목', '/stocks'],
+      ['주도주', '/'],
+      ['산업군', '/sectors'],
+      ['마켓리더스', '/'],
+    ]) {
+      fireEvent.click(screen.getByRole('link', { name }))
+      await waitFor(() => {
+        const { pathname, search } = router.state.location
+        expect(pathname + search).toBe(`${path}?date=2025-03-14`)
+      })
+    }
+  },
+)
+
+test.each(['', 'abc', '2025-3-14', '2025-02-30'])('주소의 date가 "%s"이면 메뉴로 잇지 않는다', async (date) => {
+  renderApp([`/stocks?date=${date}`])
+  await screen.findByRole('banner')
+
+  for (const [name, path] of [
+    ['마켓리더스', '/'],
+    ['주도주', '/'],
+    ['종목', '/stocks'],
+    ['산업군', '/sectors'],
+    ['관심', '/watchlist'],
+  ]) {
+    expect(screen.getByRole('link', { name }).getAttribute('href')).toBe(path)
+  }
+})
+
+test('날짜를 치고 바로 메뉴를 누르면 친 날짜를 가지고 간다', async () => {
+  const dates = ['2025-03-13', '2025-03-14', '2025-10-02', '2025-12-24'] // 지어낸 거래일
+  vi.stubGlobal('fetch', async () => Response.json({ success: true, asOf: '2025-12-24', data: { dates } }))
+  const router = createMemoryRouter([{ Component: Layout, children: [{ path: '*', Component: DatePicker }] }], {
+    initialEntries: ['/stocks?date=2025-10-02'],
+  })
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  const input = await screen.findByLabelText<HTMLInputElement>('기준 날짜, 연월일 순서')
+  await waitFor(() => expect(input.disabled).toBe(false))
+  act(() => input.focus())
+  fireEvent.input(input, { target: { value: '20250314' } })
+
+  // 휴대폰처럼 칸을 떠나자마자 클릭이 온다. 하나의 act로 묶어 그 사이에 화면이 다시 그려지지 않게 한다
+  const link = screen.getByRole('link', { name: '산업군' })
+  act(() => {
+    if (fireEvent.mouseDown(link)) input.blur()
+    fireEvent.mouseUp(link)
+    fireEvent.click(link)
+  })
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+
+  const { pathname, search } = router.state.location
+  expect(pathname + search).toBe('/sectors?date=2025-03-14')
+  await waitFor(() =>
+    expect(screen.getByLabelText<HTMLInputElement>('기준 날짜, 연월일 순서').value).toBe('2025.03.14'),
+  )
 })
