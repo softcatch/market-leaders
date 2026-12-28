@@ -289,6 +289,24 @@ test('달력에서 고르면 날짜가 바뀌고, 달력에서 지우면 그대�
   expect(params()).toEqual({ sort: 'rs' })
 })
 
+test('글자 칸을 누르거나 날짜를 쳐도 달력이 열리지 않는다', async () => {
+  const showPicker = vi.fn()
+  Object.defineProperty(HTMLInputElement.prototype, 'showPicker', { configurable: true, value: showPicker })
+  renderAt('/')
+  await expectLatest()
+
+  const clicked = vi.fn()
+  calendar().addEventListener('click', clicked)
+  fireEvent.click(input())
+  pick('2025.03.14')
+  await expectPast('2025-03-14')
+
+  // 글자 칸을 누른 것이 달력으로 전달되지도 않는다
+  expect(clicked).not.toHaveBeenCalled()
+  expect(showPicker).not.toHaveBeenCalled()
+  Reflect.deleteProperty(HTMLInputElement.prototype, 'showPicker')
+})
+
 test('Enter 뒤에 칸을 떠나도 이동은 한 번이다', async () => {
   const { router, params } = renderAt('/?date=2025-03-04')
   await expectPast('2025-03-04')
@@ -319,6 +337,57 @@ test.each(['칸을 떠나면', 'Enter를 누르면'])('휴장일을 보다가 �
   expectNoToast()
 })
 
+test('휴장일을 보다가 보이는 앞 거래일을 다시 치고 Enter를 눌러도 주소와 안내가 그대로다', async () => {
+  const { params } = renderAt('/?date=2025-03-15')
+  await expectPast('2025-03-14', '2025-03-15')
+
+  // 값이 그대로면 입력 이벤트가 나지 않으므로 한 글자를 지웠다가 다시 친다
+  type('2025.03.1')
+  pick('2025.03.14')
+  await wait()
+  leave()
+  await wait()
+
+  await expectPast('2025-03-14', '2025-03-15')
+  expect(params()).toEqual({ date: '2025-03-15' })
+  expect(requests).toHaveLength(1)
+  expectNoToast()
+})
+
+test('한글 조합 중의 Enter는 처리하지 않고, 조합이 끝난 뒤의 Enter로 한 번만 처리한다', async () => {
+  const { router, params } = renderAt('/?date=2025-03-04')
+  await expectPast('2025-03-04')
+
+  type('2025.03.13')
+  fireEvent.compositionStart(input())
+  fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true })
+  await wait()
+  expect(input().value).toBe('2025.03.13')
+  expect(params()).toEqual({ date: '2025-03-04' })
+  expectNoToast()
+
+  fireEvent.compositionEnd(input())
+  enter()
+  await expectPast('2025-03-13')
+  leave()
+  await wait()
+  expect(requests.map(({ date }) => date)).toEqual(['2025-03-04', '2025-03-13'])
+
+  await act(() => router.navigate(-1))
+  await expectPast('2025-03-04')
+})
+
+test('첫 거래일을 입력해 고를 수 있다', async () => {
+  const { params } = renderAt('/')
+  await expectLatest()
+
+  pick(dotted(FIRST))
+
+  await expectPast(FIRST)
+  expect(params()).toEqual({ date: FIRST })
+  expectNoToast()
+})
+
 test('브라우저 언어가 영어여도 연, 월, 일 순서다', async () => {
   vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-US')
   vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en-US'])
@@ -339,6 +408,8 @@ test.each([
   ['빈 칸', '', FORMAT_MESSAGE],
   ['글자', '오늘', FORMAT_MESSAGE],
   ['자릿수 부족', '202503', FORMAT_MESSAGE],
+  ['일이 없음', '2025.12', FORMAT_MESSAGE],
+  ['구분 기호 없이 7자리', '2025031', FORMAT_MESSAGE],
   ['일, 월, 연 순서', '14.03.2025', FORMAT_MESSAGE],
   ['첫 거래일 앞', '2025.02.26', RANGE_MESSAGE],
   ['마지막 거래일 뒤', '2025.12.25', RANGE_MESSAGE],
