@@ -22,7 +22,7 @@ public interface StockStore {
      * 같은 트랜잭션에서 {@link #saveAll}을 먼저 부르고, {@link #hasTypeHistoryAfter}가 false일 때만 부른다.
      * 세 배열은 길이와 순서가 같다.
      */
-    int saveTypeHistory(LocalDate date, String[] codes, String[] types, String[] corporationNames);
+    void saveTypeHistory(LocalDate date, String[] codes, String[] types, String[] corporationNames);
 
     /** date보다 뒤 날짜의 이력이 있는지. date 당일은 세지 않는다. */
     boolean hasTypeHistoryAfter(LocalDate date);
