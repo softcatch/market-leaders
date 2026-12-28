@@ -113,8 +113,11 @@ public class CollectMarketData {
         }
     }
 
-    /** @return 기간의 거래일 */
-    private SortedSet<LocalDate> collectIndexes(CollectionLock.Held held, LocalDate from, LocalDate to) {
+    /** @return 요청한 기간의 거래일 */
+    private SortedSet<LocalDate> collectIndexes(CollectionLock.Held held, LocalDate requestedFrom, LocalDate to) {
+        // 지수가 0건이었거나 요청하지 않은 거래일도 빠진 날로 잡히도록 저장된 마지막 날의 다음 날부터 받는다.
+        LocalDate latest = indexes.findLatestDate();
+        LocalDate from = latest != null && latest.isBefore(requestedFrom) ? latest.plusDays(1) : requestedFrom;
         List<IndexQuote> quotes = new ArrayList<>(client.fetchIndex(Market.KOSPI, from, to));
         quotes.addAll(client.fetchIndex(Market.KOSDAQ, from, to));
 
@@ -137,7 +140,7 @@ public class CollectMarketData {
         });
         log.info("지수 수집 완료 {}~{}: 거래일 {}일, {}행 저장", from, to, tradingDays.size(), quotes.size());
         logMissingDays(from, to, tradingDays);
-        return tradingDays;
+        return tradingDays.tailSet(requestedFrom);
     }
 
     /** 휴장일과 아직 갱신되지 않은 날은 똑같이 0건으로 온다. 더 나중 지수가 있을 때만 휴장일로 본다. */
