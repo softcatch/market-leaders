@@ -226,7 +226,8 @@ class SlackWebhookTest {
                 }
             });
             var webhook = new SlackWebhook(
-                    "http://127.0.0.1:" + socketServer.getLocalPort() + "/fake-hook/" + SECRET, TIMEOUT);
+                    "http://127.0.0.1:" + socketServer.getLocalPort() + "/fake-hook/" + SECRET,
+                    Duration.ofSeconds(5)); // 느린 CI에서도 시간 초과가 되지 않게 넉넉히 준다.
 
             assertSendFailsQuietly(webhook, output);
 
