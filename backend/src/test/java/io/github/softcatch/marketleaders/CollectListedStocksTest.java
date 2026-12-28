@@ -168,6 +168,7 @@ class CollectListedStocksTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void 받는_순서와_상관없이_최신_값이_남고_상장폐지를_구분할_수_있다(boolean oldListFirst) {
+        api.tradingDays("100.5", NOV_28, DEC_30); // 두 실행 사이에 빠진 거래일이 없게 한다.
         jdbc.update("INSERT INTO stock VALUES ('000030', 'KR0', '임시', 'KOSPI', 'UNKNOWN', NULL),"
                 + " ('000040', 'KR7000040000', '목록에없음', 'KOSPI', 'UNKNOWN', NULL)");
         api.listed = date -> date.equals(NOV_28)
