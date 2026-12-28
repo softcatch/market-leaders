@@ -89,8 +89,8 @@ const stocks: Stock[] = [
   // 지금은 상장폐지됐다. 지난 날짜에만 나오고, 그때 수처리의 대표 종목이다
   {
     code: 'T00377', name: '옛샘정수', market: 'KOSDAQ', sector: { id: 27, name: '수처리' },
-    closePrice: 2140, changeRate: -3.17, priceChange: -70, rs: 46, isDelisted: true, volumeRatio: 1.1,
-    lowPrice: 2110, highPrice: 2230, low52w: 1650, high52w: 3480, highGapPct: 38.51,
+    closePrice: 2140, changeRate: -3.17, priceChange: -70, rs: 82, isDelisted: true, volumeRatio: 1.1,
+    lowPrice: 2110, highPrice: 2230, low52w: 1650, high52w: 2240, highGapPct: 4.46,
     volume: 132000, tradingValue: 284000000, marketCap: 25700000000, isNewHigh: false,
   },
 ]
