@@ -373,6 +373,73 @@ class CollectMarketDataTest {
         assertThat(adjustmentRows()).hasSize(3); // 받은 4일 가운데 첫날만 사건이 아니다.
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 지수가_없던_날이나_요청하지_않은_날이_사이에_있으면_알리고_다시_받으면_사건이_없다(boolean requested) {
+        LocalDate tuesday = MONDAY.plusDays(1);
+        LocalDate wednesday = MONDAY.plusDays(2);
+        api.stockQuotes = CollectMarketDataTest::risingQuotes;
+        api.tradingDays("100.5", MONDAY);
+        collect.run(MONDAY, MONDAY);
+        if (requested) {
+            collect.run(tuesday, tuesday); // 아직 지수가 없어 0건으로 끝난다.
+        }
+        assertThat(rows()).hasSize(2);
+        api.tradingDays("100.5", MONDAY, tuesday, wednesday);
+        api.calls.clear();
+        api.listedCalls.clear();
+        api.stockQuoteCalls.clear();
+
+        Throwable failure = catchThrowable(() -> collect.run(wednesday, wednesday));
+
+        assertThat(adjustmentRows()).isEmpty();
+        assertThat(failure).isInstanceOf(IncompleteDataException.class)
+                .hasMessageContaining("--from=2026-01-06 --to=2026-01-06");
+        assertThat(api.calls).containsExactlyInAnyOrder("KOSPI 2026-01-06~2026-01-07", "KOSDAQ 2026-01-06~2026-01-07");
+        assertThat(api.listedCalls).containsExactly(wednesday); // 목록과 시세는 요청한 날만 받는다.
+        assertThat(api.stockQuoteCalls).containsExactly(wednesday);
+        clearInvocations(adjustments);
+
+        collect.run(tuesday, tuesday); // 안내한 기간
+
+        verify(adjustments).refresh();
+        assertThat(completedQuoteDates()).containsExactly(MONDAY, tuesday, wednesday);
+        assertThat(adjustmentRows()).isEmpty();
+    }
+
+    @Test
+    void 사이가_휴장일이면_다음_거래일_수집이_막히지_않고_갱신한다() {
+        api.tradingDays("100.5", MONDAY, MONDAY.plusDays(2));
+        collect.run(MONDAY, MONDAY);
+
+        collect.run(MONDAY.plusDays(2), MONDAY.plusDays(2));
+
+        assertThat(completedQuoteDates()).containsExactly(MONDAY, MONDAY.plusDays(2));
+        assertThat(adjustmentRows()).containsExactly("000010 2026-01-07 1065 1050");
+    }
+
+    @Test
+    void 저장된_것보다_앞의_기간을_받을_때는_요청한_기간만_받는다() {
+        collect.run(FRIDAY, FRIDAY);
+        api.calls.clear();
+        api.stockQuoteCalls.clear();
+
+        collect.run(MONDAY, MONDAY.plusDays(1));
+
+        assertThat(api.calls).containsExactlyInAnyOrder("KOSPI 2026-01-05~2026-01-06", "KOSDAQ 2026-01-05~2026-01-06");
+        assertThat(api.stockQuoteCalls).containsExactly(MONDAY, MONDAY.plusDays(1));
+    }
+
+    @Test
+    void 완료_기록이_없을_때_휴장일만_받아도_정상으로_끝난다() {
+        api.quotes = List.of();
+
+        collect.run(MONDAY, MONDAY);
+
+        verify(adjustments).refresh();
+        assertThat(completedQuoteDates()).isEmpty();
+    }
+
     @Test
     void 수정계수_저장에_실패하면_이전_사건과_원본_시세가_남고_다음_실행은_된다() {
         collect.run(MONDAY, FRIDAY);
