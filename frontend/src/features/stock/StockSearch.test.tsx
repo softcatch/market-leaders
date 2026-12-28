@@ -384,6 +384,23 @@ test('"다시 시도"가 또 실패해도 문구가 남고 다시 누를 수 있
   expect(failure()).toBeNull()
 })
 
+// 알림이 같은 요소로 남으면 화면 낭독기가 두 번째 실패를 읽지 않고, 버튼이 새로 생기면 초점을 잃는다
+test('다시 시도하는 동안 버튼으로 옮긴 초점은 또 실패해도 남고, 알림만 새로 생긴다', async () => {
+  renderSearch()
+  await searchAndFail('달빛')
+  const alert = failure()
+  const button = retryButton()
+
+  const again = await retry()
+  act(() => button.focus())
+  again.fail()
+
+  await waitFor(() => expect(failure()).not.toBe(alert))
+  expect(failure()?.textContent).toContain('검색하지 못했습니다.')
+  expect(retryButton()).toBe(button)
+  expect(document.activeElement).toBe(button)
+})
+
 test('이전 검색어의 실패가 늦게 와도 새 검색어의 결과를 덮지 않는다', async () => {
   renderSearch()
   type('가')
