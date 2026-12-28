@@ -6,6 +6,7 @@ import static java.util.stream.Collectors.partitioningBy;
 import static java.util.stream.Collectors.toSet;
 
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
+import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
@@ -46,6 +47,7 @@ public class CollectMarketData {
     private final MarketDataClient client;
     private final MarketIndexStore indexes;
     private final CollectionLock lock;
+    private final CollectionLog completed;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final DateByDateCollector dateByDate;
@@ -56,12 +58,13 @@ public class CollectMarketData {
     private final RefreshPriceAdjustments priceAdjustments;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
-            TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
+            CollectionLog completed, TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
             SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
             FindMissingStocks missingStocks, RefreshPriceAdjustments priceAdjustments) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
+        this.completed = completed;
         this.transaction = transaction;
         this.clock = clock;
         this.dateByDate = dateByDate;
@@ -88,10 +91,25 @@ public class CollectMarketData {
             if (!failures.isEmpty()) {
                 throw new IncompleteDataException("완료하지 못한 날짜: " + String.join(", ", failures));
             }
+            verifyNoQuoteGaps();
             transaction.executeWithoutResult(status -> {
                 held.verify();
                 priceAdjustments.refresh();
             });
+        }
+    }
+
+    /** 받은 시세 사이에 거래일이 빠지면 다음 거래일의 평소 주가 변동이 기준가 변경으로 저장된다. 지난 실행에서 빠진 날도 본다. */
+    private void verifyNoQuoteGaps() {
+        SortedSet<LocalDate> done = new TreeSet<>(completed.findCompletedDates(Dataset.STOCK_QUOTE));
+        if (done.isEmpty()) {
+            return;
+        }
+        List<LocalDate> gaps = indexes.findDates(done.first(), done.last()).stream()
+                .filter(date -> !done.contains(date)).toList();
+        if (!gaps.isEmpty()) {
+            throw new IncompleteDataException("받은 시세 사이에 빠진 거래일이 있어 기준가 변경을 갱신하지 않았다. --from="
+                    + gaps.getFirst() + " --to=" + gaps.getLast() + "로 다시 받는다: " + gaps);
         }
     }
 
