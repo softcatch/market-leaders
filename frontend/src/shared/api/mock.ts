@@ -1,5 +1,5 @@
 // 개발 서버(vite.config.ts)에서만 쓰는 가짜 응답이다. 앱 코드에서 import하지 않는다.
-// 종목, 산업군, 값은 모두 지어냈다. date를 바꾸면 asOf만 달라지고 지표는 그대로다.
+// 종목, 산업군, 값은 모두 지어냈다. date를 바꾸면 asOf와 상장폐지 종목, 그 종목이 대표인 산업군의 topStock이 달라지고 지표는 그대로다.
 import type {
   Candle,
   Candles,
