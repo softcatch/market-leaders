@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useState } from 'react'
+import { useState } from 'react'
 import { useLocation } from 'react-router'
 import { tradingDatesQuery } from '../api/queries.ts'
 import { showToast } from '../toast.ts'
@@ -50,8 +50,8 @@ export function DatePicker() {
     else if (last) showToast(`${dotted(dates[0])}부터 ${dotted(last)}까지 고를 수 있습니다.`)
   }
 
-  // iOS는 버튼을 눌러도 칸에 초점이 남으므로, 직접 옮겨 친 날짜를 먼저 반영한다
-  const takeFocus = ({ currentTarget }: MouseEvent<HTMLElement>) => currentTarget.focus()
+  // iOS는 버튼을 눌러도 칸에 초점이 남으므로, 직접 떼어 친 날짜를 먼저 반영한다
+  const leaveInput = () => (document.activeElement as HTMLElement | null)?.blur()
 
   return (
     <div className="day">
@@ -59,7 +59,7 @@ export function DatePicker() {
         type="button"
         aria-label="이전 거래일"
         disabled={index < 1}
-        onMouseDown={takeFocus}
+        onMouseDown={leaveInput}
         onClick={() => go(dates[index - 1])}
       >
         ‹
@@ -73,11 +73,17 @@ export function DatePicker() {
           value={typed ?? (shown ? dotted(shown) : '')}
           onChange={({ target }) => setTyped(target.value)}
           onFocus={({ target }) => target.select()}
+          // 초점이 남은 칸을 다시 눌러 쳐도 보이던 날짜 사이에 끼어들지 않게 한다.
+          // Chrome은 선택된 글자를 누르면 click 뒤에 선택을 풀므로 그다음에 선택한다
+          onClick={({ currentTarget }) => typed === undefined && setTimeout(() => currentTarget.select())}
           onBlur={commit}
-          onKeyDown={({ key: pressed, keyCode, nativeEvent }) => {
+          onKeyDown={({ key: pressed, keyCode, nativeEvent, currentTarget }) => {
             // Safari는 한글 조합을 끝내는 키를 isComposing 없이 keyCode 229로 보낸다
             if (nativeEvent.isComposing || keyCode === 229) return
-            if (pressed === 'Enter') commit()
+            if (pressed !== 'Enter') return
+            commit()
+            // 칸의 글자가 바뀌면 선택이 풀리므로 다시 그린 뒤에 선택한다
+            setTimeout(() => currentTarget.select())
           }}
         />
         <i>
@@ -94,7 +100,7 @@ export function DatePicker() {
             disabled={!last}
             value={shown ?? ''}
             // 달력을 닫은 뒤 초점이 남은 채로 숫자를 치면 날짜가 바뀐다
-            onKeyDown={(event) => /^\d$/.test(event.key) && event.preventDefault()}
+            onKeyDown={(event) => /^\d$/.test(event.key) && !event.metaKey && !event.ctrlKey && event.preventDefault()}
             onChange={({ target }) => inRange(target.value) && go(target.value)}
           />
         </i>
@@ -103,7 +109,7 @@ export function DatePicker() {
         type="button"
         aria-label="다음 거래일"
         disabled={index < 0 || shown === last}
-        onMouseDown={takeFocus}
+        onMouseDown={leaveInput}
         onClick={() => go(dates[index + 1])}
       >
         ›
