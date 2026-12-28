@@ -22,12 +22,14 @@ let requests: Request[] = []
 let holdLeaders = false
 let failLeaders = false
 let tradingDates: () => Promise<Response>
+let published: string[] // 서버가 지금까지 공개한 거래일
 
 const success = (asOf: string, data: unknown) => Response.json({ success: true, asOf, data })
-const datesResponse = () => success(LAST, { dates: DATES })
+const datesResponse = (dates = published) => success(dates.at(-1) ?? '', { dates })
 
 beforeEach(() => {
   requests = []
+  published = DATES
   holdLeaders = false
   failLeaders = false
   tradingDates = async () => datesResponse()
@@ -39,7 +41,7 @@ beforeEach(() => {
     return new Promise<Response>((resolve, reject) => {
       const answer = () => {
         if (failLeaders) reject(new TypeError('연결 실패'))
-        else resolve(success(DATES.findLast((day) => day <= (date ?? LAST)) ?? '', {}))
+        else resolve(success(published.findLast((day) => !date || day <= date) ?? '', {}))
       }
       requests.push({ date, answer })
       if (!holdLeaders) answer()
@@ -56,14 +58,14 @@ afterEach(() => {
 })
 
 function Page() {
-  const { date, ready, isLatest, dayWord } = useAsOf()
+  const { date, ready, dayWord } = useAsOf()
   const { data } = useQuery({ ...leadersQuery({ date }), enabled: ready })
   return (
     <>
       <h1>시험 화면</h1>
       <DatePicker />
       <PastNotice asOf={data?.asOf} />
-      <p data-testid="result">{data && `${data.asOf} ${dayWord} ${isLatest ? '최근' : '지난'}`}</p>
+      <p data-testid="result">{data && `${data.asOf} ${dayWord} ${date === undefined ? '최근' : '지난'}`}</p>
     </>
   )
 }
@@ -456,6 +458,49 @@ test.each([
 
   await act(() => router.navigate(-1))
   await expectPast('2025-03-04')
+})
+
+test('화면을 열어 둔 사이 새 기준일이 공개되면 날짜 칸이 새 날짜가 되고, 이전 거래일은 바로 앞 거래일이다', async () => {
+  published = DATES.slice(0, -1)
+  renderAt('/')
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('2025-12-22 오늘 최근'))
+  fireEvent.click(button('이전 거래일'))
+  await expectPast('2025-10-10')
+
+  published = DATES
+  fireEvent.click(button('최근 날짜로'))
+  await waitFor(() => expect(input().value).toBe(LAST))
+  await expectLatest()
+
+  fireEvent.click(button('이전 거래일'))
+  await expectPast('2025-12-22')
+})
+
+test('거래일 목록이 계속 옛 날짜여도 같은 asOf에는 한 번만 다시 받는다', async () => {
+  const fetchDates = vi.fn(async () => datesResponse(DATES.slice(0, -1)))
+  tradingDates = fetchDates
+  renderAt('/')
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 오늘 최근`))
+  for (let i = 0; i < 5; i++) await wait()
+
+  // 처음 한 번과 다시 받기 한 번
+  expect(fetchDates.mock.calls.length).toBeLessThanOrEqual(2)
+  expect(input().disabled).toBe(false)
+})
+
+test.each([
+  ['최근 날짜', '/', DATES, LAST],
+  ['지난 날짜', '/?date=2025-03-14', DATES, '2025-03-14'],
+  ['목록이 옛 날짜일 때 지난 날짜', '/?date=2025-03-14', DATES.slice(0, -1), '2025-03-14'],
+  ['휴장일', '/?date=2025-03-15', DATES, '2025-03-14'],
+])('asOf가 거래일 목록 안이면 목록을 다시 받지 않는다: %s', async (_, path, dates, shown) => {
+  const fetchDates = vi.fn(async () => datesResponse(dates))
+  tradingDates = fetchDates
+  renderAt(path)
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toContain(shown))
+  await wait()
+
+  expect(fetchDates).toHaveBeenCalledTimes(1)
 })
 
 test('키보드로 들어갈 수 있는 기본 버튼과 입력을 쓴다', async () => {
