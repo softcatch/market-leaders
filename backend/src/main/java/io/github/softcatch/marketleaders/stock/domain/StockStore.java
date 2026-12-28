@@ -29,4 +29,7 @@ public interface StockStore {
 
     /** date 당일의 종류로 고른 서비스 대상 종목코드. */
     List<String> findServiceCodesOn(LocalDate date);
+
+    /** UNKNOWN을 뺀 직전 종류가 SPAC이고 새 종류가 SPAC이 아닌 날 중 asOf까지의 가장 최근 날. 그런 날이 없는 종목은 없다. */
+    List<MergerDate> findMergerDates(String[] codes, LocalDate asOf);
 }
