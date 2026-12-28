@@ -161,7 +161,11 @@ test('한글 조합 중의 키는 무시한다', async () => {
   const path = renderSearch()
   await search('달빛', THREE)
 
-  for (const key of ['ArrowDown', 'Escape', 'Enter']) press(key, { isComposing: true })
+  // Safari는 조합을 끝내는 키를 isComposing 없이 keyCode 229로 보낸다
+  for (const key of ['ArrowDown', 'Escape', 'Enter']) {
+    press(key, { isComposing: true })
+    press(key, { keyCode: 229 })
+  }
   await wait()
 
   expect(path()).toBe('/')
