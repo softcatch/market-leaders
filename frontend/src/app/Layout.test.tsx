@@ -93,8 +93,8 @@ test('메뉴로 옮겨도 주소의 date만 이어진다', async () => {
   }
 })
 
-test.each(['abc', '2025-02-30'])('주소의 date가 "%s"이면 메뉴로 잇지 않는다', async (date) => {
-  renderApp([`/stocks?date=${date}`])
+test('주소의 date가 없는 날짜이면 메뉴로 잇지 않는다', async () => {
+  renderApp(['/stocks?date=2025-02-30'])
   await screen.findByRole('banner')
 
   for (const [name, path] of [

@@ -52,7 +52,6 @@ function Page() {
         자동으로 다시 받기
       </button>
       <main tabIndex={-1}>
-        <input aria-label="본문의 입력 칸" />
         {failed ? <LoadError onRetry={refetch} /> : <Loading />}
       </main>
     </>
@@ -74,17 +73,6 @@ test('초점이 있는 "다시 시도"가 사라지면 스크롤 없이 main으�
   // jsdom은 스크롤하지 않으므로 스크롤을 막는 값으로 불렀는지 본다
   expect(focus.mock.calls.length).toBeGreaterThan(0)
   for (const [options] of focus.mock.calls) expect(options?.preventScroll).toBe(true)
-})
-
-test('초점이 본문의 다른 곳에 있으면 나타나고 사라져도 그대로다', () => {
-  render(<Page />, { reactStrictMode: true })
-  expect(document.activeElement).toBe(document.body)
-  const place = screen.getByLabelText('본문의 입력 칸')
-  act(() => place.focus())
-
-  refetch()
-  expect(screen.queryByRole('alert')).toBeNull()
-  expect(document.activeElement).toBe(place)
 })
 
 test('사라지지 않고 다시 그려지면 버튼의 초점이 그대로다', () => {

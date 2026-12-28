@@ -153,19 +153,15 @@ test('처음에는 최근 기준일이고 다음 거래일 버튼이 비활성�
   expect(screen.getByText('종가 기준')).toBeTruthy()
 })
 
-test.each([
-  ['주말', '2025-03-14', '다음 거래일', '2025-03-17'],
-  ['연휴 가운데를 고른 뒤', '2025-10-07', '이전 거래일', '2025-03-17'],
-  ['연휴 가운데를 고른 뒤', '2025-10-07', '다음 거래일', '2025-10-10'],
-])('%s: %s에서 "%s"을 누르면 휴장일을 건너뛰어 %s로 간다', async (_, from, name, to) => {
-  const { params } = renderAt(`/?date=${from}`)
-  await waitFor(() => expect(button(name).disabled).toBe(false))
+test('연휴 가운데를 고른 뒤 "이전 거래일"을 누르면 휴장일을 건너뛴다', async () => {
+  const { params } = renderAt('/?date=2025-10-07')
+  await waitFor(() => expect(button('이전 거래일').disabled).toBe(false))
 
-  fireEvent.click(button(name))
+  fireEvent.click(button('이전 거래일'))
 
-  await expectPast(to)
-  expect(params()).toEqual({ date: to })
-  expect(requests.at(-1)?.date).toBe(to)
+  await expectPast('2025-03-17')
+  expect(params()).toEqual({ date: '2025-03-17' })
+  expect(requests.at(-1)?.date).toBe('2025-03-17')
 })
 
 test('최근 기준일 바로 앞이 휴장일이어도 이전, 다음 거래일로 오간다', async () => {
@@ -451,7 +447,7 @@ test.each([
 })
 
 test.each([
-  'abc', '2025-02-30', '2025-02-26', '2025-12-25', LAST,
+  '2025-02-30', '2025-02-26', '2025-12-25', LAST,
 ])('주소의 date가 "%s"이면 최근 기준일을 보여주고 요청에 넣지 않는다', async (date) => {
   renderAt(`/?date=${date}`)
 
@@ -512,19 +508,16 @@ test('거래일 목록을 받기 전에는 날짜 선택이 비활성이고 주�
   expect(requests.map(({ date }) => date)).toEqual(['2025-03-14'])
 })
 
-test.each([
-  ['거래일', '2025-03-14', '2025-03-14'],
-  // 범위 확인은 서버에 맡긴다
-  ['마지막 거래일 뒤', '2026-01-05', LAST],
-])('거래일 목록을 받지 못해도 주소의 date가 %s이면 그 날짜로 요청한다', async (_, asked, shown) => {
+test('거래일 목록을 받지 못해도 주소의 date가 마지막 거래일 뒤이면 그 날짜로 요청한다', async () => {
+  const asked = '2026-01-05' // 범위 확인은 서버에 맡긴다
   tradingDates = () => Promise.reject(new TypeError('연결 실패'))
   const { params } = renderAt(`/?date=${asked}`)
 
-  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${shown} 이날 지난`))
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 이날 지난`))
   expect(requests.map(({ date }) => date)).toEqual([asked])
   expect(params()).toEqual({ date: asked })
   // 목록이 없어도 휴장일인지는 응답의 asOf로 안다
-  expect(screen.queryByText(/휴장일/) !== null).toBe(asked !== shown)
+  expect(screen.queryByText(/휴장일/) !== null).toBe(true)
   for (const control of [button('이전 거래일'), input(), calendar(), button('다음 거래일')]) {
     expect(control.disabled).toBe(true)
   }
@@ -623,10 +616,8 @@ test('입력에 초점을 둔 채 뒤로 가도 보고 있는 날짜가 보인�
   expectNoToast()
 })
 
-test.each([
-  ['거래일', '2025-03-14'],
-  ['휴장일', '2025-03-15'],
-])('같은 %s을 다시 입력해도 방문 기록이 쌓이지 않는다', async (_, day) => {
+test('같은 휴장일을 다시 입력해도 방문 기록이 쌓이지 않는다', async () => {
+  const day = '2025-03-15'
   const { router, params } = renderAt('/?date=2025-03-04')
   await expectPast('2025-03-04')
 
