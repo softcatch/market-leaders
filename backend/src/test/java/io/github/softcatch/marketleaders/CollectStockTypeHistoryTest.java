@@ -222,6 +222,24 @@ class CollectStockTypeHistoryTest {
         assertThat(history()).isEqualTo(WEEK);
     }
 
+    /** 그대로 저장하면 모든 종목이 UNKNOWN이 된다. */
+    @Test
+    void 코넥스만_있는_목록은_저장하지_않고_그_날짜를_실패로_알린다() {
+        일주일치_변경을_둔다();
+        var normal = api.listed;
+        api.listed = date -> date.equals(WED)
+                ? List.of(new ListedStock(date, "000050", "KR7000050000", "가짜코넥스", Market.KONEX, "가짜코넥스 주식회사"))
+                : normal.apply(date);
+        collect.run(MON, TUE);
+        List<String> before = history();
+
+        assertThatThrownBy(() -> collect.run(WED, FRI)).isInstanceOf(IncompleteDataException.class)
+                .hasMessageContaining("STOCK_TYPE_HISTORY 2026-01-07");
+
+        assertThat(completed()).containsExactly(MON, TUE);
+        assertThat(history()).isEqualTo(before);
+    }
+
     @Test
     void 최대_요청_수에_닿아_두_번_멈춰도_다시_실행하면_이어져_멈추지_않은_것과_같다() {
         일주일치_변경을_둔다();
@@ -307,6 +325,42 @@ class CollectStockTypeHistoryTest {
         api.listedCalls.clear();
         collect.run(MON, FRI);
         assertThat(api.listedCalls).containsExactly(WED, THU, FRI);
+        assertThat(history()).isEqualTo(WEEK);
+    }
+
+    @Test
+    void 완료_기록_없이_뒤_날짜의_이력_행만_남아도_이력을_받지_않고_알리며_시세는_저장한다() {
+        일주일치_변경을_둔다();
+        jdbc.update("INSERT INTO stock VALUES ('000010', 'KR7000010000', '가짜종목', 'KOSDAQ', 'COMMON', ?)", THU);
+        jdbc.update("INSERT INTO stock_type_history VALUES ('000010', ?, 'COMMON', ?)", THU, COMPANY);
+
+        assertThatThrownBy(() -> collect.run(MON, FRI)).isInstanceOf(IncompleteDataException.class)
+                .hasMessageContaining("STOCK_TYPE_HISTORY 2026-01-05");
+
+        assertThat(api.listedCalls).isEmpty();
+        assertThat(completed()).isEmpty();
+        assertThat(history()).containsExactly("000010 2026-01-08 COMMON " + COMPANY);
+        assertThat(jdbc.queryForList("SELECT trade_date FROM daily_price ORDER BY 1", LocalDate.class))
+                .containsExactly(MON, TUE, WED, THU, FRI);
+    }
+
+    /** 지우는 SQL은 README의 "종목 종류 이력 다시 받기"와 같다. */
+    @Test
+    void README의_SQL로_지우고_다시_받으면_잘못_저장된_이력이_바로잡힌다() {
+        일주일치_변경을_둔다();
+        var normal = api.listed;
+        api.listed = date -> date.equals(WED) ? List.of(stock(date, "000010", "가짜오류 주식회사")) : normal.apply(date);
+        collect.run(MON, FRI);
+        assertThat(history()).isNotEqualTo(WEEK);
+        api.listed = normal;
+        api.listedCalls.clear();
+
+        jdbc.execute("DELETE FROM stock_type_history WHERE valid_from >= '2026-01-07'; DELETE FROM collection_log"
+                + " WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date >= '2026-01-07'");
+        collect.run(WED, WED); // README처럼 두 날짜에 같은 날을 넣는다.
+
+        assertThat(api.listedCalls).containsExactly(WED, THU, FRI);
+        assertThat(completed()).containsExactly(MON, TUE, WED, THU, FRI);
         assertThat(history()).isEqualTo(WEEK);
     }
 
