@@ -3,7 +3,7 @@ import { useLocation, useSearchParams } from 'react-router'
 import { tradingDatesQuery } from '../api/queries.ts'
 
 // 2월 30일처럼 형식만 맞는 날짜는 받지 않는다. UTC로만 계산해 시간대의 영향을 받지 않는다
-const isDate = (value: string) => {
+export const isDate = (value: string) => {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(value) : NaN
   return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value
 }

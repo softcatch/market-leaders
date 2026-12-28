@@ -1,8 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { type ChangeEvent, useState } from 'react'
+import { useState } from 'react'
 import { useLocation, useNavigationType } from 'react-router'
 import { tradingDatesQuery } from '../api/queries.ts'
-import { useAsOf, useSetDate } from './useAsOf.ts'
+import { showToast } from '../toast.ts'
+import { isDate, useAsOf, useSetDate } from './useAsOf.ts'
+
+const dotted = (date: string) => date.replaceAll('-', '.')
+
+// 구분 기호 없이 쓰면 8자리만 받는다. 2025031처럼 여러 날짜로 읽히는 값을 짐작하지 않기 위해서다
+const parse = (text: string) => {
+  const match = /^(\d{4})(?:(\d{2})(\d{2})|[.\-/ ]+(\d{1,2})[.\-/ ]+(\d{1,2}))$/.exec(text.trim())
+  if (!match) return undefined
+  const [, year, month = match[4], day = match[5]] = match
+  const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+  return isDate(date) ? date : undefined
+}
 
 export function DatePicker() {
   const { date } = useAsOf()
@@ -14,7 +26,7 @@ export function DatePicker() {
   const shown = date ? (dates.findLast((day) => day <= date) ?? date) : last
   const index = dates.findIndex((day) => day === shown)
 
-  // 치는 도중에 값을 바꾸면 입력이 끊기므로, 입력칸을 떠날 때까지 친 값을 그대로 보여준다
+  // 치는 중인 값. Enter를 누르거나 칸을 떠나면 비운다
   const [typed, setTyped] = useState<string>()
   const { key } = useLocation()
   const navigationType = useNavigationType()
@@ -27,15 +39,17 @@ export function DatePicker() {
 
   const go = (day: string) => {
     const next = day === last ? undefined : day
-    // 같은 날짜를 다시 쳐도 뒤로 가기에 같은 화면이 쌓이지 않게 한다
-    if (next !== date) setDate(next)
+    // 보이는 날짜나 주소의 날짜를 다시 골라도 뒤로 가기에 같은 화면이 쌓이지 않게 한다
+    if (day !== shown && next !== date) setDate(next)
   }
-  const change = ({ target }: ChangeEvent<HTMLInputElement>) => {
-    const { value } = target
-    // 연도를 치는 동안에는 범위 밖의 날짜가 잠깐 들어온다. 그때는 바꾸지 않는다
-    const inRange = last !== undefined && value >= dates[0] && value <= last
-    setTyped(inRange && document.activeElement !== target ? undefined : value)
-    if (inRange) go(value)
+  const inRange = (day: string) => last !== undefined && day >= dates[0] && day <= last
+  const commit = () => {
+    if (typed === undefined) return
+    setTyped(undefined)
+    const day = parse(typed)
+    if (!day) showToast('날짜를 2026.12.24처럼 연, 월, 일 순서로 입력해 주세요.')
+    else if (inRange(day)) go(day)
+    else if (last) showToast(`${dotted(dates[0])}부터 ${dotted(last)}까지 고를 수 있습니다.`)
   }
 
   return (
@@ -43,16 +57,38 @@ export function DatePicker() {
       <button type="button" aria-label="이전 거래일" disabled={index < 1} onClick={() => go(dates[index - 1])}>
         ‹
       </button>
-      <input
-        type="date"
-        aria-label="기준 날짜"
-        min={dates[0]}
-        max={last}
-        disabled={!last}
-        value={typed ?? shown ?? ''}
-        onChange={change}
-        onBlur={() => setTyped(undefined)}
-      />
+      <div className="date">
+        <input
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="기준 날짜, 연월일 순서"
+          disabled={!last}
+          value={typed ?? (shown ? dotted(shown) : '')}
+          onChange={({ target }) => setTyped(target.value)}
+          onFocus={({ target }) => target.select()}
+          onBlur={commit}
+          onKeyDown={({ key: pressed, nativeEvent }) => {
+            // 한글을 조합하는 중의 Enter는 조합을 끝내는 키다
+            if (pressed === 'Enter' && !nativeEvent.isComposing) commit()
+          }}
+        />
+        <i>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M3 5h14v12H3zM3 8.5h14M7 3v3.5M13 3v3.5" />
+          </svg>
+          {/* 아이콘 위에 투명하게 겹쳐, 누르면 브라우저 달력이 열린다 */}
+          <input
+            type="date"
+            aria-label="달력에서 고르기"
+            tabIndex={-1}
+            min={dates[0]}
+            max={last}
+            disabled={!last}
+            value={shown ?? ''}
+            onChange={({ target }) => inRange(target.value) && go(target.value)}
+          />
+        </i>
+      </div>
       <button
         type="button"
         aria-label="다음 거래일"
