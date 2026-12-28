@@ -121,3 +121,18 @@ test.each(['/', '/stocks', '/sectors', '/sectors/1', '/watchlist', '/stocks/T000
     }
   },
 )
+
+test.each(['', 'abc', '2025-3-14', '2025-02-30'])('주소의 date가 "%s"이면 메뉴로 잇지 않는다', async (date) => {
+  renderApp([`/stocks?date=${date}`])
+  await screen.findByRole('banner')
+
+  for (const [name, path] of [
+    ['마켓리더스', '/'],
+    ['주도주', '/'],
+    ['종목', '/stocks'],
+    ['산업군', '/sectors'],
+    ['관심', '/watchlist'],
+  ]) {
+    expect(screen.getByRole('link', { name }).getAttribute('href')).toBe(path)
+  }
+})

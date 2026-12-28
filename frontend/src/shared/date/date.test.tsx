@@ -20,6 +20,7 @@ const DATES = [
 type Request = { date: string | null; answer: () => void }
 let requests: Request[] = []
 let holdLeaders = false
+let failLeaders = false
 let tradingDates: () => Promise<Response>
 
 const success = (asOf: string, data: unknown) => Response.json({ success: true, asOf, data })
@@ -28,14 +29,18 @@ const datesResponse = () => success(LAST, { dates: DATES })
 beforeEach(() => {
   requests = []
   holdLeaders = false
+  failLeaders = false
   tradingDates = async () => datesResponse()
   // 취소를 무시하고 늦게라도 응답하는 서버를 흉내 낸다. 휴장일은 앞 거래일로 답한다
   vi.stubGlobal('fetch', (input: unknown) => {
     const { pathname, searchParams } = new URL(String(input), 'http://localhost')
     if (pathname === '/api/trading-dates') return tradingDates()
     const date = searchParams.get('date')
-    return new Promise<Response>((resolve) => {
-      const answer = () => resolve(success(DATES.findLast((day) => day <= (date ?? LAST)) ?? '', {}))
+    return new Promise<Response>((resolve, reject) => {
+      const answer = () => {
+        if (failLeaders) reject(new TypeError('연결 실패'))
+        else resolve(success(DATES.findLast((day) => day <= (date ?? LAST)) ?? '', {}))
+      }
       requests.push({ date, answer })
       if (!holdLeaders) answer()
     })
@@ -337,6 +342,120 @@ test('거래일 목록을 받지 못하면 날짜 선택이 비활성이고 화�
   await wait()
 
   expectPickerDisabled()
+})
+
+test.each([
+  ['거래일', '2025-03-14', '2025-03-14'],
+  ['휴장일', '2025-03-15', '2025-03-14'],
+  // 범위 확인은 서버에 맡긴다
+  ['마지막 거래일 뒤', '2026-01-05', LAST],
+])('거래일 목록을 받지 못해도 주소의 date가 %s이면 그 날짜로 요청한다', async (_, asked, shown) => {
+  tradingDates = () => Promise.reject(new TypeError('연결 실패'))
+  const { params } = renderAt(`/?date=${asked}`)
+
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${shown} 이날 지난`))
+  expect(requests.map(({ date }) => date)).toEqual([asked])
+  expect(params()).toEqual({ date: asked })
+  // 목록이 없어도 휴장일인지는 응답의 asOf로 안다
+  expect(screen.queryByText(/휴장일/) !== null).toBe(asked !== shown)
+  for (const control of [button('이전 거래일'), input(), button('다음 거래일')]) expect(control.disabled).toBe(true)
+
+  fireEvent.click(button('최근 날짜로'))
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 오늘 최근`))
+  expect(params()).toEqual({})
+})
+
+test.each(['/', '/?date=', '/?date=abc', '/?date=2025-3-14', '/?date=2025-02-30'])(
+  '거래일 목록을 받지 못했고 주소가 %s이면 최근 날짜로 요청한다',
+  async (path) => {
+    tradingDates = () => Promise.reject(new TypeError('연결 실패'))
+    renderAt(path)
+
+    await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 오늘 최근`))
+    expect(requests.map(({ date }) => date)).toEqual([null])
+    expectPickerDisabled()
+  },
+)
+
+test('받지 못한 거래일 목록을 다시 받는 동안에도 화면 데이터를 요청한다', async () => {
+  const refetch = vi.fn(() => new Promise<Response>(() => {}))
+  tradingDates = () => Promise.reject(new TypeError('연결 실패'))
+  renderAt('/?date=2025-03-14')
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('2025-03-14 이날 지난'))
+
+  // 창에 다시 돌아오면 목록을 다시 요청한다
+  tradingDates = refetch
+  fireEvent(window, new Event('visibilitychange'))
+  await waitFor(() => expect(refetch).toHaveBeenCalled())
+  await wait()
+  fireEvent.click(button('최근 날짜로'))
+
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 오늘 최근`))
+})
+
+test.each(['실패해도', '아직 오지 않아도'])(
+  '지난 날짜의 응답이 %s "최근 날짜로"를 누를 수 있고 휴장일이라고 알리지 않는다',
+  async (how) => {
+    if (how === '실패해도') failLeaders = true
+    else holdLeaders = true
+    const { params } = renderAt('/?date=2025-03-15')
+    await waitFor(() => expect(requests).toHaveLength(1))
+    await wait()
+
+    expect(screen.queryByText(/휴장일|보고 있습니다/)).toBeNull()
+    failLeaders = holdLeaders = false
+    fireEvent.click(button('최근 날짜로'))
+
+    await expectLatest()
+    expect(params()).toEqual({})
+  },
+)
+
+test('입력에 초점이 있는 동안에는 친 휴장일이 남고, 떠나면 보고 있는 거래일이 된다', async () => {
+  renderAt('/')
+  await expectLatest()
+
+  input().focus()
+  pick('2025-03-15')
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('2025-03-14 이날 지난'))
+  expect(input().value).toBe('2025-03-15')
+
+  act(() => input().blur())
+  await expectPast('2025-03-14', '2025-03-15')
+})
+
+test('입력에 초점을 둔 채 뒤로 가도 보고 있는 날짜가 보인다', async () => {
+  const { router } = renderAt('/')
+  await expectLatest()
+
+  input().focus()
+  pick('2025-03-14')
+  await expectPast('2025-03-14')
+  pick('2025-10-07')
+  await waitFor(() => expect(requests.at(-1)?.date).toBe('2025-10-07'))
+
+  await act(() => router.navigate(-1))
+  await expectPast('2025-03-14')
+  await act(() => router.navigate(-1))
+  await expectLatest()
+  expect(document.activeElement).toBe(input())
+})
+
+test.each([
+  ['거래일', '2025-03-14', { date: '2025-03-14' }],
+  ['휴장일', '2025-03-15', { date: '2025-03-15' }],
+  ['최근 기준일', LAST, {}],
+])('같은 %s을 다시 쳐도 방문 기록이 쌓이지 않는다', async (_, day, expected) => {
+  const { router, params } = renderAt('/?date=2025-03-04')
+  await expectPast('2025-03-04')
+
+  input().focus()
+  for (const value of [day, '0202-03-14', day, '0020-03-14', day]) pick(value)
+  await wait()
+  expect(params()).toEqual(expected)
+
+  await act(() => router.navigate(-1))
+  await expectPast('2025-03-04')
 })
 
 test('키보드로 들어갈 수 있는 기본 버튼과 입력을 쓴다', async () => {
