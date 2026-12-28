@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, expect, test, vi } from 'vitest'
 import { DatePicker } from '../shared/date/DatePicker.tsx'
+import { LoadError, Loading } from '../shared/RequestStatus.tsx'
 import { showToast } from '../shared/toast.ts'
 import { Layout } from './Layout.tsx'
 import { routes } from './routes.ts'
@@ -166,4 +168,45 @@ test('날짜를 치고 바로 메뉴를 누르면 친 날짜를 가지고 간다
   await waitFor(() =>
     expect(screen.getByLabelText<HTMLInputElement>('기준 날짜, 연월일 순서').value).toBe('2025.03.14'),
   )
+})
+
+function FailingPage() {
+  const [failed, setFailed] = useState(true)
+  return failed ? <LoadError onRetry={() => setFailed(false)} /> : <Loading />
+}
+
+const renderFailing = async () => {
+  const router = createMemoryRouter(
+    [{ Component: Layout, children: [{ path: '/stocks', Component: FailingPage }, { path: '*', element: <p>다른 화면</p> }] }],
+    { initialEntries: ['/stocks'] },
+  )
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+    { reactStrictMode: true },
+  )
+  return screen.findByRole('button', { name: '다시 시도' })
+}
+
+test('화면의 틀 안에서 "다시 시도"가 사라지면 초점이 main으로 가고, main은 Tab 순서에 들지 않는다', async () => {
+  const button = await renderFailing()
+  act(() => button.focus())
+  fireEvent.click(button)
+
+  const main = screen.getByRole('main')
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(document.activeElement).toBe(main)
+  expect(main.tabIndex).toBe(-1)
+})
+
+test('실패한 화면을 처음 그리거나 메뉴로 떠나도 초점을 뺏지 않는다', async () => {
+  await renderFailing()
+  expect(document.activeElement).toBe(document.body)
+
+  const link = screen.getByRole('link', { name: '산업군' })
+  act(() => link.focus())
+  fireEvent.click(link)
+  expect(await screen.findByText('다른 화면')).toBeTruthy()
+  expect(document.activeElement).toBe(link)
 })

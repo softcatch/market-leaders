@@ -12,8 +12,13 @@ export const Loading = () => (
   </div>
 )
 
+// 돌려준 함수는 상자가 DOM에서 빠지기 직전에 불린다. 그릴 때마다 불리지 않도록 컴포넌트 밖에 둔다
+const moveFocusToMain = (box: HTMLDivElement) => () => {
+  if (box.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true })
+}
+
 export const LoadError = ({ onRetry }: RetryProps) => (
-  <div className="none" role="alert">
+  <div className="none" role="alert" ref={moveFocusToMain}>
     데이터를 불러오지 못했습니다.
     <Retry onRetry={onRetry} />
   </div>

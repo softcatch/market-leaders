@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { StockListItem } from '../../shared/api/types.ts'
 import { StockSearch } from './StockSearch.tsx'
 
@@ -44,6 +44,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   localStorage.clear()
 })
@@ -51,7 +52,7 @@ afterEach(() => {
 let client: QueryClient
 let router: ReturnType<typeof createMemoryRouter>
 
-const renderSearch = (path = '/') => {
+const renderSearch = (path = '/', reactStrictMode = false) => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   router = createMemoryRouter([{ path: '*', Component: StockSearch }], {
     initialEntries: [path],
@@ -60,6 +61,7 @@ const renderSearch = (path = '/') => {
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
+    { reactStrictMode },
   )
   return () => router.state.location.pathname
 }
@@ -393,12 +395,15 @@ test('다시 시도하는 동안 버튼으로 옮긴 초점은 또 실패해도 
 
   const again = await retry()
   act(() => button.focus())
+  const focus = vi.spyOn(HTMLElement.prototype, 'focus')
   again.fail()
 
   await waitFor(() => expect(failure()).not.toBe(alert))
   expect(failure()?.textContent).toContain('검색하지 못했습니다.')
   expect(retryButton()).toBe(button)
   expect(document.activeElement).toBe(button)
+  // 옮겼다가 돌아와도 화면 낭독기가 다시 읽을 수 있으므로 한 번도 옮기지 않아야 한다
+  expect(focus).not.toHaveBeenCalled()
 })
 
 test('이전 검색어의 실패가 늦게 와도 새 검색어의 결과를 덮지 않는다', async () => {
@@ -489,4 +494,58 @@ test('"다시 시도"에서 Esc를 누르면 실패 문구가 닫히고 초점�
   expectClosed()
   expect(document.activeElement).toBe(input())
   expect(requests).toHaveLength(1)
+})
+
+// 다시 연결됐을 때처럼 누르지 않아도 다시 받는다
+const refetchAndAnswer = async (stocks: StockListItem[]) => {
+  const count = requests.length
+  act(() => void client.invalidateQueries())
+  await waitFor(() => expect(requests).toHaveLength(count + 1))
+  requests[count].answer(stocks)
+  await waitFor(() => expect(failure()).toBeNull())
+}
+
+describe.each([false, true])('자동으로 다시 받아 성공할 때의 초점(StrictMode %s)', (strict) => {
+  test.each<[string, StockListItem[]]>([
+    ['결과가 있으면', THREE],
+    ['0건이면', []],
+  ])('실패 상자 안에 있었고 %s 입력 칸으로 가고 목록이 열려 있다', async (_, stocks) => {
+    renderSearch('/', strict)
+    await searchAndFail('달빛')
+    act(() => retryButton().focus())
+
+    await refetchAndAnswer(stocks)
+    expect(document.activeElement).toBe(input())
+    expect(input().getAttribute('aria-expanded')).toBe('true')
+  })
+
+  test('실패 상자 밖에 있으면 실패가 나타나고 사라져도 그대로다', async () => {
+    const outside = document.body.appendChild(document.createElement('button'))
+    try {
+      renderSearch('/', strict)
+      type('달빛')
+      const request = await requested('달빛')
+      act(() => outside.focus())
+      request.fail()
+      await screen.findByRole('alert')
+      expect(document.activeElement).toBe(outside)
+
+      await refetchAndAnswer(THREE)
+      expect(document.activeElement).toBe(outside)
+    } finally {
+      outside.remove()
+    }
+  })
+})
+
+// 입력 칸은 초점을 받으면 열리므로, 상자가 사라질 때 초점을 옮기면 닫은 상자가 다시 열릴 수 있다
+test('"다시 시도"에 초점이 있을 때 바깥을 누르면 실패 상자가 닫힌 채로 있다', async () => {
+  renderSearch()
+  await searchAndFail('달빛')
+  act(() => retryButton().focus())
+
+  fireEvent.pointerDown(document.body)
+  await wait()
+  expect(failure()).toBeNull()
+  expectClosed()
 })

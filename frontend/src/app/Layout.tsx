@@ -22,7 +22,7 @@ export function Layout() {
           <StockSearch key={pathname} />
         </div>
       </header>
-      <main className="wrap">
+      <main className="wrap" tabIndex={-1}>
         <Outlet />
       </main>
       <footer className="wrap">
