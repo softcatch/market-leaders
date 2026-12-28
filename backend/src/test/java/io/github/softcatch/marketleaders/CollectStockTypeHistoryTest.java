@@ -293,7 +293,38 @@ class CollectStockTypeHistoryTest {
         assertThat(history()).isEqualTo(WEEK);
     }
 
+    @Test
+    void 마지막_날의_완료_기록만_지우고_고쳐진_목록을_받으면_그날의_행도_새_목록에_맞는다() {
+        api.listed = date -> date.isBefore(FRI)
+                ? List.of(stock(date, "000010", COMPANY), stock(date, "000020", COMPANY))
+                : List.of(stock(date, "000010", "가짜오류 주식회사"), stock(date, "000020", "가짜오류 주식회사"));
+        collect.run(MON, FRI);
+        jdbc.update("DELETE FROM collection_log WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date = ?", FRI);
+        api.listed = date -> List.of(stock(date, "000010", "가짜새이름 주식회사"), stock(date, "000020", COMPANY));
+
+        collect.run(FRI, FRI);
+
+        assertThat(history()).containsExactly("000010 2026-01-05 COMMON " + COMPANY,
+                "000010 2026-01-09 COMMON 가짜새이름 주식회사", "000020 2026-01-05 COMMON " + COMPANY);
+    }
+
     // ---- 뒤에 완료된 날이 있을 때
+
+    /** 뒤 날짜에 행이 없어도 완료했다면 앞 날짜만 다시 받을 수 없다. 그날만 달랐다면 다음 날 되돌아온 행이 빠진다. */
+    @Test
+    void 뒤에_완료된_날이_있으면_이력_행이_없어도_저장하지_않고_알린다() {
+        api.listed = date -> List.of(stock(date, "000010", COMPANY));
+        collect.run(MON, FRI);
+        jdbc.update("DELETE FROM collection_log WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date = ?", WED);
+        api.listedCalls.clear();
+        api.listed = date -> List.of(stock(date, "000010", "가짜새이름 주식회사"));
+
+        assertThatThrownBy(() -> collect.run(MON, FRI)).isInstanceOf(IncompleteDataException.class)
+                .hasMessageContaining("STOCK_TYPE_HISTORY 2026-01-07");
+
+        assertThat(api.listedCalls).isEmpty();
+        assertThat(history()).containsExactly("000010 2026-01-05 COMMON " + COMPANY);
+    }
 
     @Test
     void 앞_기간의_지수를_나중에_받으면_이력을_저장하지_않고_다시_받을_첫날을_알리며_실패한다() {
