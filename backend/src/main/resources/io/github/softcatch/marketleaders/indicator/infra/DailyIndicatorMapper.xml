@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.indicator.infra.DailyIndicatorMapper">
+
+    <delete id="deleteOn">
+        DELETE FROM daily_indicator WHERE trade_date = #{date}
+    </delete>
+
+    <insert id="insertAll">
+        INSERT INTO daily_indicator (stock_code, trade_date, rs_score, rs_rating, is_new_high, high_gap_pct,
+            low_52w, high_52w, is_above_ma50, volume_ratio)
+        VALUES
+        <foreach collection="indicators" item="indicator" separator=",">
+            (#{indicator.stockCode}, #{date}, #{indicator.rsScore,jdbcType=NUMERIC},
+            #{indicator.rsRating,jdbcType=SMALLINT}, #{indicator.newHigh,jdbcType=BOOLEAN},
+            #{indicator.highGapPct,jdbcType=NUMERIC}, #{indicator.low52w,jdbcType=NUMERIC},
+            #{indicator.high52w,jdbcType=NUMERIC}, #{indicator.aboveMa50,jdbcType=BOOLEAN},
+            #{indicator.volumeRatio,jdbcType=NUMERIC})
+        </foreach>
+    </insert>
+</mapper>
