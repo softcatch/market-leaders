@@ -367,6 +367,13 @@ test('한글 조합 중의 Enter는 처리하지 않고, 조합이 끝난 뒤의
   expectNoToast()
 
   fireEvent.compositionEnd(input())
+  // Safari는 조합을 끝낸 Enter를 isComposing 없이 keyCode 229로 보낸다
+  fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter', keyCode: 229 })
+  await wait()
+  expect(input().value).toBe('2025.03.13')
+  expect(params()).toEqual({ date: '2025-03-04' })
+  expectNoToast()
+
   enter()
   await expectPast('2025-03-13')
   leave()
