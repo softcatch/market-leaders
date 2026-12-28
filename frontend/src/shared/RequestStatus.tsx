@@ -25,10 +25,13 @@ export const StockUnavailable = () => (
   </div>
 )
 
-// 검색 결과 목록 자리(.hits) 안에 놓는다
-export const SearchError = ({ onRetry }: RetryProps) => (
-  <p role="alert">
-    검색하지 못했습니다.
+// 검색 결과 목록 자리(.hits) 안에 놓는다.
+// 다시 실패하면 errorCount가 늘어 문구만 새로 생기고 화면 낭독기가 다시 읽는다. 버튼은 그대로라 초점을 잃지 않는다
+export const SearchError = ({ onRetry, errorCount }: RetryProps & { errorCount?: number }) => (
+  <p>
+    <span key={errorCount} role="alert">
+      검색하지 못했습니다.
+    </span>
     <Retry onRetry={onRetry} />
   </p>
 )

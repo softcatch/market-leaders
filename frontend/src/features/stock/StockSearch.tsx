@@ -17,7 +17,7 @@ export function StockSearch() {
   const withDate = useDateLink()
 
   const query = text.trim()
-  const { data, isSuccess, isFetchedAfterMount, refetch } = useQuery({
+  const { data, isSuccess, isFetchedAfterMount, errorUpdateCount, refetch } = useQuery({
     ...stocksQuery({ query }),
     enabled: query !== '',
   })
@@ -111,7 +111,7 @@ export function StockSearch() {
       </div>
       {open && failed && (
         <div className="hits" onKeyDown={closeOnEscape}>
-          <SearchError onRetry={retry} />
+          <SearchError onRetry={retry} errorCount={errorUpdateCount} />
         </div>
       )}
     </div>
