@@ -60,7 +60,12 @@ class SlackWebhook implements OperatorChannel {
         String body = json.writeValueAsString(Map.of("text", escaped));
         HttpRequest request;
         try {
-            request = HttpRequest.newBuilder(URI.create(url))
+            URI uri = URI.create(url);
+            // 주소가 암호화되지 않은 채 나가지 않게 한다. 127.0.0.1은 테스트용 가짜 서버다.
+            if (!"https".equalsIgnoreCase(uri.getScheme()) && !"127.0.0.1".equals(uri.getHost())) {
+                throw new IllegalArgumentException();
+            }
+            request = HttpRequest.newBuilder(uri)
                     .header("Content-Type", "application/json; charset=utf-8")
                     .POST(BodyPublishers.ofString(body)).build();
         } catch (IllegalArgumentException e) { // 메시지에 주소가 들어 있다.
@@ -76,7 +81,11 @@ class SlackWebhook implements OperatorChannel {
         } catch (TimeoutException e) {
             throw new IllegalStateException("시간 초과");
         } catch (ExecutionException e) {
-            throw new IllegalStateException("연결 오류 " + e.getCause().getClass().getSimpleName());
+            Throwable cause = e;
+            while (cause.getCause() != null) { // 재전송 한도 때문에 바깥은 모두 IOException이라 가장 안쪽을 본다.
+                cause = cause.getCause();
+            }
+            throw new IllegalStateException("연결 오류 " + cause.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("기다리는 중 중단됐다");
