@@ -20,7 +20,8 @@ class NewHighTest {
 
     @Test
     void 남은_거리는_종가로_계산하고_종가가_최고가보다_높으면_0이다() {
-        assertThat(at(highs(100, 105), 90).gapPct()).isEqualByComparingTo("10");
+        // (300 - 200) / 300 × 100, 유효숫자 16자리. 반올림하지 않는다.
+        assertThat(at(highs(300, 305), 200).gapPct()).isEqualByComparingTo("33.33333333333333");
         assertThat(at(highs(100, 105), 102).gapPct()).isEqualByComparingTo("0");
     }
 
@@ -85,12 +86,6 @@ class NewHighTest {
         futureCloses.add(won(999));
 
         assertThat(NewHigh.at(futureHighs, futureCloses, T)).isEqualTo(NewHigh.at(highs, closes, T));
-    }
-
-    @Test
-    void 나누어떨어지지_않는_거리도_반올림하지_않고_계산한다() {
-        // (300 - 200) / 300 × 100, 유효숫자 16자리
-        assertThat(at(highs(300, 300), 200).gapPct()).isEqualByComparingTo("33.33333333333333");
     }
 
     @Test

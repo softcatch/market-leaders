@@ -14,13 +14,14 @@ class VolumeRatioTest {
 
     @Test
     void 기준일_거래량을_직전_20거래일_평균으로_나눈다() {
-        assertThat(VolumeRatio.at(volumes(100, 250), T).orElseThrow()).isEqualByComparingTo("2.5");
+        // 100 / 300, 유효숫자 16자리. 반올림하지 않는다.
+        assertThat(VolumeRatio.at(volumes(300, 100), T).orElseThrow()).isEqualByComparingTo("0.3333333333333333");
     }
 
     @Test
     void 거래량_0인_날도_평균에_넣는다() {
-        List<BigDecimal> volumes = volumes(100, 100);
-        Collections.fill(volumes.subList(0, 10), BigDecimal.ZERO);
+        List<BigDecimal> volumes = volumes(1, 1);
+        Collections.fill(volumes.subList(0, 10), BigDecimal.ZERO); // 평균 0.5. 정수로 반올림하지 않는다.
 
         assertThat(VolumeRatio.at(volumes, T).orElseThrow()).isEqualByComparingTo("2");
     }
@@ -53,20 +54,6 @@ class VolumeRatioTest {
         volumes.add(0, BigDecimal.valueOf(99_999));
 
         assertThat(VolumeRatio.at(volumes, T + 1).orElseThrow()).isEqualByComparingTo("2.5");
-    }
-
-    @Test
-    void 나누어떨어지지_않는_배율도_반올림하지_않고_계산한다() {
-        // 100 / 300, 유효숫자 16자리
-        assertThat(VolumeRatio.at(volumes(300, 100), T).orElseThrow()).isEqualByComparingTo("0.3333333333333333");
-    }
-
-    @Test
-    void 평균을_반올림하지_않는다() {
-        List<BigDecimal> volumes = volumes(0, 1);
-        volumes.set(0, BigDecimal.TEN); // 평균 0.5
-
-        assertThat(VolumeRatio.at(volumes, T).orElseThrow()).isEqualByComparingTo("2");
     }
 
     /** 직전 20거래일의 거래량이 모두 previous이고 마지막이 기준일인 목록. */

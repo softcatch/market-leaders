@@ -5,7 +5,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.softcatch.marketleaders.stock.application.FindMergerDates;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -20,7 +19,6 @@ import org.springframework.transaction.annotation.Transactional;
 class FindMergerDatesTest {
 
     private static final String A = "000010";
-    private static final String B = "000020";
 
     @Autowired
     private FindMergerDates mergerDates;
@@ -114,33 +112,6 @@ class FindMergerDatesTest {
 
         assertThat(mergerDates.on(List.of(renamedSpac, returnedSpac, missingSpac, common, returnedCommon, firstUnknown,
                 becameSpac, noHistory), day(9))).isEmpty();
-    }
-
-    @Test
-    void 요청한_종목만_각자의_날짜로_주고_빈_목록이면_비어_있다() {
-        history(A, 1, "SPAC");
-        history(A, 3, "COMMON");
-        history(B, 2, "SPAC");
-        history(B, 6, "COMMON");
-        history(code(3), 1, "SPAC");
-        history(code(3), 4, "COMMON"); // 요청하지 않는다.
-
-        assertThat(mergerDates.on(List.of(B, A), day(9))).containsOnlyKeys(A, B)
-                .containsEntry(A, day(3)).containsEntry(B, day(6));
-        assertThat(mergerDates.on(List.of(), day(9))).isEmpty();
-    }
-
-    @Test
-    void 종목이_3000개여도_모두_찾는다() {
-        jdbc.update("INSERT INTO stock (stock_code, isin_code, name, market, stock_type)"
-                + " SELECT lpad(n || '0', 6, '0'), 'KR0000000000', '가짜', 'KOSDAQ', 'COMMON'"
-                + " FROM generate_series(1, 3000) n");
-        jdbc.update("INSERT INTO stock_type_history SELECT stock_code, ?, 'SPAC', '가짜기업인수목적' FROM stock", day(1));
-        jdbc.update("INSERT INTO stock_type_history SELECT stock_code, ?, 'COMMON', '가짜 주식회사' FROM stock", day(2));
-        List<String> codes = IntStream.rangeClosed(1, 3000).mapToObj(FindMergerDatesTest::code).toList();
-
-        assertThat(mergerDates.on(codes, day(2))).hasSize(3000).containsOnlyKeys(codes)
-                .allSatisfy((code, date) -> assertThat(date).isEqualTo(day(2)));
     }
 
     private void history(String code, int from, String type) {

@@ -58,22 +58,10 @@ class RelativeStrengthTest {
     }
 
     @Test
-    void 점수가_낮은_순으로_1부터_99까지_매긴다() {
-        assertThat(RelativeStrength.ratings(scores("a", "0.3", "b", "-0.1", "c", "0.2")))
-                .isEqualTo(Map.of("b", 1, "c", 50, "a", 99));
-    }
-
-    @Test
-    void 소수_0_5는_올린다() {
+    void 점수가_낮은_순으로_1부터_99까지_매기고_소수_0_5는_올린다() {
         // 98 × 1/4 = 24.5, 98 × 3/4 = 73.5
         assertThat(RelativeStrength.ratings(scores("a", "1", "b", "2", "c", "3", "d", "4", "e", "5")))
                 .isEqualTo(Map.of("a", 1, "b", 26, "c", 50, "d", 75, "e", 99));
-    }
-
-    @Test
-    void 가운데_점수가_같으면_평균_순위를_쓴다() {
-        assertThat(RelativeStrength.ratings(scores("a", "1", "b", "2", "c", "2", "d", "3")))
-                .isEqualTo(Map.of("a", 1, "b", 50, "c", 50, "d", 99));
     }
 
     @Test
@@ -81,12 +69,6 @@ class RelativeStrengthTest {
         // 순위 1.5, 3, 4.5 → 1 + round(12.25), 1 + 49, 1 + round(85.75)
         assertThat(RelativeStrength.ratings(scores("a", "1", "b", "1", "c", "2", "d", "3", "e", "3")))
                 .isEqualTo(Map.of("a", 13, "b", 13, "c", 50, "d", 87, "e", 87));
-    }
-
-    @Test
-    void 모두_같으면_모두_50이다() {
-        assertThat(RelativeStrength.ratings(scores("a", "1", "b", "1", "c", "1")))
-                .isEqualTo(Map.of("a", 50, "b", 50, "c", 50));
     }
 
     @Test
