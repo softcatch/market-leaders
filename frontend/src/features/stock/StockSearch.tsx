@@ -7,6 +7,13 @@ import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { SearchError } from '../../shared/RequestStatus.tsx'
 import { StockMark } from '../../shared/StockMark.tsx'
 
+// 돌려준 함수는 실패 상자가 DOM에서 빠지기 직전에 불린다. 그릴 때마다 불리지 않도록 컴포넌트 밖에 둔다.
+// 이때는 React가 onFocus를 부르지 않아 사용자가 닫은 상자가 다시 열리지 않는다
+const moveFocusToInput = (failure: HTMLDivElement) => () => {
+  if (failure.contains(document.activeElement))
+    failure.parentElement?.querySelector('input')?.focus({ preventScroll: true })
+}
+
 export function StockSearch() {
   const [text, setText] = useState('')
   const [open, setOpen] = useState(false)
@@ -49,9 +56,7 @@ export function StockSearch() {
   }
 
   const closeOnEscape = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return
-    input.current?.focus() // 초점을 받으면 열리므로 닫기 전에 옮긴다
-    setOpen(false)
+    if (event.key === 'Escape') setOpen(false)
   }
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -110,7 +115,7 @@ export function StockSearch() {
         {isSuccess && stocks.length === 0 && <p>찾는 종목이 없습니다. 종목명이나 종목코드를 확인해 주세요.</p>}
       </div>
       {open && failed && (
-        <div className="hits" onKeyDown={closeOnEscape}>
+        <div className="hits" ref={moveFocusToInput} onKeyDown={closeOnEscape}>
           <SearchError onRetry={retry} errorCount={errorUpdateCount} />
         </div>
       )}

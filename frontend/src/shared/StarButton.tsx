@@ -1,9 +1,13 @@
 import { FAV_MAX, toggleFavorite, useFavorites } from './favorites.ts'
 import { showToast } from './toast.ts'
 
-export function StarButton({ code, name }: { code: string; name: string }) {
+type Props = { code: string; name: string; onRemoved?: (code: string) => void }
+
+export function StarButton({ code, name, onRemoved }: Props) {
   const onClick = () => {
-    if (toggleFavorite(code) === 'full') showToast(`관심 종목은 ${FAV_MAX}개까지 담을 수 있습니다.`)
+    const outcome = toggleFavorite(code)
+    if (outcome === 'removed') onRemoved?.(code)
+    if (outcome === 'full') showToast(`관심 종목은 ${FAV_MAX}개까지 담을 수 있습니다.`)
   }
   return (
     <button
