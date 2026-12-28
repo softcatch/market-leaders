@@ -289,6 +289,75 @@ test('달력에서 고르면 날짜가 바뀌고, 달력에서 지우면 그대�
   expect(params()).toEqual({ sort: 'rs' })
 })
 
+// 휴대폰처럼 칸을 떠나자마자 클릭이 온다. 하나의 act로 묶어 그 사이에 화면이 다시 그려지지 않게 한다
+const leaveByClicking = (target: HTMLElement) =>
+  act(() => {
+    if (fireEvent.mouseDown(target)) input().blur()
+    fireEvent.mouseUp(target)
+    fireEvent.click(target)
+  })
+
+test.each([
+  ['이전 거래일', '2025-03-13'],
+  ['다음 거래일', '2025-03-17'],
+])('날짜를 치고 바로 "%s"을 누르면 친 날짜를 기준으로 %s로 간다', async (name, to) => {
+  const { params } = renderAt('/?date=2025-10-02')
+  await expectPast('2025-10-02')
+
+  type('20250314')
+  leaveByClicking(button(name))
+  await wait()
+
+  await expectPast(to)
+  expect(params()).toEqual({ date: to })
+  expectNoToast()
+})
+
+test('날짜를 치고 바로 "최근 날짜로"를 누르면 최근 날짜로 간다', async () => {
+  const { params } = renderAt('/?date=2025-10-02')
+  await expectPast('2025-10-02')
+
+  type('20250314')
+  leaveByClicking(button('최근 날짜로'))
+  await wait()
+
+  await expectLatest()
+  expect(params()).toEqual({})
+})
+
+// iOS Safari는 버튼을 눌러도 입력칸의 초점이 남는다
+test.each(['2025.1', '20250314'])('"%s"를 치던 채로 최근 날짜로 간 뒤 칸을 떠나도 친 값을 쓰지 않는다', async (text) => {
+  const { params } = renderAt('/?date=2025-10-02')
+  await expectPast('2025-10-02')
+
+  type(text)
+  fireEvent.click(button('최근 날짜로'))
+  await waitFor(() => expect(params()).toEqual({}))
+  leave()
+  await wait()
+
+  await expectLatest()
+  expect(params()).toEqual({})
+  expectNoToast()
+})
+
+test('달력에 초점이 남아 있어도 숫자 키로 날짜가 바뀌지 않게 막는다', async () => {
+  renderAt('/')
+  await expectLatest()
+
+  act(() => calendar().focus())
+  for (const key of '0123456789') expect(fireEvent.keyDown(calendar(), { key }), key).toBe(false)
+})
+
+test('달력에 초점이 남아 있을 때 Tab은 막지 않는다', async () => {
+  renderAt('/')
+  await expectLatest()
+
+  act(() => calendar().focus())
+  expect(fireEvent.keyDown(calendar(), { key: 'Tab' })).toBe(true)
+  expect(fireEvent.keyDown(calendar(), { key: 'Tab', shiftKey: true })).toBe(true)
+})
+
 test('글자 칸을 누르거나 날짜를 쳐도 달력이 열리지 않는다', async () => {
   const showPicker = vi.fn()
   Object.defineProperty(HTMLInputElement.prototype, 'showPicker', { configurable: true, value: showPicker })
