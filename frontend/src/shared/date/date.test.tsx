@@ -4,6 +4,8 @@ import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { leadersQuery } from '../api/queries.ts'
+import { Toast } from '../Toast.tsx'
+import { hideToast } from '../toast.ts'
 import { DatePicker } from './DatePicker.tsx'
 import { PastNotice } from './PastNotice.tsx'
 import { useAsOf } from './useAsOf.ts'
@@ -50,7 +52,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  act(hideToast)
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   localStorage.clear()
@@ -65,6 +69,7 @@ function Page() {
       <h1>시험 화면</h1>
       <DatePicker />
       <PastNotice asOf={data?.asOf} />
+      <Toast />
       <p data-testid="result">{data && `${data.asOf} ${dayWord} ${date === undefined ? '최근' : '지난'}`}</p>
     </>
   )
@@ -84,8 +89,31 @@ const renderAt = (...initialEntries: string[]) => {
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
-const input = () => screen.getByLabelText<HTMLInputElement>('기준 날짜')
-const pick = (value: string) => fireEvent.change(input(), { target: { value } })
+const input = () => screen.getByLabelText<HTMLInputElement>('기준 날짜, 연월일 순서')
+const calendar = () => screen.getByLabelText<HTMLInputElement>('달력에서 고르기')
+const dotted = (date: string) => date.replaceAll('-', '.')
+const notice = () => document.querySelector('.past')?.textContent ?? ''
+
+// 브라우저처럼 maxlength를 넘는 글자는 잘린다
+const type = (text: string) => {
+  act(() => input().focus())
+  const { maxLength } = input()
+  fireEvent.input(input(), { target: { value: maxLength < 0 ? text : text.slice(0, maxLength) } })
+}
+const enter = () => {
+  const allowed = fireEvent.keyDown(input(), { key: 'Enter', code: 'Enter' })
+  if (allowed && input().form) fireEvent.submit(input().form!)
+}
+const leave = () => act(() => input().blur())
+const pick = (value: string) => {
+  type(value)
+  enter()
+}
+const pickInCalendar = (value: string) => fireEvent.change(calendar(), { target: { value } })
+
+const FORMAT_MESSAGE = '날짜를 2026.12.24처럼 연, 월, 일 순서로 입력해 주세요.'
+const RANGE_MESSAGE = `${dotted(FIRST)}부터 ${dotted(LAST)}까지 고를 수 있습니다.`
+const expectNoToast = () => expect(screen.queryByText(/입력해 주세요|고를 수 있습니다/)).toBeNull()
 const wait = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
 
 const korean = (date: string) => {
@@ -95,7 +123,7 @@ const korean = (date: string) => {
 
 const expectLatest = async () => {
   await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 오늘 최근`))
-  expect(input().value).toBe(LAST)
+  expect([input().value, calendar().value]).toEqual([dotted(LAST), LAST])
   expect(button('다음 거래일').disabled).toBe(true)
   expect(button('이전 거래일').disabled).toBe(false)
   expect(screen.queryByRole('button', { name: '최근 날짜로' })).toBeNull()
@@ -105,10 +133,10 @@ const expectLatest = async () => {
 // asked를 넘기면 휴장일을 고른 경우다
 const expectPast = async (shown: string, asked?: string) => {
   await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${shown} 이날 지난`))
-  expect(input().value).toBe(shown)
+  expect([input().value, calendar().value]).toEqual([dotted(shown), shown])
   expect(button('최근 날짜로')).toBeTruthy()
   const holiday = asked ? `${korean(asked)}은 휴장일이라 ` : ''
-  expect(screen.getByRole('status').textContent?.replace(/\s+/g, ' ').replace('최근 날짜로', '').trim()).toBe(
+  expect(notice().replace(/\s+/g, ' ').replace('최근 날짜로', '').trim()).toBe(
     `${holiday}${korean(shown)} 결과를 보고 있습니다. 산업군은 지금의 분류를 썼습니다.`,
   )
 }
@@ -119,7 +147,9 @@ test('처음에는 최근 기준일이고 다음 거래일 버튼이 비활성�
   await expectLatest()
   expect(params()).toEqual({})
   expect(requests.map(({ date }) => date)).toEqual([null])
-  expect([input().type, input().min, input().max]).toEqual(['date', FIRST, LAST])
+  expect(input().type).not.toBe('date')
+  expect(input().getAttribute('inputmode')).toBe('numeric')
+  expect([calendar().type, calendar().min, calendar().max, calendar().tabIndex]).toEqual(['date', FIRST, LAST, -1])
   expect(screen.getByText('종가 기준')).toBeTruthy()
 })
 
@@ -174,7 +204,9 @@ test.each([
   await expectLatest()
 
   pick(asked)
-  fireEvent.blur(input())
+  await expectPast(shown, asked)
+  leave()
+  await wait()
 
   await expectPast(shown, asked)
   expect(params()).toEqual({ date: asked })
@@ -204,38 +236,138 @@ test('날짜를 골라도 주소의 다른 값은 남고, 최근 날짜를 고�
   expect(params()).toEqual({ sort: 'rs', page: '2' })
 })
 
-test('연도를 치는 중의 값에는 날짜를 바꾸지 않고, 치던 값도 지우지 않는다', async () => {
+test('치는 중에는 주소와 요청이 그대로이고 친 값이 남으며, Enter를 누르면 바뀐다', async () => {
   const { params } = renderAt('/?date=2025-10-02')
   await expectPast('2025-10-02')
 
-  for (const typing of ['0002-03-14', '0020-03-14', '0202-03-14']) {
-    pick(typing)
+  const text = '2025.03.14'
+  for (let length = 0; length <= text.length; length++) {
+    type(text.slice(0, length))
     await wait()
-    expect(input().value).toBe(typing)
+    expect(input().value).toBe(text.slice(0, length))
     expect(params()).toEqual({ date: '2025-10-02' })
+    expectNoToast()
   }
   expect(requests.map(({ date }) => date)).toEqual(['2025-10-02'])
 
-  pick('2025-03-14')
+  enter()
   await expectPast('2025-03-14')
   expect(params()).toEqual({ date: '2025-03-14' })
+  expect(requests.map(({ date }) => date)).toEqual(['2025-10-02', '2025-03-14'])
 })
 
 test.each([
-  ['첫 거래일 앞', '2025-02-26'],
-  ['마지막 거래일 뒤', '2025-12-25'],
-  ['비운 값', ''],
-])('입력이 %s이면 날짜를 바꾸지 않고, 입력을 떠나면 보고 있는 날짜로 돌아온다', async (_, value) => {
+  ['20250304'], ['2025-03-04'], ['2025.03.04'], ['2025/03/04'], ['2025.3.4'], ['2025-3-4'], [' 2025.03.04 '],
+])('"%s"를 치고 칸을 떠나면 2025.03.04로 바뀐다', async (text) => {
+  const { params } = renderAt('/')
+  await expectLatest()
+
+  type(text)
+  leave()
+
+  await expectPast('2025-03-04')
+  expect(params()).toEqual({ date: '2025-03-04' })
+  expect(requests.at(-1)?.date).toBe('2025-03-04')
+  expectNoToast()
+})
+
+test('달력에서 고르면 날짜가 바뀌고, 달력에서 지우면 그대로다', async () => {
+  const { params } = renderAt('/?sort=rs')
+  await expectLatest()
+
+  pickInCalendar('2025-03-15')
+  await expectPast('2025-03-14', '2025-03-15')
+  expect(params()).toEqual({ sort: 'rs', date: '2025-03-15' })
+
+  pickInCalendar('')
+  await wait()
+  await expectPast('2025-03-14', '2025-03-15')
+  expect(params()).toEqual({ sort: 'rs', date: '2025-03-15' })
+
+  pickInCalendar(LAST)
+  await expectLatest()
+  expect(params()).toEqual({ sort: 'rs' })
+})
+
+test('Enter 뒤에 칸을 떠나도 이동은 한 번이다', async () => {
+  const { router, params } = renderAt('/?date=2025-03-04')
+  await expectPast('2025-03-04')
+
+  pick('2025.03.15')
+  await expectPast('2025-03-14', '2025-03-15')
+  leave()
+  await wait()
+  await expectPast('2025-03-14', '2025-03-15')
+  expect(params()).toEqual({ date: '2025-03-15' })
+
+  await act(() => router.navigate(-1))
+  await expectPast('2025-03-04')
+})
+
+test.each(['칸을 떠나면', 'Enter를 누르면'])('휴장일을 보다가 고치지 않고 %s 아무 일도 없다', async (how) => {
+  const { params } = renderAt('/?date=2025-03-15')
+  await expectPast('2025-03-14', '2025-03-15')
+
+  act(() => input().focus())
+  if (how === '칸을 떠나면') leave()
+  else enter()
+  await wait()
+
+  await expectPast('2025-03-14', '2025-03-15')
+  expect(params()).toEqual({ date: '2025-03-15' })
+  expect(requests).toHaveLength(1)
+  expectNoToast()
+})
+
+test('브라우저 언어가 영어여도 연, 월, 일 순서다', async () => {
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-US')
+  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['en-US'])
+  const { params } = renderAt('/')
+  await expectLatest()
+  expect(input().type).not.toBe('date')
+  expect(input().value).toBe('2025.12.24')
+
+  pick('2025.03.04')
+  await expectPast('2025-03-04')
+  expect(input().value).toBe('2025.03.04')
+  expect(params()).toEqual({ date: '2025-03-04' })
+})
+
+test.each([
+  ['없는 날짜', '2025.02.30', FORMAT_MESSAGE],
+  ['없는 달', '2025.13.01', FORMAT_MESSAGE],
+  ['빈 칸', '', FORMAT_MESSAGE],
+  ['글자', '오늘', FORMAT_MESSAGE],
+  ['자릿수 부족', '202503', FORMAT_MESSAGE],
+  ['일, 월, 연 순서', '14.03.2025', FORMAT_MESSAGE],
+  ['첫 거래일 앞', '2025.02.26', RANGE_MESSAGE],
+  ['마지막 거래일 뒤', '2025.12.25', RANGE_MESSAGE],
+])('%s(%s)를 입력하면 이유를 한 번 알리고 보던 날짜로 되돌린다', async (_, text, message) => {
   const { params } = renderAt('/?date=2025-03-14')
   await expectPast('2025-03-14')
 
-  pick(value)
-  await wait()
-  expect(params()).toEqual({ date: '2025-03-14' })
-  fireEvent.blur(input())
+  const expectRestored = async () => {
+    await wait()
+    await expectPast('2025-03-14')
+    expect(params()).toEqual({ date: '2025-03-14' })
+    expect(requests.map(({ date }) => date)).toEqual(['2025-03-14'])
+  }
 
-  await expectPast('2025-03-14')
-  expect(requests.map(({ date }) => date)).toEqual(['2025-03-14'])
+  pick(text)
+  expect(screen.getByText(message)).toBeTruthy()
+  await expectRestored()
+
+  // 안내를 닫은 뒤 칸을 떠나도 다시 뜨지 않는다
+  act(hideToast)
+  leave()
+  await expectRestored()
+  expectNoToast()
+
+  // Enter 없이 떠나도 똑같이 알린다
+  type(text)
+  leave()
+  expect(screen.getByText(message)).toBeTruthy()
+  await expectRestored()
 })
 
 test('새로고침해도 같은 날짜이고, 날짜를 저장소에 담지 않는다', async () => {
@@ -315,12 +447,13 @@ test('날짜 A의 응답이 B보다 늦게 와도 B의 결과가 보인다', asy
 })
 
 const expectPickerDisabled = () => {
-  for (const control of [button('이전 거래일'), input(), button('다음 거래일')]) {
+  for (const control of [button('이전 거래일'), input(), calendar(), button('다음 거래일')]) {
     expect(control.disabled).toBe(true)
   }
   expect(screen.getByRole('heading', { name: '시험 화면' })).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
-  expect(screen.queryByRole('status')?.textContent ?? '').toBe('')
+  expect(notice()).toBe('')
+  expectNoToast()
 }
 
 test('거래일 목록을 받기 전에는 날짜 선택이 비활성이고 주소의 날짜로 요청하지 않는다', async () => {
@@ -334,7 +467,7 @@ test('거래일 목록을 받기 전에는 날짜 선택이 비활성이고 주�
 
   arrive()
   await expectPast('2025-03-14')
-  expect(input().disabled).toBe(false)
+  expect([input().disabled, calendar().disabled]).toEqual([false, false])
   expect(requests.map(({ date }) => date)).toEqual(['2025-03-14'])
 })
 
@@ -360,7 +493,9 @@ test.each([
   expect(params()).toEqual({ date: asked })
   // 목록이 없어도 휴장일인지는 응답의 asOf로 안다
   expect(screen.queryByText(/휴장일/) !== null).toBe(asked !== shown)
-  for (const control of [button('이전 거래일'), input(), button('다음 거래일')]) expect(control.disabled).toBe(true)
+  for (const control of [button('이전 거래일'), input(), calendar(), button('다음 거래일')]) {
+    expect(control.disabled).toBe(true)
+  }
 
   fireEvent.click(button('최근 날짜로'))
   await waitFor(() => expect(screen.getByTestId('result').textContent).toBe(`${LAST} 오늘 최근`))
@@ -413,24 +548,34 @@ test.each(['실패해도', '아직 오지 않아도'])(
   },
 )
 
-test('입력에 초점이 있는 동안에는 친 휴장일이 남고, 떠나면 보고 있는 거래일이 된다', async () => {
-  renderAt('/')
-  await expectLatest()
+test('치는 중에 거래일 목록이 다시 받아져도 친 값이 남는다', async () => {
+  published = DATES.slice(0, -1)
+  const { params } = renderAt('/')
+  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('2025-12-22 오늘 최근'))
+  fireEvent.click(button('이전 거래일'))
+  await expectPast('2025-10-10')
+  // 새 기준일의 응답이 오면 목록을 다시 받는다
+  holdLeaders = true
+  published = DATES
+  fireEvent.click(button('최근 날짜로'))
+  await waitFor(() => expect(requests.at(-1)?.date).toBeNull())
 
-  input().focus()
-  pick('2025-03-15')
-  await waitFor(() => expect(screen.getByTestId('result').textContent).toBe('2025-03-14 이날 지난'))
-  expect(input().value).toBe('2025-03-15')
+  type('2025.03.1')
+  act(() => requests.at(-1)?.answer())
+  await waitFor(() => expect(calendar().max).toBe(LAST))
+  await wait()
+  expect(input().value).toBe('2025.03.1')
+  expect(params()).toEqual({})
 
-  act(() => input().blur())
-  await expectPast('2025-03-14', '2025-03-15')
+  holdLeaders = false
+  pick('2025.03.14')
+  await expectPast('2025-03-14')
 })
 
 test('입력에 초점을 둔 채 뒤로 가도 보고 있는 날짜가 보인다', async () => {
   const { router } = renderAt('/')
   await expectLatest()
 
-  input().focus()
   pick('2025-03-14')
   await expectPast('2025-03-14')
   pick('2025-10-07')
@@ -438,21 +583,31 @@ test('입력에 초점을 둔 채 뒤로 가도 보고 있는 날짜가 보인�
 
   await act(() => router.navigate(-1))
   await expectPast('2025-03-14')
+
+  // 치다 만 값도 주소의 날짜로 바뀌고, 떠날 때 다시 쓰이지 않는다
+  type('2025.1')
   await act(() => router.navigate(-1))
   await expectLatest()
   expect(document.activeElement).toBe(input())
+  leave()
+  await wait()
+  await expectLatest()
+  expectNoToast()
 })
 
 test.each([
   ['거래일', '2025-03-14', { date: '2025-03-14' }],
   ['휴장일', '2025-03-15', { date: '2025-03-15' }],
   ['최근 기준일', LAST, {}],
-])('같은 %s을 다시 쳐도 방문 기록이 쌓이지 않는다', async (_, day, expected) => {
+])('같은 %s을 다시 입력해도 방문 기록이 쌓이지 않는다', async (_, day, expected) => {
   const { router, params } = renderAt('/?date=2025-03-04')
   await expectPast('2025-03-04')
 
-  input().focus()
-  for (const value of [day, '0202-03-14', day, '0020-03-14', day]) pick(value)
+  for (const value of [day, dotted(day), day]) {
+    pick(value)
+    await wait()
+  }
+  leave()
   await wait()
   expect(params()).toEqual(expected)
 
@@ -469,7 +624,7 @@ test('화면을 열어 둔 사이 새 기준일이 공개되면 날짜 칸이 �
 
   published = DATES
   fireEvent.click(button('최근 날짜로'))
-  await waitFor(() => expect(input().value).toBe(LAST))
+  await waitFor(() => expect(input().value).toBe(dotted(LAST)))
   await expectLatest()
 
   fireEvent.click(button('이전 거래일'))
