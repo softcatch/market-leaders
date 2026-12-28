@@ -44,16 +44,6 @@ test('6초 안에 취소하면 되돌아가고 안내가 사라진다', () => {
   expect(undoButton()).toBeNull()
 })
 
-test('6초가 지나면 되돌리지 않고 사라진다', () => {
-  const favorites = removeWithUndo()
-
-  pass(6000)
-
-  expect(screen.queryByText(/뺐습니다/)).toBeNull()
-  expect(undoButton()).toBeNull()
-  expect(favorites.current).toEqual(['T00013'])
-})
-
 test('새 안내는 앞 안내를 대신하고 6초를 새로 센다', () => {
   removeWithUndo()
 

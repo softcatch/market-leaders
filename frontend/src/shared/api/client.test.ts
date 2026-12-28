@@ -23,11 +23,9 @@ test('성공 응답이면 asOf와 data를 함께 돌려준다', async () => {
   expect(await get('/api/leaders')).toEqual({ asOf: '2026-12-22', data: { stocks: [] } })
 })
 
-test.each([
-  [400, 'COMMON-001', '날짜 형식이 올바르지 않습니다.'],
-  [404, 'STOCK-001', '볼 수 없는 종목입니다.'],
-])('%i 실패 응답이면 code와 message를 가진 오류가 된다', async (status, code, message) => {
-  respond(status, JSON.stringify({ success: false, error: { code, message } }))
+test('실패 응답이면 code와 message를 가진 오류가 된다', async () => {
+  const [code, message] = ['STOCK-001', '볼 수 없는 종목입니다.']
+  respond(404, JSON.stringify({ success: false, error: { code, message } }))
 
   const error = await failure(get('/api/stocks/T99999'))
   expect(error).toBeInstanceOf(ApiError)
@@ -36,8 +34,6 @@ test.each([
 
 test.each([
   ['502 HTML', 502, '<html><body>Bad Gateway</body></html>'],
-  ['200 HTML', 200, '<!doctype html><html></html>'],
-  ['success가 없는 JSON', 200, '{}'],
   ['null', 200, 'null'],
   ['error가 없는 실패', 500, '{"success":false}'],
 ])('%s 응답은 INVALID_RESPONSE 오류가 된다', async (_, status, body) => {

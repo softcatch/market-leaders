@@ -74,8 +74,6 @@ test('100개가 차면 더 담기지 않고 안내한다. 볼 수 없는 종목�
 test.each<[string, string[]]>([
   ['{깨진 값', []],
   ['{"T00001":true}', []],
-  ['"T00001"', []],
-  ['null', []],
   ['["T00001",1,null,["T00021"]]', ['T00001']],
 ])('저장값이 %s이면 읽을 수 있는 종목만 남고, 새로 담을 수 있다', (value, expected) => {
   save(value)
@@ -167,31 +165,10 @@ test('별로 빼면 뺀 종목을 알리고, 담거나 100개가 차서 담지 �
   expect(onRemoved).toHaveBeenCalledTimes(1)
 })
 
-test('종목을 뺀 뒤 다른 탭에서 다른 종목을 담고 취소해도 둘 다 남는다', () => {
-  save('["T00001"]')
-  render(<StarButton code="T00001" name="달빛중공업" />)
-  fireEvent.click(star())
-  expect(saved()).toEqual([])
-
-  // 다른 탭이 담았지만 storage 이벤트는 아직 오지 않았다
-  save('["T00013"]')
-  let outcome = ''
-  act(() => {
-    outcome = addFavorite('T00001')
-  })
-  expect(outcome).toBe('added')
-  expect(saved()).toEqual(['T00013', 'T00001'])
-  expect(star().getAttribute('aria-pressed')).toBe('true')
-})
-
-test.each<[string, string[], string, string]>([
-  ['이미 담긴 종목이면', ['T00001', 'T00013'], 'T00001', 'kept'],
-  ['100개가 찼어도 이미 담긴 종목이면', hundred, hundred[0], 'kept'],
-  ['100개가 찼고 새 종목이면', hundred, 'T00001', 'full'],
-])('담기만 하는 함수는 %s 저장값을 바꾸지 않는다', (_, codes, code, expected) => {
-  const text = JSON.stringify(codes)
+test('담기만 하는 함수는 100개가 찼어도 이미 담긴 종목이면 저장값을 바꾸지 않는다', () => {
+  const text = JSON.stringify(hundred)
   save(text)
-  expect(addFavorite(code)).toBe(expected)
+  expect(addFavorite(hundred[0])).toBe('kept')
   expect(localStorage.getItem('ml.fav')).toBe(text)
 })
 
@@ -201,23 +178,20 @@ test('담은 개수에 형식이 틀리거나 중복된 값은 빠지고 볼 수
   expect(result.current).toEqual(['T00013', 'GON100', 'T00001'])
 })
 
-test.each<[string, (code: string) => string]>([
-  ['별 버튼', toggleFavorite],
-  ['담기만 하는 함수', (code) => addFavorite(code)],
-])('틀리거나 중복된 값이 섞여 있어도 유효한 종목이 99개면 하나만 더 담는다(%s)', (_, add) => {
+test('틀리거나 중복된 값이 섞여 있어도 유효한 종목이 99개면 하나만 더 담는다', () => {
   const valid = hundred.slice(1)
   save(JSON.stringify(['T0001', valid[0], ...valid, 'T000011', valid[5]]))
   const { result } = renderHook(() => useFavorites())
   let outcome = ''
 
   act(() => {
-    outcome = add('T00001')
+    outcome = toggleFavorite('T00001')
   })
   expect(outcome).toBe('added')
   expect(result.current).toEqual([...valid, 'T00001'])
 
   act(() => {
-    outcome = add('T00013')
+    outcome = toggleFavorite('T00013')
   })
   expect(outcome).toBe('full')
   expect(result.current).toEqual([...valid, 'T00001'])

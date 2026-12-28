@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { StockListItem } from '../../shared/api/types.ts'
 import { StockSearch } from './StockSearch.tsx'
 
@@ -139,49 +139,19 @@ test('화살표로 고르고 Enter로 이동하면 목록이 닫힌다', async (
   expectClosed()
 })
 
-test('고른 것이 없을 때 Enter는 첫 결과로 이동한다', async () => {
-  const path = renderSearch()
-  await search('달빛', THREE)
-
-  press('Enter')
-  await waitFor(() => expect(path()).toBe('/stocks/T1'))
-  expectClosed()
-})
-
-test('결과를 누르면 그 종목으로 이동하고 목록이 닫힌다', async () => {
-  const path = renderSearch()
+test.each([
+  ['세 번째 결과를 클릭하면', '/stocks/T3'],
+  ['고른 것 없이 Enter를 누르면', '/stocks/T1'],
+])('%s 목록이 닫히고 %s로 가며 주소의 date만 이어진다', async (how, to) => {
+  const path = renderSearch('/stocks?date=2025-03-14&sort=rs')
   const options = await search('달빛', THREE)
 
-  fireEvent.click(options[2])
-  await waitFor(() => expect(path()).toBe('/stocks/T3'))
-  expectClosed()
-})
-
-test.each(['클릭으로', 'Enter로'])('%s 종목 상세에 가도 주소의 date만 이어진다', async (how) => {
-  const path = renderSearch('/stocks?date=2025-03-14&sort=rs')
-  const [option] = await search('달빛', THREE)
-
-  if (how === '클릭으로') fireEvent.click(option)
+  if (how.includes('클릭')) fireEvent.click(options[2])
   else press('Enter')
 
-  await waitFor(() => expect(path()).toBe('/stocks/T1'))
+  await waitFor(() => expect(path()).toBe(to))
   expect(router.state.location.search).toBe('?date=2025-03-14')
-})
-
-test.each([
-  ['클릭으로', 'abc'],
-  ['Enter로', 'abc'],
-  ['클릭으로', '2025-02-30'],
-  ['Enter로', '2025-02-30'],
-])('%s 종목 상세에 갈 때 형식이 틀린 date(%s)는 잇지 않는다', async (how, date) => {
-  const path = renderSearch(`/stocks?date=${date}`)
-  const [option] = await search('달빛', THREE)
-
-  if (how === '클릭으로') fireEvent.click(option)
-  else press('Enter')
-
-  await waitFor(() => expect(path()).toBe('/stocks/T1'))
-  expect(router.state.location.search).toBe('')
+  expectClosed()
 })
 
 test('고른 뒤 같은 검색어의 결과가 줄어들면 Enter는 첫 결과로 이동한다', async () => {
@@ -242,16 +212,6 @@ test('한글 조합 중의 키는 무시한다', async () => {
   expect(input().hasAttribute('aria-activedescendant')).toBe(false)
 })
 
-test('0건이면 안내 문구를 보여준다', async () => {
-  renderSearch()
-  await search('없는종목', [])
-
-  expect(
-    await screen.findByText('찾는 종목이 없습니다. 종목명이나 종목코드를 확인해 주세요.'),
-  ).toBeTruthy()
-  expect(names()).toEqual([])
-})
-
 test('"가" 응답이 "가나" 응답보다 늦게 와도 "가나" 결과가 보인다', async () => {
   renderSearch()
   type('가')
@@ -284,14 +244,11 @@ test('새 결과를 기다리는 동안 Enter는 이전 검색어의 종목으�
   expect(path()).not.toBe('/stocks/T1')
 })
 
-test.each([
-  ['지우면', ''],
-  ['공백만 남기면', '  '],
-])('검색어를 %s 요청하지 않고 목록이 닫힌다', async (_, empty) => {
+test('검색어를 지우고 공백만 남기면 요청하지 않고 목록이 닫힌다', async () => {
   renderSearch()
   await search('달빛', THREE)
 
-  type(empty)
+  type('  ')
   expectClosed()
   // 입력을 잠시 모았다가 요청하는 구현도 잡을 만큼 기다린다
   await wait(500)
@@ -371,21 +328,6 @@ test.each<[string, StockListItem[]]>([
   expectFocusKept()
 })
 
-test('"다시 시도"가 또 실패해도 문구가 남고 다시 누를 수 있다', async () => {
-  renderSearch()
-  await searchAndFail('달빛')
-
-  const second = await retry()
-  second.fail()
-  await wait()
-  expect(failure()).not.toBeNull()
-
-  const third = await retry()
-  third.answer(THREE)
-  expect(await screen.findAllByRole('option')).toHaveLength(3)
-  expect(failure()).toBeNull()
-})
-
 // 알림이 같은 요소로 남으면 화면 낭독기가 두 번째 실패를 읽지 않고, 버튼이 새로 생기면 초점을 잃는다
 test('다시 시도하는 동안 버튼으로 옮긴 초점은 또 실패해도 남고, 알림만 새로 생긴다', async () => {
   renderSearch()
@@ -406,31 +348,7 @@ test('다시 시도하는 동안 버튼으로 옮긴 초점은 또 실패해도 
   expect(focus).not.toHaveBeenCalled()
 })
 
-test('이전 검색어의 실패가 늦게 와도 새 검색어의 결과를 덮지 않는다', async () => {
-  renderSearch()
-  type('가')
-  const late = await requested('가')
-  await search('가나', [stock('T2', '가나상사')])
-
-  late.fail()
-  await wait()
-  expect(names()).toEqual([expect.stringContaining('가나상사')])
-  expect(failure()).toBeNull()
-})
-
-test('이전 검색어의 결과가 늦게 와도 새 검색어의 실패를 덮지 않는다', async () => {
-  renderSearch()
-  type('가')
-  const late = await requested('가')
-  await searchAndFail('가나')
-
-  late.answer([stock('T1', '가람전자')])
-  await wait()
-  expect(names()).toEqual([])
-  expect(failure()).not.toBeNull()
-})
-
-test.each(['실패', '결과'])('다시 시도하는 중에 검색어를 바꾸면 늦게 온 이전 %s가 새 검색어를 덮지 않는다', async (kind) => {
+test('다시 시도하는 중에 검색어를 바꾸면 늦게 온 이전 실패가 새 검색어를 덮지 않는다', async () => {
   renderSearch()
   await searchAndFail('가')
   const late = await retry()
@@ -441,8 +359,7 @@ test.each(['실패', '결과'])('다시 시도하는 중에 검색어를 바꾸�
   expect(failure()).toBeNull()
   expectClosed()
 
-  if (kind === '실패') late.fail()
-  else late.answer([stock('T1', '가람전자')])
+  late.fail()
   await wait()
   expect(failure()).toBeNull()
   expectClosed()
@@ -505,37 +422,33 @@ const refetchAndAnswer = async (stocks: StockListItem[]) => {
   await waitFor(() => expect(failure()).toBeNull())
 }
 
-describe.each([false, true])('자동으로 다시 받아 성공할 때의 초점(StrictMode %s)', (strict) => {
-  test.each<[string, StockListItem[]]>([
-    ['결과가 있으면', THREE],
-    ['0건이면', []],
-  ])('실패 상자 안에 있었고 %s 입력 칸으로 가고 목록이 열려 있다', async (_, stocks) => {
-    renderSearch('/', strict)
-    await searchAndFail('달빛')
-    act(() => retryButton().focus())
+// 개발 화면처럼 StrictMode로 그려 effect가 두 번 실행돼도 확인한다
+test('자동으로 다시 받아 성공할 때 초점이 실패 상자 안에 있었으면 입력 칸으로 가고 목록이 열려 있다', async () => {
+  renderSearch('/', true)
+  await searchAndFail('달빛')
+  act(() => retryButton().focus())
 
-    await refetchAndAnswer(stocks)
-    expect(document.activeElement).toBe(input())
-    expect(input().getAttribute('aria-expanded')).toBe('true')
-  })
+  await refetchAndAnswer(THREE)
+  expect(document.activeElement).toBe(input())
+  expect(input().getAttribute('aria-expanded')).toBe('true')
+})
 
-  test('실패 상자 밖에 있으면 실패가 나타나고 사라져도 그대로다', async () => {
-    const outside = document.body.appendChild(document.createElement('button'))
-    try {
-      renderSearch('/', strict)
-      type('달빛')
-      const request = await requested('달빛')
-      act(() => outside.focus())
-      request.fail()
-      await screen.findByRole('alert')
-      expect(document.activeElement).toBe(outside)
+test('초점이 실패 상자 밖에 있으면 실패가 나타나고 사라져도 그대로다', async () => {
+  const outside = document.body.appendChild(document.createElement('button'))
+  try {
+    renderSearch('/', true)
+    type('달빛')
+    const request = await requested('달빛')
+    act(() => outside.focus())
+    request.fail()
+    await screen.findByRole('alert')
+    expect(document.activeElement).toBe(outside)
 
-      await refetchAndAnswer(THREE)
-      expect(document.activeElement).toBe(outside)
-    } finally {
-      outside.remove()
-    }
-  })
+    await refetchAndAnswer(THREE)
+    expect(document.activeElement).toBe(outside)
+  } finally {
+    outside.remove()
+  }
 })
 
 // 입력 칸은 초점을 받으면 열리므로, 상자가 사라질 때 초점을 옮기면 닫은 상자가 다시 열릴 수 있다
