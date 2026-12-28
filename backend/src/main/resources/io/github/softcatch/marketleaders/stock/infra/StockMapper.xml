@@ -77,4 +77,16 @@
         WHERE stock_type = 'COMMON' AND stock_code NOT LIKE '900%' AND stock_code NOT LIKE '950%'
         ORDER BY stock_code
     </select>
+
+    <!-- UNKNOWN을 먼저 빼야 스팩과 새 종류 사이의 UNKNOWN을 건너뛴다. 열 순서는 MergerDate의 생성자와 같아야 한다. -->
+    <select id="findMergerDates" resultType="io.github.softcatch.marketleaders.stock.domain.MergerDate">
+        SELECT stock_code, max(valid_from) AS merger_date
+        FROM (SELECT stock_code, valid_from, stock_type,
+                     lag(stock_type) OVER (PARTITION BY stock_code ORDER BY valid_from) AS previous_type
+              FROM stock_type_history
+              WHERE stock_type &lt;> 'UNKNOWN' AND valid_from &lt;= #{asOf}
+                AND stock_code = ANY (#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})) known
+        WHERE previous_type = 'SPAC' AND stock_type &lt;> 'SPAC'
+        GROUP BY stock_code
+    </select>
 </mapper>
