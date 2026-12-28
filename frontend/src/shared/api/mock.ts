@@ -118,7 +118,7 @@ const fail = (status: number, code: string, message: string) => ({
   body: { success: false, error: { code, message } },
 })
 
-export function mockResponse(url: URL): { status: number; body: unknown } {
+export function mockResponse(url: URL, data = stocks): { status: number; body: unknown } {
   const [, , resource, rawId, child] = url.pathname.split('/')
   const id = rawId && decodeURIComponent(rawId)
   const params = url.searchParams
@@ -141,7 +141,7 @@ export function mockResponse(url: URL): { status: number; body: unknown } {
   if (!asOf) return fail(400, 'MOCK-400', '고를 수 없는 날짜입니다.')
 
   if (resource === 'leaders') return ok(leaders(params), asOf)
-  if (resource === 'stocks') return ok(stockList(params), asOf)
+  if (resource === 'stocks') return ok(stockList(params, data), asOf)
   if (sector) return ok(sectorDetail(sector), asOf)
   if (resource === 'sectors') return ok(sectorList(params), asOf)
   return fail(404, 'MOCK-404', '없는 주소입니다.')
@@ -200,7 +200,7 @@ function compare(a: string | number | null, b: string | number | null, dir: stri
   return dir === 'asc' ? order : -order
 }
 
-function stockList(params: URLSearchParams): StockList {
+function stockList(params: URLSearchParams, data: Stock[]): StockList {
   const query = params.get('query') ?? ''
   const sectorId = params.get('sectorId')
   const minRs = params.get('minRs')
@@ -211,7 +211,7 @@ function stockList(params: URLSearchParams): StockList {
   const startsWithQuery = (s: Stock) => Number(s.name.startsWith(query))
   const page = Number(params.get('page') || 1)
 
-  const found = stocks
+  const found = data
     .filter(inMarket(params))
     .filter((s) => s.name.includes(query) || s.code.includes(query))
     .filter((s) => !sectorId || String(s.sector?.id) === sectorId)

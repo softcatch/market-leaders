@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, render, screen } from '@testing-library/react'
 import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
@@ -14,7 +15,11 @@ test.each([
   ['/sectors', '산업군 목록'],
   ['/sectors/1', '산업군 상세'],
 ])('%s 경로에 "%s" 제목이 보인다', async (path, title) => {
-  render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={createMemoryRouter(routes, { initialEntries: [path] })} />
+    </QueryClientProvider>,
+  )
 
   expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe(title)
 })
