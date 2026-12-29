@@ -4,7 +4,7 @@ import { createMemoryRouter, Outlet } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { mockResponse } from '../../shared/api/mock.ts'
-import type { SectorDetail, SectorList, SectorSeries, StockList } from '../../shared/api/types.ts'
+import type { SectorDetail, SectorList, SectorSeries, StockList, TradingDates } from '../../shared/api/types.ts'
 import { rate } from '../../shared/format.ts'
 import { save } from '../../shared/storage.ts'
 import { SectorDetailPage } from './SectorDetailPage.tsx'
@@ -55,6 +55,8 @@ let requests: URL[] = []
 // 가짜 응답의 data를 조건에 맞게 바꾼다
 let patch: (url: URL, data: never) => unknown
 let failing: (url: URL) => boolean
+// 있으면 응답의 asOf를 이 날짜로 바꾼다
+let asOf: string | undefined
 // 참이면 answer를 부를 때까지 답하지 않는다. 취소도 무시한다
 let holding: boolean
 let held: { url: URL; answer: () => void }[] = []
@@ -63,6 +65,7 @@ beforeEach(() => {
   requests = []
   patch = (_, data) => data
   failing = () => false
+  asOf = undefined
   holding = false
   held = []
   vi.stubGlobal('fetch', async (input: unknown) => {
@@ -72,7 +75,7 @@ beforeEach(() => {
     const { status, body } = mockResponse(url) as { status: number; body: { data: never } }
     const answer = failed
       ? Response.json({ success: false, error: { code: 'TEST-500', message: '지어낸 오류' } }, { status: 500 })
-      : Response.json(status === 200 ? { ...body, data: patch(url, body.data) } : body, { status })
+      : Response.json(status === 200 ? { ...body, ...(asOf && { asOf }), data: patch(url, body.data) } : body, { status })
     if (holding) await new Promise<void>((resolve) => held.push({ url, answer: resolve }))
     return answer
   })
@@ -313,8 +316,9 @@ test('조회 기간을 바꾸면 두 선의 첫 값이 모두 100이고, 마우�
   const first = points.find(({ date }) => date === lines()[0][0].time)!
   const day = points.at(-20)!
   hover(day.date)
-  expect(text()).toContain(rate((day.indexValue! / first.indexValue! - 1) * 100))
-  expect(text()).toContain(rate((day.benchmarkValue / first.benchmarkValue - 1) * 100))
+  const legend = text()!.replace(/\s/g, '')
+  expect(legend).toContain(`조선${rate((day.indexValue! / first.indexValue! - 1) * 100)}`)
+  expect(legend).toContain(`코스피${rate((day.benchmarkValue / first.benchmarkValue - 1) * 100)}`)
 })
 
 test('고른 시장에 소속 종목이 없으면 요약값을 숨기고 안내 문구를 보여준다', async () => {
@@ -358,6 +362,32 @@ test('날짜를 빠르게 바꿔도 요약값, 차트, 소속 종목이 모두 �
   check()
 })
 
+test('상세를 열어 둔 사이 새 기준일이 공개된 뒤 비교 지수만 바꿔도 날짜 칸, 요약값, 차트, 소속 종목이 모두 새 기준일이 된다', async () => {
+  patch = (url, data) => {
+    const day = Number(asOf!.slice(-2))
+    if (url.pathname === '/api/trading-dates') return { dates: (data as TradingDates).dates.filter((d) => d <= asOf!) }
+    if (isDetail(url)) return { ...(data as SectorDetail), rs: day }
+    if (isSeries(url)) return { points: (data as SectorSeries).points.filter((p) => p.date <= asOf!) }
+    const list = data as StockList
+    return { ...list, stocks: list.stocks.map((s) => ({ ...s, closePrice: day * 1000 })) }
+  }
+  const shown = () => ({
+    날짜: screen.getByRole<HTMLInputElement>('textbox', { name: /기준 날짜/ }).value,
+    요약값: facts()['그룹 RS'],
+    차트: lastDays(),
+    종목: [...new Set(text()!.match(/2[34],000/g))],
+  })
+  asOf = '2026-12-23'
+  await open('/sectors/1')
+  expect(shown()).toEqual({ 날짜: '2026.12.23', 요약값: '23', 차트: ['2026-12-23', '2026-12-23'], 종목: ['23,000'] })
+
+  asOf = '2026-12-24'
+  await click('코스닥', '비교 지수')
+  await waitFor(() =>
+    expect(shown()).toEqual({ 날짜: '2026.12.24', 요약값: '24', 차트: ['2026-12-24', '2026-12-24'], 종목: ['24,000'] }),
+  )
+})
+
 test('지난 날짜의 소속 종목은 그날의 응답으로 신규 상장과 상장폐지를 표시하고 RS순이며, 차트는 앞 거래일에서 끝난다', async () => {
   // 여울워터는 최근에는 RS가 있지만 그날은 없었다
   patch = (url, data: StockList) =>
@@ -387,15 +417,18 @@ test.each([
   ['상세의 차트', '/sectors/1', isSeries, () => lines().length],
   ['상세의 소속 종목', '/sectors/1', isStocks, () => hrefs('달빛중공업').length],
 ] as const)(
-  '날짜나 시장을 바꾼 뒤 %s 요청이 실패하면 이전 결과가 사라지고, "다시 시도"를 눌러도 초점을 잃지 않는다',
+  '날짜나 시장을 바꾼 뒤 %s 요청이 실패하면 제목은 남고 이전 결과가 사라지며, "다시 시도"를 눌러도 초점을 잃지 않는다',
   async (_, path, target, shown) => {
     await open(path)
+    const title = () => screen.getByRole('heading', { level: 1 }).textContent
+    const before = title()
     for (const change of [() => click('이전 거래일'), () => market('코스피')]) {
       expect(shown()).toBeGreaterThan(0)
       failing = target
       await change()
       expect(screen.getByRole('alert').textContent).toContain('데이터를 불러오지 못했습니다.')
       expect(shown()).toBe(0)
+      expect(title()).toBe(before)
 
       failing = () => false
       holding = true
