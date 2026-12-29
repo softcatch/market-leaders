@@ -1,0 +1,158 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createMemoryRouter } from 'react-router'
+import { RouterProvider } from 'react-router/dom'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { mockResponse } from '../../shared/api/mock.ts'
+import { save } from '../../shared/storage.ts'
+import { LeadersPage } from './LeadersPage.tsx'
+
+const mock = async (url: URL) => {
+  const { status, body } = mockResponse(url)
+  return Response.json(body, { status })
+}
+let requests: Record<string, string>[] = []
+let respond = mock
+
+beforeEach(() => {
+  requests = []
+  respond = mock
+  vi.stubGlobal('fetch', (input: unknown) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname !== '/api/leaders') return mock(url)
+    requests.push(Object.fromEntries(url.searchParams))
+    return respond(url)
+  })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  save('ml.market', 'ALL')
+  localStorage.clear()
+})
+
+// 앱의 Layout 대신 초점을 받을 main만 둔다
+const Screen = () => (
+  <main tabIndex={-1}>
+    <LeadersPage />
+  </main>
+)
+
+const renderPage = () =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={createMemoryRouter([{ path: '*', Component: Screen }], { initialEntries: ['/'] })} />
+    </QueryClientProvider>,
+  )
+
+const openNear = async () => fireEvent.click(await screen.findByRole('tab', { name: /^근접/ }))
+const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: '신고가까지' })
+const number = () => screen.getByRole<HTMLInputElement>('spinbutton', { name: '신고가까지 남은 거리' })
+const change = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } })
+const lastRequest = (expected: Record<string, string>) =>
+  waitFor(() => expect(requests.at(-1)).toMatchObject(expected))
+const previousDay = async () => {
+  const button = await screen.findByRole<HTMLButtonElement>('button', { name: '이전 거래일' })
+  await waitFor(() => expect(button.disabled).toBe(false))
+  fireEvent.click(button)
+}
+
+test('근접 기준은 0과 100도 그대로 요청하고, 범위를 벗어난 입력은 0이나 100이 된다', async () => {
+  renderPage()
+  await openNear()
+
+  for (const [typed, used] of [['0', '0'], ['100', '100'], ['-3', '0'], ['150', '100']]) {
+    change(number(), typed)
+    await lastRequest({ tab: 'near', maxGap: used })
+    expect([slider().value, number().value]).toEqual([used, used])
+  }
+})
+
+test('근접 기준은 0이어도 다시 열면 유지되고, 저장값이 손상되면 5다', async () => {
+  const { unmount } = renderPage()
+  await openNear()
+  change(number(), '0')
+  await lastRequest({ maxGap: '0' })
+  unmount()
+
+  requests = []
+  const reopened = renderPage()
+  // 돌파 탭에서도 근접 탭의 종목 수를 세는 데 쓴다
+  await lastRequest({ tab: 'breakout', maxGap: '0' })
+  reopened.unmount()
+
+  for (const broken of ['{깨진 값', '"많이"', '101', '-1']) {
+    localStorage.setItem('ml.near', broken)
+    requests = []
+    const page = renderPage()
+    await lastRequest({ maxGap: '5' })
+    page.unmount()
+  }
+})
+
+test('막대를 빠르게 움직이면 앞 값의 응답이 늦게 와도 마지막 값의 결과가 보인다', async () => {
+  renderPage()
+  await openNear()
+  await screen.findByRole('link', { name: '서강디펜스' })
+  const pending: { maxGap: string | null; answer: () => void }[] = []
+  respond = (url) =>
+    new Promise((resolve) => {
+      pending.push({ maxGap: url.searchParams.get('maxGap'), answer: () => resolve(mock(url)) })
+    })
+
+  // 서강디펜스는 신고가까지 3.25%라 1이면 없고 4면 있다
+  change(slider(), '1')
+  change(slider(), '4')
+  await lastRequest({ maxGap: '4' })
+  const answer = (last: boolean) =>
+    act(async () => {
+      for (const request of pending) if ((request.maxGap === '4') === last) request.answer()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+  await answer(true)
+  await screen.findByRole('link', { name: '서강디펜스' })
+  await answer(false)
+  expect(screen.getByRole('link', { name: '서강디펜스' })).toBeTruthy()
+})
+
+test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜가 남으며, 상장폐지된 줄에는 링크와 별이 없다', async () => {
+  renderPage()
+  await openNear()
+  change(number(), '10')
+  await previousDay()
+  await lastRequest({ tab: 'near', maxGap: '10', date: '2026-12-23' })
+
+  const delisted = (await screen.findByText('옛샘정수')).closest('tr')!
+  expect(within(delisted).getByText('상장폐지')).toBeTruthy()
+  expect(within(delisted).getByText('82')).toBeTruthy()
+  expect(delisted.querySelectorAll('a, button, [tabindex]')).toHaveLength(0)
+
+  const row = screen.getByRole('link', { name: '서강디펜스' }).closest('tr')!
+  expect(within(row).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    '/stocks/T00013?date=2026-12-23',
+    '/sectors/2?date=2026-12-23',
+  ])
+  expect(within(row).getByRole('button', { name: '서강디펜스 관심 종목' })).toBeTruthy()
+})
+
+// 세 화면의 공통 규칙이라 이 화면에서만 확인한다
+test('날짜나 시장을 바꾼 뒤 실패하면 이전 결과가 사라지고, "다시 시도"를 눌러도 초점을 잃지 않는다', async () => {
+  renderPage()
+  const changes = [previousDay, async () => fireEvent.click(screen.getByRole('button', { name: '코스피' }))]
+  for (const changeCondition of changes) {
+    await screen.findByRole('link', { name: '달빛중공업' })
+    respond = () => Promise.reject(new TypeError('연결 실패'))
+    await changeCondition()
+
+    expect((await screen.findByRole('alert')).textContent).toContain('데이터를 불러오지 못했습니다.')
+    expect(screen.queryByText('달빛중공업')).toBeNull()
+
+    respond = mock
+    const retry = screen.getByRole('button', { name: '다시 시도' })
+    act(() => retry.focus())
+    fireEvent.click(retry)
+    await screen.findByRole('link', { name: '달빛중공업' })
+    expect(document.activeElement).toBe(screen.getByRole('main'))
+  }
+})

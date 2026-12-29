@@ -45,7 +45,7 @@ test('localStorage가 막혀 있어도 화면이 열린다', async () => {
   })
   renderApp()
 
-  expect(await screen.findByRole('heading', { level: 1, name: '종목 목록' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: '종목' })).toBeTruthy()
   expect(screen.getByRole('combobox', { name: '종목 검색' })).toBeTruthy()
 })
 
@@ -56,7 +56,7 @@ test('검색 결과가 열린 채 메뉴로 다른 화면에 가면 목록이 �
     volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
   }
   vi.stubGlobal('fetch', async () =>
-    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found] } }),
+    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found], dates: ['2026-12-24'] } }),
   )
   renderApp()
   const input = await screen.findByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
