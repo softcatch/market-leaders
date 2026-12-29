@@ -21,9 +21,10 @@
     </select>
 
     <!-- 열 순서는 ListedStockQuote의 생성자와 같아야 한다.
-         condition.sort는 StockSort의 상수라 받은 값이 SQL에 들어가지 않는다. 별칭으로 정렬한다. -->
+         condition.sort는 StockSort의 상수라 받은 값이 SQL에 들어가지 않는다. 별칭으로 정렬한다.
+         DB 기본 정렬 규칙은 한글을 글자 수가 짧은 것부터 놓으므로, 이름에는 가나다순인 ko-x-icu를 지정한다. -->
     <select id="find" resultType="io.github.softcatch.marketleaders.stock.domain.ListedStockQuote">
-        SELECT stock_code AS code, stock.name AS name, price.market AS market, price.close_price AS close_price,
+        SELECT stock_code AS code, stock.name COLLATE "ko-x-icu" AS name, price.market AS market, price.close_price AS close_price,
             price.price_change * 100 / (price.close_price - price.price_change) AS change_rate,
             indicator.rs_rating AS rs, indicator.volume_ratio AS volume_ratio, price.volume AS volume,
             price.trading_value AS trading_value, price.close_price * price.listed_shares AS market_cap,
