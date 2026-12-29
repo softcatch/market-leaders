@@ -138,8 +138,10 @@ class PublishDailyIndicatorsTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"99, 110, 100, 105", "111, 110, 100, 105", "105, 110, 100, 99", "105, 110, 100, 111"})
-    void 시가나_종가가_저가와_고가_사이를_벗어나면_보류한다(int open, int high, int low, int close) {
+    @CsvSource({"99, 110, 100, 105", "111, 110, 100, 105", "105, 110, 100, 99", "105, 110, 100, 111",
+            ", 110, 100, 105", "105, , 100, 105", "105, 110, , 105", "105, , , 105"})
+    void 시가나_종가가_저가와_고가_사이를_벗어나거나_시가_고가_저가_중_일부만_비면_보류한다(
+            Integer open, Integer high, Integer low, int close) {
         jdbc.update("UPDATE daily_price SET open_price = ?, high_price = ?, low_price = ?, close_price = ?,"
                 + " market_cap = ? * listed_shares WHERE stock_code = ? AND trade_date = ?",
                 open, high, low, close, close, TRADED, day(5));
