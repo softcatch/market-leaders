@@ -28,7 +28,9 @@
             price.price_change * 100 / NULLIF(price.close_price - price.price_change, 0) AS change_rate,
             indicator.rs_rating AS rs, indicator.volume_ratio AS volume_ratio, price.volume AS volume,
             price.trading_value AS trading_value, price.close_price * price.listed_shares AS market_cap,
-            indicator.is_new_high AS is_new_high
+            indicator.is_new_high AS is_new_high,
+            price.price_change AS price_change, price.low_price AS low_price, price.high_price AS high_price,
+            indicator.high_gap_pct AS high_gap_pct, indicator.low_52w AS low52w, indicator.high_52w AS high52w
         <include refid="matched"/>
         ORDER BY ${condition.sort} <if test="!condition.ascending">DESC</if> NULLS LAST,
             rs DESC NULLS LAST, market_cap DESC, code

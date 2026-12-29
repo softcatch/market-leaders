@@ -35,4 +35,25 @@ public final class RequestValues {
         }
         return value;
     }
+
+    /** min부터 max까지의 정수만 받는다. */
+    public static int integer(String value, int min, int max) {
+        try {
+            int number = Integer.parseInt(value);
+            if (number >= min && number <= max) {
+                return number;
+            }
+        } catch (NumberFormatException e) {
+            // 범위를 벗어난 값과 똑같이 답한다.
+        }
+        throw new ApiException(ErrorCode.COMMON_001);
+    }
+
+    /** yes면 true, no면 false이고 둘 다 아니면 거절한다. */
+    public static boolean oneOf(String value, String yes, String no) {
+        if (!value.equals(yes) && !value.equals(no)) {
+            throw new ApiException(ErrorCode.COMMON_001);
+        }
+        return value.equals(yes);
+    }
 }
