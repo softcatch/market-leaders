@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -86,4 +86,18 @@ test('종목 링크는 주소의 date만 잇는다', () => {
 test('0건이면 화면이 정한 문구가 보인다', () => {
   render(table({ stocks: [], empty: '조건에 맞는 종목이 없습니다.' }))
   expect(screen.getByText('조건에 맞는 종목이 없습니다.')).toBeTruthy()
+})
+
+// 정렬한 요청이 실패하면 화면이 표를 오류 문구로 바꾼다
+test('열 제목의 초점은 다시 정렬해도 그대로이고, 표가 사라지면 main으로 옮긴다', () => {
+  const page = (dir?: 'asc' | 'desc') => (
+    <main tabIndex={-1}>{dir ? table({ sort: { key: 'rs', dir } }) : '데이터를 불러오지 못했습니다.'}</main>
+  )
+  const { rerender } = render(page('desc'), { reactStrictMode: true })
+  const button = within(header('RS')).getByRole('button')
+  act(() => button.focus())
+  rerender(page('asc'))
+  expect(document.activeElement).toBe(button)
+  rerender(page())
+  expect(document.activeElement).toBe(screen.getByRole('main'))
 })
