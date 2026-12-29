@@ -79,6 +79,7 @@ public class CollectMarketData {
                     "시작일 ≤ 종료일 ≤ 오늘(" + today + ")이어야 한다: " + from + "~" + to);
         }
         try (var held = lock.acquire()) {
+            client.startRun(); // 잠금을 얻기 전에 부르면 실행 중인 다른 수집의 요청 수를 지운다.
             SortedSet<LocalDate> tradingDays = collectIndexes(held, from, to);
             List<String> failures = new ArrayList<>(collectTypeHistory(held));
             failures.addAll(collectStockQuotes(held, tradingDays));
@@ -102,6 +103,7 @@ public class CollectMarketData {
         List<LocalDate> gaps = indexes.findDates(done.first(), done.last()).stream()
                 .filter(date -> !done.contains(date)).toList();
         if (!gaps.isEmpty()) {
+            log.error("받은 시세 사이에 빠진 거래일 {}일: {}", gaps.size(), gaps);
             throw new IncompleteDataException("받은 시세 사이에 빠진 거래일이 있어 기준가 변경을 갱신하지 않았다. --from="
                     + gaps.getFirst() + " --to=" + gaps.getLast() + "로 다시 받는다: " + gaps);
         }
@@ -112,19 +114,21 @@ public class CollectMarketData {
         // 지수가 0건이었거나 요청하지 않은 거래일도 빠진 날로 잡히도록 저장된 마지막 날의 다음 날부터 받는다.
         LocalDate latest = indexes.findLatestDate();
         LocalDate from = latest != null && latest.isBefore(requestedFrom) ? latest.plusDays(1) : requestedFrom;
-        List<IndexQuote> quotes = new ArrayList<>(client.fetchIndex(Market.KOSPI, from, to));
-        quotes.addAll(client.fetchIndex(Market.KOSDAQ, from, to));
+        List<IndexQuote> quotes = new ArrayList<>(fetchIndex(Market.KOSPI, from, to));
+        quotes.addAll(fetchIndex(Market.KOSDAQ, from, to));
 
         Map<LocalDate, Set<Market>> marketsByDate = quotes.stream()
                 .collect(groupingBy(IndexQuote::tradeDate, TreeMap::new, mapping(IndexQuote::market, toSet())));
         SortedSet<LocalDate> tradingDays = new TreeSet<>(marketsByDate.keySet());
         marketsByDate.values().removeIf(markets -> markets.size() == 2);
         if (!marketsByDate.isEmpty()) {
+            log.error("한쪽 지수만 있는 날짜(날짜=있는 지수): {}", marketsByDate);
             throw new IncompleteDataException("한쪽 지수만 있는 날짜가 있다(날짜=있는 지수): " + marketsByDate);
         }
         List<LocalDate> dropped = indexes.findDates(from, to).stream()
                 .filter(date -> !tradingDays.contains(date)).toList();
         if (!dropped.isEmpty()) {
+            log.error("저장된 거래일이 이번 지수 응답에 없음: {}", dropped);
             throw new IncompleteDataException("저장된 거래일이 이번 지수 응답에 없다: " + dropped);
         }
 
@@ -135,6 +139,16 @@ public class CollectMarketData {
         log.info("지수 수집 완료 {}~{}: 거래일 {}일, {}행 저장", from, to, tradingDays.size(), quotes.size());
         logMissingDays(from, to, tradingDays);
         return tradingDays.tailSet(requestedFrom);
+    }
+
+    /** 종목과 시세는 DateByDateCollector가 남기지만 지수는 남기는 곳이 없다. */
+    private List<IndexQuote> fetchIndex(Market market, LocalDate from, LocalDate to) {
+        try {
+            return client.fetchIndex(market, from, to);
+        } catch (IncompleteDataException e) {
+            log.error("{} 지수 {}~{}: 응답이 왔지만 빠졌거나 읽을 수 없는 자료가 있다", market, from, to);
+            throw e;
+        }
     }
 
     /** 휴장일과 아직 갱신되지 않은 날은 똑같이 0건으로 온다. 더 나중 지수가 있을 때만 휴장일로 본다. */

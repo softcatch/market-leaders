@@ -88,7 +88,7 @@ docker compose exec -T postgres psql -U market_leaders -d market_leaders \
 
 ## 기술 스택
 
-- Backend: Java 21, Spring Boot 4.1, Spring Batch, MyBatis, PostgreSQL, Flyway
+- Backend: Java 21, Spring Boot 4.1, `@Scheduled`, MyBatis, PostgreSQL, Flyway
 - Frontend: React, TypeScript, Vite, TanStack Query, Lightweight Charts
 
 금융위원회 공공데이터(공공데이터포털)를 이용합니다. 투자 권유가 아니며, 표시되는 지표는 자체 계산값입니다.

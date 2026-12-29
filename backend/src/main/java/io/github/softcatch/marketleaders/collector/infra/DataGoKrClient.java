@@ -61,10 +61,7 @@ class DataGoKrClient implements MarketDataClient {
 
     private static final Logger log = LoggerFactory.getLogger(DataGoKrClient.class);
     private static final int MAX_ATTEMPTS = 4;
-    /**
-     * 재시도를 포함해 보내는 요청의 상한. 한 번 실행하고 끝나는 프로세스라 합계가 실행당 합계다.
-     * 로드맵 9번에서 계속 떠 있는 앱이 수집하게 되면 실행마다 새로 세도록 바꿔야 한다.
-     */
+    /** 수집 한 번에 재시도를 포함해 보내는 요청의 상한. */
     private static final int MAX_REQUESTS = 3000;
     private static final int ROWS = 5000;
     /** 하루치와 지수 전체 기간 응답은 약 1MB다. */
@@ -154,6 +151,11 @@ class DataGoKrClient implements MarketDataClient {
                         number(item, "mrktTotAmt")));
     }
 
+    @Override
+    public synchronized void startRun() {
+        requests = 0;
+    }
+
     /** 하루치 전 종목. 읽지 못한 행은 종목코드와 항목 이름만 알린다. */
     private <T> List<T> fetchStocks(String name, String path, LocalDate date,
             BiFunction<JsonNode, String, T> toDomain) {
@@ -186,7 +188,7 @@ class DataGoKrClient implements MarketDataClient {
             Function<List<JsonNode>, List<T>> toDomain) {
         String label = name + " " + from + (from.equals(to) ? "" : "~" + to);
         if (serviceKey == null || serviceKey.isBlank()) {
-            throw new MarketDataUnavailableException(label + ": 인증키가 없다. 환경 변수 DATA_GO_KR_KEY를 넣는다");
+            throw unavailable(label + ": 인증키가 없다. 환경 변수 DATA_GO_KR_KEY를 넣는다");
         }
         String body = request(label, URI.create(baseUrl + "/1160100/" + path + "?serviceKey=" + encode(serviceKey)
                 + "&resultType=json&numOfRows=" + ROWS + "&pageNo=1&" + query));
@@ -210,7 +212,7 @@ class DataGoKrClient implements MarketDataClient {
         try {
             for (int attempt = 1; ; attempt++) {
                 if (requests >= maxRequests) {
-                    throw new MarketDataUnavailableException(label + ": 요청 상한 " + maxRequests + "번에 닿아 멈춘다");
+                    throw unavailable(label + ": 요청 상한 " + maxRequests + "번에 닿아 멈춘다");
                 }
                 waitForTurn();
                 requests++;
@@ -242,15 +244,21 @@ class DataGoKrClient implements MarketDataClient {
                     future.cancel(true); // 시간 초과나 중단이면 연결을 끊는다. 끝난 요청에는 영향이 없다.
                 }
                 if (!temporary || attempt == MAX_ATTEMPTS) {
-                    throw new MarketDataUnavailableException(label + ": " + failure + " (요청 " + attempt + "번)");
+                    throw unavailable(label + ": " + failure + " (요청 " + attempt + "번)");
                 }
                 log.warn("{}: {}. 다시 시도한다 ({}/{})", label, failure, attempt, MAX_ATTEMPTS - 1);
                 Thread.sleep(initialBackoff.multipliedBy(1L << (attempt - 1)));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new MarketDataUnavailableException(label + ": 수집이 중단됐다");
+            throw unavailable(label + ": 수집이 중단됐다");
         }
+    }
+
+    /** 배치는 예외 메시지를 남기지 않으므로 원인을 여기서 남긴다. reason에는 서버가 보낸 글자나 주소를 넣지 않는다. */
+    private static MarketDataUnavailableException unavailable(String reason) {
+        log.error("자료를 받지 못해 멈춘다. {}", reason);
+        return new MarketDataUnavailableException(reason);
     }
 
     private void waitForTurn() throws InterruptedException {
