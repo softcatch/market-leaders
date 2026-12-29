@@ -61,7 +61,7 @@ test('검색 결과가 열린 채 메뉴로 다른 화면에 가면 목록이 �
     volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
   }
   vi.stubGlobal('fetch', async () =>
-    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found], dates: ['2026-12-24'] } }),
+    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found], sectors: [], categories: [], dates: ['2026-12-24'] } }),
   )
   renderApp()
   const input = await screen.findByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
@@ -70,7 +70,7 @@ test('검색 결과가 열린 채 메뉴로 다른 화면에 가면 목록이 �
 
   fireEvent.click(screen.getByRole('link', { name: '산업군' }))
 
-  expect(await screen.findByRole('heading', { level: 1, name: '산업군 목록' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: '산업군' })).toBeTruthy()
   // 화면이 바뀌며 검색창을 새로 그려도 되므로 다시 찾는다
   const after = screen.getByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
   expect(after.value).toBe('')
