@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useParams } from 'react-router'
 import { sectorQuery, sectorSeriesQuery, stocksQuery } from '../../shared/api/queries.ts'
 import type { Market, MarketFilter as MarketScope, SectorDetail } from '../../shared/api/types.ts'
@@ -56,18 +56,21 @@ function Detail({ id }: { id: number }) {
     setBenchmark(defaultBenchmark(market))
   }
 
-  const detail = useQuery({
-    ...sectorQuery(id, { market, date }),
-    enabled: ready,
-    // 시장과 날짜를 바꾸는 동안 제목만 남긴다
-    placeholderData: (previous) => previous,
-  })
+  const detail = useQuery({ ...sectorQuery(id, { market, date }), enabled: ready })
   const series = useQuery({ ...sectorSeriesQuery(id, { market, benchmark, to: date }), enabled: ready })
   const stocks = useQuery({ ...stocksQuery({ market, sectorId: id, date }), enabled: ready })
 
-  const name = detail.data?.data.name ?? '산업군 상세'
-  const current = detail.isPlaceholderData ? undefined : detail.data
-  const sector = current?.data
+  // 최근 날짜를 보는 사이 새 기준일이 공개되면, 먼저 새 날짜로 온 응답에 나머지를 맞춘다
+  const asOfs = [detail.data?.asOf, series.data?.asOf, stocks.data?.asOf]
+  const newest = date ? undefined : asOfs.reduce((a, b) => (b && (!a || b > a) ? b : a))
+  useCatchUp(detail, newest)
+  useCatchUp(series, newest)
+  useCatchUp(stocks, newest)
+
+  const sector = detail.data?.data
+  // 시장이나 날짜를 바꾸는 동안에도, 바꾼 뒤 요약값을 받지 못해도 제목과 범례에 이름을 남긴다
+  const [name, setName] = useState('산업군 상세')
+  if (sector && sector.name !== name) setName(sector.name)
 
   return (
     <>
@@ -75,7 +78,7 @@ function Detail({ id }: { id: number }) {
         <h1>{name}</h1>
         <DatePicker />
       </div>
-      <PastNotice asOf={current?.asOf} />
+      <PastNotice asOf={detail.data?.asOf} />
       <div className="bar">
         <MarketFilter />
         <span className="dim">
@@ -147,6 +150,14 @@ function Detail({ id }: { id: number }) {
       )}
     </>
   )
+}
+
+// 응답의 날짜나 newest가 바뀔 때만 다시 받으므로, 서버가 계속 옛 날짜로 답해도 되풀이하지 않는다
+function useCatchUp({ data, refetch }: { data?: { asOf: string }; refetch: () => unknown }, newest?: string) {
+  const asOf = data?.asOf
+  useEffect(() => {
+    if (asOf && newest && asOf < newest) void refetch()
+  }, [asOf, newest, refetch])
 }
 
 function Facts({ sector: s }: { sector: SectorDetail }) {
