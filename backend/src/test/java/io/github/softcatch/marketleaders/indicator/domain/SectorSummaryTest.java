@@ -32,8 +32,12 @@ class SectorSummaryTest {
     }
 
     @Test
-    void 신고가를_판정하지_못한_종목도_신고가_비율의_분모에_넣는다() {
-        assertThat(newHighRatio(true, false, null)).isEqualByComparingTo("0.3333333333333333");
+    void 신고가와_50일선_위_종목_수에_판정하지_못한_종목은_세지_않는다() {
+        SectorSummary summary = SectorSummary.of(List.of(
+                judged(true, true), judged(true, false), judged(true, null), judged(false, false), judged(null, null)));
+
+        assertThat(summary.newHighCount()).contains(3);
+        assertThat(summary.aboveMa50Count()).contains(1);
     }
 
     @Test
@@ -44,109 +48,69 @@ class SectorSummaryTest {
 
     @Test
     void 거래량_배율이_모두_없으면_그_값만_비어_있다() {
-        SectorSummary summary = SectorSummary.of(List.of(withVolumeRatio(null), withVolumeRatio(null)), T);
+        SectorSummary summary = SectorSummary.of(List.of(withVolumeRatio(null), withVolumeRatio(null)));
 
         assertThat(summary.volumeRatio()).isEmpty();
         assertThat(summary.topStockCode()).isPresent();
-        assertThat(summary.newHighRatio()).isPresent();
-        assertThat(summary.aboveMa50Ratio()).isPresent();
+        assertThat(summary.newHighCount()).isPresent();
+        assertThat(summary.aboveMa50Count()).isPresent();
     }
 
     @Test
-    void 종가가_50일_평균보다_커야_위로_세고_같으면_세지_않는다() {
+    void 종가가_50일_평균보다_커야_위이고_같으면_아니다() {
         // 평균은 (49 × 100 + 101) / 50 = 100.02와 100
-        assertThat(aboveMa50Ratio(T, closes(49, 101))).isEqualByComparingTo("1");
-        assertThat(aboveMa50Ratio(T, closes(49, 100))).isEqualByComparingTo("0");
+        assertThat(SectorSummary.aboveMa50(closes(49, 101), T)).contains(true);
+        assertThat(SectorSummary.aboveMa50(closes(49, 100), T)).contains(false);
     }
 
     @Test
-    void 직전_50거래일보다_앞선_종가는_평균에_넣지_않는다() {
+    void 직전_50거래일보다_앞선_종가와_기준일_뒤의_종가는_평균에_넣지_않는다() {
         List<BigDecimal> closes = closes(49, 101);
         closes.addFirst(new BigDecimal("99999"));
+        closes.add(new BigDecimal("99999"));
 
-        assertThat(aboveMa50Ratio(T + 1, closes)).isEqualByComparingTo("1");
+        assertThat(SectorSummary.aboveMa50(closes, T + 1)).contains(true);
     }
 
     @Test
-    void 거래일이_49일이면_위로_세지_않는다() {
-        assertThat(aboveMa50Ratio(48, closes(48, 101))).isEqualByComparingTo("0");
-    }
-
-    @Test
-    void 최근_50거래일_안에_빈_값이_있는_종목은_위로_세지_않고_분모에는_넣는다() {
-        // 앞이 비면 상장한 지 49일인 종목이다.
-        List<BigDecimal> listedLate = closes(49, 101);
-        listedLate.set(0, null);
+    void 최근_50거래일이_모자라거나_빈_값이_있으면_50일선을_판정하지_않는다() {
         List<BigDecimal> gap = closes(49, 101);
         gap.set(20, null);
 
-        assertThat(aboveMa50Ratio(T, closes(49, 101), listedLate)).isEqualByComparingTo("0.5");
-        assertThat(aboveMa50Ratio(T, closes(49, 101), gap)).isEqualByComparingTo("0.5");
+        assertThat(SectorSummary.aboveMa50(closes(48, 101), 48)).isEmpty();
+        assertThat(SectorSummary.aboveMa50(gap, T)).isEmpty();
     }
 
     @Test
     void 소속_종목이_없으면_모두_비어_있다() {
-        SectorSummary summary = SectorSummary.of(List.of(), T);
+        SectorSummary summary = SectorSummary.of(List.of());
 
         assertThat(summary.topStockCode()).isEmpty();
-        assertThat(summary.newHighRatio()).isEmpty();
+        assertThat(summary.newHighCount()).isEmpty();
         assertThat(summary.volumeRatio()).isEmpty();
-        assertThat(summary.aboveMa50Ratio()).isEmpty();
-    }
-
-    @Test
-    void 기준일_뒤의_값은_결과를_바꾸지_않는다() {
-        SectorSummary before = summaryWithFuture();
-
-        assertThat(before.aboveMa50Ratio().orElseThrow()).isEqualByComparingTo("0.5");
-        assertThat(summaryWithFuture("99999", "99999")).isEqualTo(before);
-        assertThat(summaryWithFuture("1", "1")).isEqualTo(before);
-    }
-
-    /** 50일선 위인 종목과 평균과 같은 종목의 기준일 뒤에 future를 붙인다. */
-    private static SectorSummary summaryWithFuture(String... future) {
-        List<BigDecimal> above = closes(49, 101);
-        List<BigDecimal> flat = closes(49, 100);
-        for (String close : future) {
-            above.add(new BigDecimal(close));
-            flat.add(new BigDecimal(close));
-        }
-        return SectorSummary.of(List.of(
-                new Member("000010", 90, BigDecimal.valueOf(100), true, BigDecimal.ONE, above),
-                new Member("000020", 80, BigDecimal.valueOf(200), false, BigDecimal.TWO, flat)), T);
+        assertThat(summary.aboveMa50Count()).isEmpty();
     }
 
     private static void assertTop(String code, Member... members) {
-        assertThat(SectorSummary.of(List.of(members), T).topStockCode()).contains(code);
-    }
-
-    private static BigDecimal newHighRatio(Boolean... newHighs) {
-        List<Member> members = Stream.of(newHighs)
-                .map(newHigh -> new Member("000010", 50, BigDecimal.TEN, newHigh, BigDecimal.ONE, closes(49, 100)))
-                .toList();
-        return SectorSummary.of(members, T).newHighRatio().orElseThrow();
+        assertThat(SectorSummary.of(List.of(members)).topStockCode()).contains(code);
     }
 
     private static BigDecimal volumeRatio(String... ratios) {
         List<Member> members = Stream.of(ratios).map(SectorSummaryTest::withVolumeRatio).toList();
-        return SectorSummary.of(members, T).volumeRatio().orElseThrow();
+        return SectorSummary.of(members).volumeRatio().orElseThrow();
     }
 
-    @SafeVarargs
-    private static BigDecimal aboveMa50Ratio(int t, List<BigDecimal>... closes) {
-        List<Member> members = Stream.of(closes)
-                .map(stock -> new Member("000010", 50, BigDecimal.TEN, false, BigDecimal.ONE, stock))
-                .toList();
-        return SectorSummary.of(members, t).aboveMa50Ratio().orElseThrow();
+    private static Member judged(Boolean newHigh, Boolean aboveMa50) {
+        return new Member("000010", 50, BigDecimal.TEN, newHigh, BigDecimal.ONE, aboveMa50);
     }
 
     private static Member ranked(String code, Integer rs, long marketCap) {
-        return new Member(code, rs, BigDecimal.valueOf(marketCap), false, BigDecimal.ONE, closes(49, 100));
+        return new Member(code, rs, BigDecimal.valueOf(marketCap), false, BigDecimal.ONE, false);
     }
 
     private static Member withVolumeRatio(String ratio) {
         return new Member("000010", 50, BigDecimal.TEN, false,
-                ratio == null ? null : new BigDecimal(ratio), closes(49, 100));
+                ratio == null ? null : new BigDecimal(ratio), false);
     }
 
     /** 앞의 days일은 모두 100이고 마지막이 today인 수정 종가. */

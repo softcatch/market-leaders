@@ -2,7 +2,6 @@ package io.github.softcatch.marketleaders;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.github.softcatch.marketleaders.indicator.domain.GroupIndex;
 import io.github.softcatch.marketleaders.indicator.domain.NewHigh;
 import io.github.softcatch.marketleaders.indicator.domain.RelativeStrength;
 import io.github.softcatch.marketleaders.indicator.domain.VolumeRatio;
@@ -144,24 +143,6 @@ class MergedSpacPricesTest {
         assertThat(volumeRatio(MERGER + 20)).isEqualByComparingTo("3"); // 20일 내내 100이다가 300
     }
 
-    @Test
-    void 그룹_지수에_합병_첫날의_등락률을_넣지_않는다() {
-        type(SPAC, 1, "SPAC");
-        type(SPAC, 3, "COMMON");
-        saveCloses(SPAC, "1000", "1000", "5000", "6500");
-        saveCloses(B, "100", "100", "110", "110");
-        saveCloses(C, "200", "200", "220", "220");
-        refresh();
-
-        GroupIndex index = groupIndex(4);
-
-        assertThat(index.stockCounts()).containsExactly(2, 2, 3, 3);
-        // 3일은 두 종목의 평균 10%, 4일은 세 종목의 평균 (30 + 0 + 0) / 3 = 10%
-        assertThat(index.values()).usingElementComparator(BigDecimal::compareTo)
-                .containsExactly(new BigDecimal("100"), new BigDecimal("100"), new BigDecimal("110"),
-                        new BigDecimal("121"));
-    }
-
     // ---- 도구
 
     /** 1~3일은 스팩, 4일에 합병. 합병한 날의 기준가는 직전 종가와 같아 기준가 변경이 없다. */
@@ -204,11 +185,6 @@ class MergedSpacPricesTest {
         return VolumeRatio.at(volumes, volumes.size() - 1).orElse(null);
     }
 
-    private GroupIndex groupIndex(int day) {
-        return GroupIndex.of(Stream.of(SPAC, B, C)
-                .map(code -> aligned(code, day, AdjustedPrice::closePrice)).toList());
-    }
-
     /** 1일부터 day까지 거래일에 맞춘 값. 시세가 없는 날은 null이다. */
     private List<BigDecimal> aligned(String code, int day, Function<AdjustedPrice, BigDecimal> value) {
         Map<LocalDate, AdjustedPrice> byDate = prices(code, day).stream()
@@ -220,13 +196,6 @@ class MergedSpacPricesTest {
     /** 그날 배치가 읽는 것처럼 day를 종료일과 기준 날짜로 쓴다. */
     private List<AdjustedPrice> prices(String code, int day) {
         return adjustedPrices.find(List.of(code), day(1), day(day), day(day)).getOrDefault(code, List.of());
-    }
-
-    private void saveCloses(String code, String... closes) {
-        for (int i = 0; i < closes.length; i++) {
-            BigDecimal previous = new BigDecimal(closes[Math.max(i - 1, 0)]);
-            save(code, i + 1, closes[i], new BigDecimal(closes[i]).subtract(previous).toPlainString(), 10);
-        }
     }
 
     private void save(String code, int day, String close, String change, long volume) {
