@@ -66,7 +66,7 @@ const renderSearch = (path = '/', reactStrictMode = false) => {
   return () => router.state.location.pathname
 }
 
-const input = () => screen.getByRole('combobox', { name: '종목 검색' })
+const input = () => screen.getByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
 const type = (value: string) => fireEvent.change(input(), { target: { value } })
 const press = (key: string, init = {}) => fireEvent.keyDown(input(), { key, ...init })
 const wait = (ms = 20) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -104,12 +104,15 @@ test('검색 결과를 8개까지 시장, 코드와 함께 보여준다', async 
   expect(input().getAttribute('aria-controls')).toBe(screen.getByRole('listbox').id)
 })
 
-test('주소의 date와 고른 시장은 검색 요청에 넣지 않는다', async () => {
+test('검색 요청에는 공백까지 입력한 그대로의 검색어만 넣고, 검색어는 50자까지만 받는다', async () => {
+  // 주소의 date와 고른 시장은 넣지 않는다
   localStorage.setItem('ml.market', '"KOSPI"')
   renderSearch('/stocks?date=2025-03-14')
-  await search('달빛', THREE)
+  await search(' 달  빛 ', THREE)
 
-  expect(requests.map(({ params }) => params)).toEqual([{ query: '달빛' }])
+  expect(requests.map(({ params }) => params)).toEqual([{ query: ' 달  빛 ' }])
+  // jsdom은 maxlength로 입력을 자르지 않으므로 속성을 본다
+  expect(input().maxLength).toBe(50)
 })
 
 test('화살표로 고르고 Enter로 이동하면 목록이 닫힌다', async () => {
@@ -196,9 +199,12 @@ test('Esc는 목록을 닫고, 닫힌 뒤의 Enter는 이동하지 않는다', a
   expect(path()).toBe('/')
 })
 
-test('한글 조합 중의 키는 무시한다', async () => {
+test('한글 조합이 끝나기 전에도 결과가 갱신되고, 조합 중의 키는 무시한다', async () => {
   const path = renderSearch()
-  await search('달빛', THREE)
+  fireEvent.compositionStart(input())
+  await search('ㄷ', [stock('T9', '달빛아홉')])
+  await search('달', THREE)
+  await waitFor(() => expect(names()).toHaveLength(3))
 
   // Safari는 조합을 끝내는 키를 isComposing 없이 keyCode 229로 보낸다
   for (const key of ['ArrowDown', 'Escape', 'Enter']) {
@@ -224,24 +230,32 @@ test('"가" 응답이 "가나" 응답보다 늦게 와도 "가나" 결과가 보
   expect(names()).toEqual([expect.stringContaining('가나상사')])
 })
 
-test('새 결과를 기다리는 동안 Enter는 이전 검색어의 종목으로 이동하지 않는다', async () => {
+test('새 결과를 기다리는 동안 이전 목록을 그대로 보여주되 Enter와 화살표로 고르지 못한다', async () => {
   const path = renderSearch()
   await search('달빛', THREE)
+  const previous = names()
+  const expectNotSelectable = async () => {
+    for (const key of ['Enter', 'ArrowDown', 'Enter']) press(key)
+    await wait()
+    expect(path()).toBe('/')
+    expect(names()).toEqual(previous)
+    expect(input().getAttribute('aria-expanded')).toBe('true')
+    expect(input().hasAttribute('aria-activedescendant')).toBe(false)
+  }
 
   // 요청을 보내기 전과 보낸 뒤를 모두 본다
   type('은하')
-  press('Enter')
+  await expectNotSelectable()
   const request = await requested('은하')
-  press('Enter')
-  await wait()
-  expect(path()).toBe('/')
-  // 아직 모르는 결과를 0건이라고 알리지 않는다
-  expect(screen.queryByText(/찾는 종목이 없습니다/)).toBeNull()
+  await expectNotSelectable()
 
-  request.answer([stock('T9', '은하수반도체')])
-  await waitFor(() => expect(['/', '/stocks/T9']).toContain(path()))
-  await wait()
-  expect(path()).not.toBe('/stocks/T1')
+  request.answer([stock('T9', '은하수반도체'), stock('T8', '은하조선')])
+  await waitFor(() => expect(names()[0]).toContain('은하수반도체'))
+  expect(names()).toHaveLength(2)
+  expect(path()).toBe('/')
+  // 기다리는 동안 누른 화살표가 새 결과에 남지 않는다
+  press('Enter')
+  await waitFor(() => expect(path()).toBe('/stocks/T9'))
 })
 
 test('검색어를 지우고 공백만 남기면 요청하지 않고 목록이 닫힌다', async () => {
@@ -276,7 +290,7 @@ const retry = async () => {
   return requests[count]
 }
 
-test('기다리는 중에는 열리지 않고, 실패하면 결과 목록 자리에 문구와 "다시 시도"를 보여준다', async () => {
+test('첫 검색을 기다리는 중에는 열리지 않고, 실패하면 결과 목록 자리에 문구와 "다시 시도"를 보여준다', async () => {
   const path = renderSearch()
   type('달빛')
   const request = await requested('달빛')
@@ -370,11 +384,14 @@ test('다시 시도하는 중에 검색어를 바꾸면 늦게 온 이전 실패
   expect(failure()).toBeNull()
 })
 
-test('결과가 있던 검색어를 다시 받다가 실패하면 이전 결과를 남기지 않고 Enter로 이동하지 않는다', async () => {
+test.each([
+  ['같은 검색어를 다시 받다가', () => act(() => void client.invalidateQueries())],
+  ['다른 검색어의 결과를 받다가', () => type('은하')],
+])('결과가 있을 때 %s 실패하면 다시 시도하는 동안에도 이전 결과를 남기지 않는다', async (_, request) => {
   const path = renderSearch()
   await search('달빛', THREE)
 
-  act(() => void client.invalidateQueries())
+  request()
   await waitFor(() => expect(requests).toHaveLength(2))
   requests[1].fail()
 
@@ -383,6 +400,11 @@ test('결과가 있던 검색어를 다시 받다가 실패하면 이전 결과�
   press('Enter')
   await wait()
   expect(path()).toBe('/')
+
+  await retry()
+  await wait()
+  expect(names()).toEqual([])
+  expect(failure()).not.toBeNull()
 })
 
 test('전에 실패한 검색어를 다시 입력하면 기다리는 중에는 실패 문구를 보여주지 않는다', async () => {
@@ -394,13 +416,13 @@ test('전에 실패한 검색어를 다시 입력하면 기다리는 중에는 �
   await waitFor(() => expect(requests).toHaveLength(3))
   await wait()
   expect(failure()).toBeNull()
-  expectClosed()
+  expect(names()).toHaveLength(3)
 
   requests[2].fail()
   expect(await screen.findByRole('alert')).toBeTruthy()
 })
 
-// 입력 칸에서 누르는 Esc는 위의 '기다리는 중에는 열리지 않고' 테스트가 확인한다
+// 입력 칸에서 누르는 Esc는 위의 '첫 검색을 기다리는 중에는 열리지 않고' 테스트가 확인한다
 test('"다시 시도"에서 Esc를 누르면 실패 문구가 닫히고 초점이 입력 칸으로 간다', async () => {
   renderSearch()
   await searchAndFail('달빛')
