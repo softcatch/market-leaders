@@ -1,5 +1,6 @@
 package io.github.softcatch.marketleaders.common;
 
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -21,6 +22,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler
     ResponseEntity<Object> handleApi(ApiException e, WebRequest request) {
         return failure(e, e.errorCode, request);
+    }
+
+    /** 퍼센트 인코딩이 깨진 요청이다. 예외 문구에 받은 값이 들어 있으므로 로그에 남기지 않는다. */
+    @ExceptionHandler
+    ResponseEntity<Object> handleInvalidParameter(InvalidParameterException e, WebRequest request) {
+        return failure(e, ErrorCode.COMMON_001, request);
     }
 
     @ExceptionHandler
