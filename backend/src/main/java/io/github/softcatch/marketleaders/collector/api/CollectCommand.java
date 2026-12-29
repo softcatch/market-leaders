@@ -25,7 +25,7 @@ class CollectCommand implements ApplicationRunner {
         collect.run(date(args, "from"), date(args, "to"));
     }
 
-    private static LocalDate date(ApplicationArguments args, String name) {
+    static LocalDate date(ApplicationArguments args, String name) {
         List<String> values = args.getOptionValues(name);
         if (values == null || values.size() != 1) {
             throw new IllegalArgumentException("--" + name + "=yyyy-MM-dd를 한 번 넣는다");

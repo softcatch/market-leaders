@@ -6,6 +6,10 @@
         DELETE FROM daily_indicator WHERE trade_date = #{date}
     </delete>
 
+    <select id="countOn" resultType="int">
+        SELECT count(*) FROM daily_indicator WHERE trade_date = #{date}
+    </select>
+
     <insert id="insertAll">
         INSERT INTO daily_indicator (stock_code, trade_date, rs_score, rs_rating, is_new_high, high_gap_pct,
             low_52w, high_52w, is_above_ma50, volume_ratio)
@@ -17,5 +21,15 @@
             #{indicator.high52w,jdbcType=NUMERIC}, #{indicator.aboveMa50,jdbcType=BOOLEAN},
             #{indicator.volumeRatio,jdbcType=NUMERIC})
         </foreach>
+        <if test="!items.isEmpty()">
+            ON CONFLICT (stock_code, trade_date) DO UPDATE
+            <set>
+                <if test="items.contains('RS')">rs_score = EXCLUDED.rs_score, rs_rating = EXCLUDED.rs_rating,</if>
+                <if test="items.contains('NEW_HIGH')">is_new_high = EXCLUDED.is_new_high, high_gap_pct = EXCLUDED.high_gap_pct,</if>
+                <if test="items.contains('HIGH_LOW_52W')">low_52w = EXCLUDED.low_52w, high_52w = EXCLUDED.high_52w,</if>
+                <if test="items.contains('ABOVE_MA50')">is_above_ma50 = EXCLUDED.is_above_ma50,</if>
+                <if test="items.contains('VOLUME_RATIO')">volume_ratio = EXCLUDED.volume_ratio,</if>
+            </set>
+        </if>
     </insert>
 </mapper>

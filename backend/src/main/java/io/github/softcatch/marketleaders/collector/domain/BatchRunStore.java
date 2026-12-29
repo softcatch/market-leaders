@@ -17,4 +17,20 @@ public interface BatchRunStore {
 
     /** 지표를 저장한 트랜잭션 안에서 부른다. 이미 있는 날짜면 덮어쓰지 않고 실패한다. */
     void finish(LocalDate date, boolean published);
+
+    /** 공개했거나 보류한 모든 날짜. 오름차순이다. */
+    List<BatchRun> findAll();
+
+    /**
+     * 계산한 뒤에 다시 받은 시세나 종목 종류가 계산에 들어가는 날짜. 오름차순이다.
+     *
+     * @param days 하루를 계산할 때 읽는 거래일 수. 계산한 날짜를 포함한다
+     */
+    List<LocalDate> findOutdated(int days);
+
+    /** 다시 검사하기 전에 지난 검사 결과를 지운다. */
+    void deleteChecks(LocalDate date);
+
+    /** 다시 계산한 시각을 남긴다. 공개 여부와 직접 공개한 이유는 그대로 둔다. */
+    void updateFinishedAt(LocalDate date);
 }

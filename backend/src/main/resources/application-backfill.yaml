@@ -1,0 +1,4 @@
+# 지난 날짜 채우기 명령. 웹 서버 없이 뜨고 끝나면 종료한다.
+spring:
+  main:
+    web-application-type: none
