@@ -419,7 +419,7 @@ test('초기화하면 투자심리도와 영역 높이만 기본값이 되고 �
 
 const numbers = /(?<=[:[,])\d+(\.\d+)?/g
 test.each([
-  ['JSON이 아니면', () => '{깨진 값'],
+  ['영역 높이만 빠지면', () => '{"psy":true,"pn":12,"ph":75,"pl":25}'],
   ['범위를 벗어나면', (text) => text.replace(numbers, '-1')],
   ['숫자가 없으면', (text) => text.replace(numbers, 'null')],
 ] satisfies [string, (text: string) => string][])('저장된 차트 설정이 %s 기본값으로 보인다', async (_, damage) => {
