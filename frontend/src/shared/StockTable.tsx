@@ -51,6 +51,11 @@ function Rate({ value }: { value: number }) {
   return <span className={text[0] === '+' ? 'up' : text[0] === '−' ? 'down' : 'dim'}>{text}</span>
 }
 
+// 돌려준 함수는 상자가 DOM에서 빠지기 직전에 불린다. 그릴 때마다 불리지 않도록 컴포넌트 밖에 둔다
+const moveFocusToMain = (box: HTMLElement | null) => () => {
+  if (box?.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true })
+}
+
 // 받은 순서 그대로 그린다. 정렬은 서버나 sortStocks가 한다
 export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemoved }: Props) {
   const withDate = useDateLink()
@@ -76,7 +81,7 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
 
   return (
     <>
-      <div className="msort">
+      <div className="msort" ref={moveFocusToMain}>
         <label>
           정렬{' '}
           <select
@@ -97,7 +102,7 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
           {directions[sort.dir === 'asc' ? 0 : 1]}
         </button>
       </div>
-      <table className="stk">
+      <table className="stk" ref={moveFocusToMain}>
         <thead>
           <tr>
             <th className="st">

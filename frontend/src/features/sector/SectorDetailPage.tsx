@@ -1,3 +1,196 @@
+import { useQuery } from '@tanstack/react-query'
+import { type ReactNode, useState } from 'react'
+import { useParams } from 'react-router'
+import { sectorQuery, sectorSeriesQuery, stocksQuery } from '../../shared/api/queries.ts'
+import type { Market, MarketFilter as MarketScope, SectorDetail } from '../../shared/api/types.ts'
+import { DatePicker } from '../../shared/date/DatePicker.tsx'
+import { PastNotice } from '../../shared/date/PastNotice.tsx'
+import { useAsOf } from '../../shared/date/useAsOf.ts'
+import { useMarket } from '../../shared/market.ts'
+import { MarketFilter } from '../../shared/MarketFilter.tsx'
+import { LoadError, Loading } from '../../shared/RequestStatus.tsx'
+import { type Sort, sortStocks } from '../../shared/sortStocks.ts'
+import { StockTable } from '../../shared/StockTable.tsx'
+import { IndexChart } from './IndexChart.tsx'
+import { marketName } from './marketName.ts'
+import { RankChange, Rate } from './parts.tsx'
+import './sector.css'
+
+// 조회 기간의 거래일 수. 등락률이 N거래일 전과 비교한 값이 되도록 점은 하나 더 그린다
+const PERIODS = [
+  [63, '3개월'],
+  [126, '6개월'],
+  [252, '1년'],
+  [756, '3년'],
+  [Infinity, '전체'],
+] as const
+const BENCHMARKS = ['KOSPI', 'KOSDAQ'] as const
+
+const defaultBenchmark = (market: MarketScope): Market => (market === 'KOSDAQ' ? 'KOSDAQ' : 'KOSPI')
+
 export function SectorDetailPage() {
-  return <h1>산업군 상세</h1>
+  const { id = '' } = useParams()
+  return (
+    <div className="sector-detail">
+      {/^[1-9]\d*$/.test(id) ? (
+        <Detail key={id} id={Number(id)} />
+      ) : (
+        <div className="none" role="status">
+          볼 수 없는 산업군입니다.
+        </div>
+      )}
+    </div>
+  )
 }
+
+function Detail({ id }: { id: number }) {
+  const { date, ready } = useAsOf()
+  const [market] = useMarket()
+  const [days, setDays] = useState<number>(126)
+  const [sort, setSort] = useState<Sort>({ key: 'rs', dir: 'desc' })
+  const [benchmark, setBenchmark] = useState(() => defaultBenchmark(market))
+  // 요청을 보내기 전에 되돌려, 이전 시장의 비교 지수를 부르지 않는다
+  const [seenMarket, setSeenMarket] = useState(market)
+  if (market !== seenMarket) {
+    setSeenMarket(market)
+    setBenchmark(defaultBenchmark(market))
+  }
+
+  const detail = useQuery({
+    ...sectorQuery(id, { market, date }),
+    enabled: ready,
+    // 시장과 날짜를 바꾸는 동안 제목만 남긴다
+    placeholderData: (previous) => previous,
+  })
+  const series = useQuery({ ...sectorSeriesQuery(id, { market, benchmark, to: date }), enabled: ready })
+  const stocks = useQuery({ ...stocksQuery({ market, sectorId: id, date }), enabled: ready })
+
+  const name = detail.data?.data.name ?? '산업군 상세'
+  const current = detail.isPlaceholderData ? undefined : detail.data
+  const sector = current?.data
+
+  return (
+    <>
+      <div className="head">
+        <h1>{name}</h1>
+        <DatePicker />
+      </div>
+      <PastNotice asOf={current?.asOf} />
+      <div className="bar">
+        <MarketFilter />
+        <span className="dim">
+          {sector?.categoryName}
+          {sector && sector.stockCount > 0 && `, ${sector.stockCount}종목`}
+          {sector &&
+            sector.stockCount > 0 &&
+            market === 'ALL' &&
+            ` (코스피 ${sector.kospiCount}, 코스닥 ${sector.stockCount - sector.kospiCount})`}
+        </span>
+      </div>
+      {sector ? (
+        sector.stockCount > 0 && <Facts sector={sector} />
+      ) : detail.isError ? (
+        <LoadError onRetry={detail.refetch} />
+      ) : (
+        <Loading />
+      )}
+      <div className="tool">
+        <div className="seg" role="group" aria-label="조회 기간">
+          {PERIODS.map(([value, label]) => (
+            <button key={value} type="button" aria-pressed={value === days} onClick={() => setDays(value)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div>
+          비교 지수{' '}
+          <div className="seg" role="group" aria-label="비교 지수">
+            {BENCHMARKS.map((value) => (
+              <button key={value} type="button" aria-pressed={value === benchmark} onClick={() => setBenchmark(value)}>
+                {marketName(value)}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="box">
+        {series.data ? (
+          <IndexChart points={series.data.data.points} days={days} name={name} benchmark={marketName(benchmark)} />
+        ) : series.isError ? (
+          <LoadError onRetry={series.refetch} />
+        ) : (
+          <Loading />
+        )}
+      </div>
+      <p className="tip">
+        그룹 지수는 소속 종목 등락률의 단순 평균을 이어 만들었습니다. 과거에도 지금의 산업군 분류를 적용했습니다.
+      </p>
+      <h2>
+        소속 종목<span>{stocks.data?.data.totalCount}</span>
+      </h2>
+      {stocks.data ? (
+        <StockTable
+          stocks={sortStocks(stocks.data.data.stocks, sort)}
+          sort={sort}
+          onSort={setSort}
+          sector={false}
+          empty={
+            market === 'ALL'
+              ? '이 산업군에는 종목이 없습니다.'
+              : `이 산업군에는 ${marketName(market)} 종목이 없습니다. 시장을 전체로 바꿔 보세요.`
+          }
+        />
+      ) : stocks.isError ? (
+        <LoadError onRetry={stocks.refetch} />
+      ) : (
+        <Loading />
+      )}
+    </>
+  )
+}
+
+function Facts({ sector: s }: { sector: SectorDetail }) {
+  const percent = (part: number) => `${((part / s.stockCount) * 100).toFixed(0)}%`
+  return (
+    <dl className="facts">
+      <Fact name="등락률">
+        <Rate value={s.changeRate} />
+      </Fact>
+      <Fact name="그룹 RS">{s.rs ?? '-'}</Fact>
+      <Fact name="순위">
+        {s.rank === null ? '-' : `${s.rank}위`}
+        {s.rank !== null ? (
+          <small>
+            {s.rankedCount}개 중, 1개월 전보다 <RankChange value={s.rankChange} />
+          </small>
+        ) : (
+          s.stockCount < 3 && <small>3종목 미만</small>
+        )}
+      </Fact>
+      <Fact name="신고가 비율">
+        {percent(s.newHighCount)}
+        <small>{s.newHighCount}종목</small>
+      </Fact>
+      <Fact name="거래량 배율">
+        {s.volumeRatio === null ? (
+          '-'
+        ) : (
+          <>
+            {s.volumeRatio.toFixed(1)}배<small>중앙값</small>
+          </>
+        )}
+      </Fact>
+      <Fact name="50일선 위 종목">
+        {percent(s.aboveMa50Count)}
+        <small>{s.aboveMa50Count}종목</small>
+      </Fact>
+    </dl>
+  )
+}
+
+const Fact = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div>
+    <dt>{name}</dt>
+    <dd>{children}</dd>
+  </div>
+)
