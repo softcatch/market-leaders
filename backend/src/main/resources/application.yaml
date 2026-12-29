@@ -18,3 +18,8 @@ management:
   endpoint:
     health:
       show-details: never
+
+market-leaders:
+  quality:
+    # 하루에 이 수 이상의 종목이 목록에서 빠지면 공개하지 않고 보류한다.
+    missing-stock-limit: 10

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.collector.infra.BatchRunMapper">
+
+    <select id="findLatestPublished" resultType="java.time.LocalDate">
+        SELECT max(trade_date) FROM batch_run WHERE status = 'COMPLETED'
+    </select>
+
+    <select id="findHeld" resultType="java.time.LocalDate">
+        SELECT min(trade_date) FROM batch_run
+        WHERE status = 'HELD'
+          AND trade_date > coalesce((SELECT max(trade_date) FROM batch_run WHERE status = 'COMPLETED'), '-infinity')
+    </select>
+
+    <!-- now()는 트랜잭션을 시작한 시각이라 검사가 끝나기 전이다. -->
+    <insert id="finish">
+        INSERT INTO batch_run (trade_date, status, finished_at)
+        VALUES (#{date}, CASE WHEN #{published} THEN 'COMPLETED' ELSE 'HELD' END, clock_timestamp())
+    </insert>
+</mapper>

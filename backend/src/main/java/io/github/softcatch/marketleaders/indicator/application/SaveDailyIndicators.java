@@ -35,8 +35,15 @@ public class SaveDailyIndicators {
     }
 
     public void run(LocalDate date) {
-        collectedDate.run(date, tradingDays -> calculate(date, tradingDays),
-                indicators -> store.replace(date, indicators));
+        run(date, () -> { });
+    }
+
+    /** @param afterSave 지표를 저장한 트랜잭션 안에서 이어서 부른다. 예외를 던지면 지표도 되돌려진다 */
+    public void run(LocalDate date, Runnable afterSave) {
+        collectedDate.run(date, tradingDays -> calculate(date, tradingDays), indicators -> {
+            store.replace(date, indicators);
+            afterSave.run();
+        });
     }
 
     private List<StockIndicator> calculate(LocalDate date, List<LocalDate> tradingDays) {

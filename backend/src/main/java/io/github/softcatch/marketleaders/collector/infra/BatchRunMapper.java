@@ -1,0 +1,8 @@
+package io.github.softcatch.marketleaders.collector.infra;
+
+import io.github.softcatch.marketleaders.collector.domain.BatchRunStore;
+import org.apache.ibatis.annotations.Mapper;
+
+@Mapper
+interface BatchRunMapper extends BatchRunStore {
+}

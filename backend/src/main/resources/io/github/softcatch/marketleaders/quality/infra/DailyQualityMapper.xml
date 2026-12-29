@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.quality.infra.DailyQualityMapper">
+
+    <!-- GROUP BY가 없는 집계라 걸린 종목이 없어도 검사마다 한 행이 나온다.
+         거래가 없던 날은 시가, 고가, 저가가 NULL이라 비교 결과도 NULL이고 모순으로 세지 않는다. -->
+    <insert id="check">
+        WITH quote AS (
+            SELECT stock_code,
+                   NOT (open_price BETWEEN low_price AND high_price
+                        AND close_price BETWEEN low_price AND high_price) AS inconsistent,
+                   market_cap &lt;> close_price * listed_shares AS wrong_cap,
+                   base_price IS NOT NULL AS adjusted
+            FROM daily_price LEFT JOIN price_adjustment USING (stock_code, trade_date)
+            WHERE trade_date = #{date}
+        ), missing AS (
+            SELECT stock_code, stock_code IN (SELECT stock_code FROM quote) AS has_quote
+            FROM stock_type_history WHERE valid_from = #{date} AND stock_type = 'UNKNOWN'
+        ), listed_before AS (
+            SELECT DISTINCT ON (stock_code) stock_type
+            FROM stock_type_history WHERE valid_from &lt; #{date}
+            ORDER BY stock_code, valid_from DESC
+        ), result (check_name, checked_count, failed_count, passed, failed) AS (
+            SELECT 'MISSING_STOCK', (SELECT count(*) FROM listed_before WHERE stock_type &lt;> 'UNKNOWN'), count(*),
+                   count(*) &lt; #{missingStockLimit} AND count(*) FILTER (WHERE has_quote) = 0,
+                   to_jsonb((array_agg(jsonb_build_object('stockCode', stock_code, 'hasQuote', has_quote)
+                                       ORDER BY has_quote DESC, stock_code))[1:20])
+            FROM missing
+            UNION ALL
+            SELECT 'INCONSISTENT_PRICE', count(*), count(*) FILTER (WHERE inconsistent),
+                   count(*) FILTER (WHERE inconsistent) = 0,
+                   to_jsonb((array_agg(stock_code ORDER BY stock_code) FILTER (WHERE inconsistent))[1:20])
+            FROM quote
+            UNION ALL
+            SELECT 'MARKET_CAP', count(*), count(*) FILTER (WHERE wrong_cap), true,
+                   to_jsonb((array_agg(stock_code ORDER BY stock_code) FILTER (WHERE wrong_cap))[1:20])
+            FROM quote
+            UNION ALL
+            SELECT 'PRICE_ADJUSTMENT', count(*), count(*) FILTER (WHERE adjusted), true,
+                   to_jsonb((array_agg(stock_code ORDER BY stock_code) FILTER (WHERE adjusted))[1:20])
+            FROM quote
+        )
+        INSERT INTO data_quality_check (trade_date, check_name, checked_count, failed_count, passed, failed_samples)
+        SELECT #{date}, check_name, checked_count, failed_count, passed, coalesce(failed, '[]') FROM result
+    </insert>
+
+    <select id="isPassed" resultType="boolean">
+        SELECT bool_and(passed) FROM data_quality_check WHERE trade_date = #{date}
+    </select>
+</mapper>
