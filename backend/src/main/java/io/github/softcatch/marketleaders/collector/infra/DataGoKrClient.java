@@ -188,7 +188,7 @@ class DataGoKrClient implements MarketDataClient {
             Function<List<JsonNode>, List<T>> toDomain) {
         String label = name + " " + from + (from.equals(to) ? "" : "~" + to);
         if (serviceKey == null || serviceKey.isBlank()) {
-            throw new MarketDataUnavailableException(label + ": 인증키가 없다. 환경 변수 DATA_GO_KR_KEY를 넣는다");
+            throw unavailable(label + ": 인증키가 없다. 환경 변수 DATA_GO_KR_KEY를 넣는다");
         }
         String body = request(label, URI.create(baseUrl + "/1160100/" + path + "?serviceKey=" + encode(serviceKey)
                 + "&resultType=json&numOfRows=" + ROWS + "&pageNo=1&" + query));
@@ -212,7 +212,7 @@ class DataGoKrClient implements MarketDataClient {
         try {
             for (int attempt = 1; ; attempt++) {
                 if (requests >= maxRequests) {
-                    throw new MarketDataUnavailableException(label + ": 요청 상한 " + maxRequests + "번에 닿아 멈춘다");
+                    throw unavailable(label + ": 요청 상한 " + maxRequests + "번에 닿아 멈춘다");
                 }
                 waitForTurn();
                 requests++;
@@ -244,15 +244,21 @@ class DataGoKrClient implements MarketDataClient {
                     future.cancel(true); // 시간 초과나 중단이면 연결을 끊는다. 끝난 요청에는 영향이 없다.
                 }
                 if (!temporary || attempt == MAX_ATTEMPTS) {
-                    throw new MarketDataUnavailableException(label + ": " + failure + " (요청 " + attempt + "번)");
+                    throw unavailable(label + ": " + failure + " (요청 " + attempt + "번)");
                 }
                 log.warn("{}: {}. 다시 시도한다 ({}/{})", label, failure, attempt, MAX_ATTEMPTS - 1);
                 Thread.sleep(initialBackoff.multipliedBy(1L << (attempt - 1)));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new MarketDataUnavailableException(label + ": 수집이 중단됐다");
+            throw unavailable(label + ": 수집이 중단됐다");
         }
+    }
+
+    /** 배치는 예외 메시지를 남기지 않으므로 원인을 여기서 남긴다. reason에는 서버가 보낸 글자나 주소를 넣지 않는다. */
+    private static MarketDataUnavailableException unavailable(String reason) {
+        log.error("자료를 받지 못해 멈춘다. {}", reason);
+        return new MarketDataUnavailableException(reason);
     }
 
     private void waitForTurn() throws InterruptedException {

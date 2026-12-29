@@ -39,8 +39,6 @@ public class RunDailyBatch {
     private static final int LAST_HOUR = 16;
     /** 1초마다 다시 시도하므로 약 5분이다. */
     private static final int LOCK_RETRIES = 300;
-    /** 슬랙이 권하는 4,000자를 넘지 않게 날짜별로 적는 최대 날짜 수. */
-    private static final int MAX_DATE_LINES = 20;
     private static final String TITLE = "[매일 배치] ";
     private static final String COLLECT = "수집";
     private static final String PUBLISH = "계산과 공개";
@@ -104,7 +102,14 @@ public class RunDailyBatch {
         String stage = COLLECT;
         LocalDate before = null;
         try {
-            retryWhileLocked(() -> failAbandoned(scheduledAt));
+            try {
+                retryWhileLocked(() -> failAbandoned(scheduledAt));
+            } catch (CollectionAlreadyRunningException e) {
+                if (runs.findHeld() == null) {
+                    throw e;
+                }
+                // 보류 중이면 수집과 계산을 하지 않아 잠금 없이 보류만 알린다. 꺼진 실행은 다음 실행이 정리한다.
+            }
             before = runs.findLatestPublished(); // 잠금을 기다리는 동안 다른 실행이 공개한 날짜는 이번 결과가 아니다.
             if (runs.findHeld() == null) {
                 retryWhileLocked(() -> collect.run(firstDate(today), today));
@@ -115,7 +120,7 @@ public class RunDailyBatch {
             if (!checks.isEmpty()) {
                 return new Outcome(null, TITLE + describe(checks));
             }
-            return new Outcome(null, last && !isDone(today) ? TITLE + "4시 실행까지 새로 공개한 날짜가 없습니다. 직전 평일("
+            return new Outcome(null, last && !isDone(today) ? TITLE + "4시 실행에서 새로 공개한 날짜가 없습니다. 직전 평일("
                     + previousWeekday(today) + ")이 휴장일이거나 자료가 아직 올라오지 않았을 수 있습니다." : null);
         } catch (RuntimeException e) {
             LocalDate date = today;
@@ -198,15 +203,8 @@ public class RunDailyBatch {
                 text.append(" ~ ").append(published.lastKey()).append(" (").append(published.size()).append("일)");
             }
             text.append(", 정확성 검사 통과");
-            List<LocalDate> dates = List.copyOf(published.keySet());
-            int omitted = Math.max(0, dates.size() - MAX_DATE_LINES);
-            if (omitted > 0) {
-                LocalDate firstLine = dates.get(omitted);
-                text.append("\n- 앞선 ").append(omitted).append("일 합계: ").append(counts(checks.stream()
-                        .filter(check -> check.published() && check.tradeDate().isBefore(firstLine)).toList()));
-            }
-            dates.subList(omitted, dates.size()).forEach(date ->
-                    text.append("\n- ").append(date).append(": ").append(counts(published.get(date))));
+            published.forEach((date, results) ->
+                    text.append("\n- ").append(date).append(": ").append(counts(results)));
         }
         checks.stream().filter(check -> !check.published() && !check.passed())
                 .collect(groupingBy(QualityCheck::tradeDate, TreeMap::new, toList()))
