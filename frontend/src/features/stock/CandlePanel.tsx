@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { candlesQuery } from '../../shared/api/queries.ts'
-import type { Candle } from '../../shared/api/types.ts'
+import type { ApiResult } from '../../shared/api/client.ts'
+import { candlesQuery, stockQuery } from '../../shared/api/queries.ts'
+import type { Candle, Candles } from '../../shared/api/types.ts'
 import { StockChart } from '../../shared/chart/StockChart.tsx'
 import { showToast } from '../../shared/toast.ts'
 import { dayBefore, firstDay, type Interval, monthsBefore, WARMUP } from './candleRange.ts'
@@ -21,10 +22,17 @@ const DEFAULT_PERIOD = { day: 6, week: 12, month: 60, year: 0 }
 const unlessOldest = (candles: Candle[], from: string | undefined) =>
   from && candles.filter(({ date }) => date < from).length >= WARMUP ? from : undefined
 
-type Props = { code: string; asOf: string; interval: Interval; recent: Candle[] }
+type Props = {
+  code: string
+  asOf: string
+  interval: Interval
+  recent: Candle[]
+  // 화면과 기준일이 다른 봉이 오면 실패한다
+  load: (query: ReturnType<typeof candlesQuery>) => Promise<ApiResult<Candles>>
+}
 
 // 종목, 봉, 기준일이 바뀌면 key로 새로 만들어 이어 받은 구간이 섞이지 않게 한다
-export function CandlePanel({ code, asOf, interval, recent }: Props) {
+export function CandlePanel({ code, asOf, interval, recent, load }: Props) {
   const client = useQueryClient()
   const recentFrom = firstDay(interval, asOf)
   // from은 지금까지 받은 구간의 첫날. 가장 오래된 봉까지 받았으면 없다
@@ -62,7 +70,7 @@ export function CandlePanel({ code, asOf, interval, recent }: Props) {
         const months = isLonger(wanted.current, from) ? wanted.current : null
         const start: string | undefined =
           months === null ? monthsBefore(from, 12) : months === 0 ? undefined : monthsBefore(asOf, months)
-        const { data } = await client.fetchQuery(
+        const { data } = await load(
           candlesQuery(code, { interval, from: start, to: dayBefore(from), warmup: WARMUP }),
         )
         if (!mounted.current) return
@@ -73,7 +81,9 @@ export function CandlePanel({ code, asOf, interval, recent }: Props) {
       } while (from && isLonger(wanted.current, from))
       if (wanted.current !== null) setView(({ ...now }) => now)
     } catch {
-      if (mounted.current) showToast('데이터를 불러오지 못했습니다.')
+      // 기준일이 바뀌었으면 곧 새 차트로 바뀌므로 알리지 않는다
+      const isCurrent = client.getQueryData(stockQuery(code).queryKey)?.asOf === asOf
+      if (mounted.current && isCurrent) showToast('데이터를 불러오지 못했습니다.')
     } finally {
       loading.current = false
       wanted.current = null

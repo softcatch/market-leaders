@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { ApiError } from '../../shared/api/client.ts'
-import { stockQuery } from '../../shared/api/queries.ts'
+import { type candlesQuery, stockQuery } from '../../shared/api/queries.ts'
 import type { StockDetail } from '../../shared/api/types.ts'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { count, won } from '../../shared/format.ts'
@@ -41,10 +41,24 @@ function Detail({ code }: { code: string }) {
   return error ? <LoadError onRetry={refetch} /> : <Loading />
 }
 
+// 기준일이 다르면 수정주가의 기준도 다르므로, 화면의 기준일과 다른 봉은 받지 않은 것으로 한다.
+// 새 기준일이 공개된 것이면 요약값을 다시 받는다. 화면의 기준일이 바뀌면 캐시 키가 달라져 봉도 새로 받는다
+const candlesAt = (code: string, asOf: string, { queryKey, queryFn }: ReturnType<typeof candlesQuery>) =>
+  queryOptions({
+    queryKey: [...queryKey, asOf],
+    queryFn: async (context) => {
+      const result = await queryFn!(context)
+      if (result.asOf === asOf) return result
+      if (result.asOf > asOf) await context.client.fetchQuery(stockQuery(code))
+      throw new Error('봉의 기준일이 화면과 다릅니다.')
+    },
+  })
+
 function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
   const withDate = useDateLink()
   const [interval, setInterval] = useState<Interval>('day')
-  const { data, error, refetch } = useQuery(firstCandles(s.code, interval, asOf))
+  const client = useQueryClient()
+  const { data, error, refetch } = useQuery(candlesAt(s.code, asOf, firstCandles(s.code, interval, asOf)))
   if (isUnavailable(error)) return <StockUnavailable />
 
   const [, month, day] = asOf.split('-').map(Number)
@@ -95,7 +109,14 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
         ))}
       </div>
       {data ? (
-        <CandlePanel key={`${interval} ${asOf}`} code={s.code} asOf={asOf} interval={interval} recent={data.data.candles} />
+        <CandlePanel
+          key={`${interval} ${asOf}`}
+          code={s.code}
+          asOf={asOf}
+          interval={interval}
+          recent={data.data.candles}
+          load={(query) => client.fetchQuery(candlesAt(s.code, asOf, query))}
+        />
       ) : (
         <div className="box">{error ? <LoadError onRetry={refetch} /> : <Loading />}</div>
       )}
