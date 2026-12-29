@@ -47,9 +47,9 @@ class RebuildSectorsTest {
             000080,,
             """;
 
-    /** 분류를 바꾼 표. 000030의 산업군, 바이오의 대분류, 000070의 산업군 이름이 다르다. */
+    /** 분류를 바꾼 표. 000030의 산업군, 바이오의 대분류, 000070의 산업군 이름이 다르고 서비스 대상인 000080이 없다. */
     private static final String CHANGED_CSV = CSV.replace("000030,전기,반도체", "000030,헬스,바이오")
-            .replace("의약", "헬스").replace("게임", "오락");
+            .replace("의약", "헬스").replace("게임", "오락").replace("000080,,\n", "");
 
     /** 산업군, 시장 범위, 지수, 종목 수, RS, 순위, 대표 종목, 신고가 수, 거래량 배율, 50일선 위 종목 수. */
     private static final List<String> DAY_252 = List.of(
@@ -206,7 +206,7 @@ class RebuildSectorsTest {
         sectors.run(CHANGED_CSV, LIMIT);
         assertThat(jdbc.queryForObject(ids, String.class)).isEqualTo(kept);
         assertThat(classification()).containsExactly("000010 전기 반도체", "000020 전기 반도체", "000030 헬스 바이오",
-                "000040 헬스 바이오", "000050 헬스 바이오", "000060 헬스 바이오", "000070 서비스 오락", "000080 - -");
+                "000040 헬스 바이오", "000050 헬스 바이오", "000060 헬스 바이오", "000070 서비스 오락");
         assertThat(rows(LAST)).hasSize(9).contains("바이오 ALL 110.25 3 99 1 000050 0 1 0")
                 .noneMatch(row -> row.startsWith("게임"));
     }
@@ -271,11 +271,14 @@ class RebuildSectorsTest {
             "000040,의약,바이오 | 000040,의약,반도체 | 반도체", // 같은 산업군이 두 대분류에 있다.
             "종목코드,대분류,산업군 | 종목코드,산업군,대분류 | 종목코드",
             "000050,의약,바이오 | 000050,의약,바이오,1000 | 000050"})
-    void 분류표가_잘못됐으면_계산하지_않고_잘못된_곳을_알린다(String line, String wrong, String reported) {
+    void 분류표가_잘못됐으면_잘못된_곳을_알리고_이전_결과가_남는다(String line, String wrong, String reported) {
+        sectors.run(CSV, LIMIT);
+        List<String> before = snapshot();
+
         assertThatThrownBy(() -> sectors.run(CSV.replace(line, wrong), LIMIT))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(reported);
 
-        assertThat(snapshot()).isEmpty();
+        assertThat(snapshot()).isEqualTo(before);
     }
 
     @Test
