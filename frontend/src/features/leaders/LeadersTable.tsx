@@ -7,34 +7,31 @@ import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { StarButton } from '../../shared/StarButton.tsx'
 import { StockMark } from '../../shared/StockMark.tsx'
 
-type SortKey = 'name' | 'sector' | 'closePrice' | 'changeRate' | 'rs' | 'highGapPct' | 'volumeRatio'
+type SortKey = 'name' | 'closePrice' | 'changeRate' | 'rs' | 'highGapPct' | 'volumeRatio'
 export type LeaderSort = { key: SortKey; dir: 'asc' | 'desc' }
 
 const COLUMNS: [SortKey, string, string?][] = [
   ['name', '종목', 'l'],
-  ['sector', '산업군', 'l c-sec'],
   ['closePrice', '현재가', 'c-px'],
   ['changeRate', '등락률'],
   ['rs', 'RS'],
   ['highGapPct', '신고가까지', 'c-gap'],
   ['volumeRatio', '거래량 배율', 'c-vol'],
 ]
-const firstDir = (key: SortKey) => (['name', 'sector', 'highGapPct'].includes(key) ? 'asc' : 'desc')
-
-const valueOf = (stock: LeaderStock, key: SortKey) => (key === 'sector' ? (stock.sector?.name ?? null) : stock[key])
+const firstDir = (key: SortKey) => (['name', 'highGapPct'].includes(key) ? 'asc' : 'desc')
 
 // 값이 없으면 방향과 관계없이 맨 뒤다. RS까지 같으면 서버가 준 순서(시가총액, 종목코드)가 남는다
 const sorted = (stocks: LeaderStock[], { key, dir }: LeaderSort) =>
   stocks.toSorted((x, y) => {
-    const a = valueOf(x, key)
-    const b = valueOf(y, key)
+    const a = x[key]
+    const b = y[key]
     if (a === null || b === null) return Number(a === null) - Number(b === null) || y.rs - x.rs
     const order = typeof a === 'string' ? a.localeCompare(String(b), 'ko') : a - Number(b)
     return (dir === 'asc' ? order : -order) || y.rs - x.rs
   })
 
 // 52주 최저가와 최고가 사이에서 종가의 위치(%). 점이 왼쪽 끝을 벗어나지 않게 6부터 둔다
-function position({ closePrice, highGapPct, low52w }: LeaderStock) {
+function position({ closePrice, highGapPct }: LeaderStock, low52w: number) {
   const high = closePrice / (1 - highGapPct / 100)
   return high > low52w ? Math.max(6, ((closePrice - low52w) / (high - low52w)) * 100) : 100
 }
@@ -90,27 +87,17 @@ export function LeadersTable({ stocks, near, sort, onSort }: Props) {
                       <Link to={withDate(`/stocks/${s.code}`)}>{s.name}</Link>
                     )}{' '}
                     <MarketBadge market={s.market} /> <Delisted isDelisted={s.isDelisted} />
-                    <span className="sub">{s.sector?.name}</span>
                   </div>
                 </div>
-              </td>
-              <td className="l c-sec">
-                {s.sector && !s.isDelisted ? (
-                  <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
-                    {s.sector.name}
-                  </Link>
-                ) : (
-                  (s.sector?.name ?? '-')
-                )}
               </td>
               <td className="c-px">{count(s.closePrice)}</td>
               <td className={change[0] === '+' ? 'up' : change[0] === '−' ? 'down' : 'dim'}>{change}</td>
               <td className="rs">{s.rs}</td>
               <td className="c-gap">
                 <div className="rail">
-                  {near && (
+                  {near && s.low52w !== null && (
                     <span className="track" title="왼쪽 끝은 52주 최저가, 오른쪽 끝은 최고가">
-                      <i style={{ left: `${position(s)}%` }} />
+                      <i style={{ left: `${position(s, s.low52w)}%` }} />
                     </span>
                   )}
                   <b>{gap}</b>

@@ -16,7 +16,6 @@ export function Layout() {
           <nav className="nav" aria-label="주요 메뉴">
             <NavLink to={withDate('/')}>주도주</NavLink>
             <NavLink to={withDate('/stocks')}>종목</NavLink>
-            <NavLink to={withDate('/sectors')}>산업군</NavLink>
             <NavLink to={withDate('/watchlist')}>관심</NavLink>
           </nav>
           <StockSearch key={pathname} />
