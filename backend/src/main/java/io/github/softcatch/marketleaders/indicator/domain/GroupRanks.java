@@ -10,7 +10,7 @@ public final class GroupRanks {
     private GroupRanks() {
     }
 
-    /** 높은 점수가 1위다. 동점은 같은 순위이고 다음 순위는 건너뛴다(1, 1, 3). */
+    /** 높은 점수가 1위다. 동점은 같은 순위이고 다음 순위는 건너뛴다(1, 2, 2, 4). */
     public static <K> Map<K, Integer> of(Map<K, BigDecimal> scores) {
         Map<K, Integer> ranks = new HashMap<>();
         // 그룹 수의 제곱만큼 비교한다. 그룹이 수천 개로 늘면 정렬로 바꾼다.
