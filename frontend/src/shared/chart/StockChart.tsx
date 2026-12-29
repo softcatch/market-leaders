@@ -162,6 +162,11 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
     const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
     const perPixel = sum(ratios) / sum(panes.map((pane) => pane.getHeight()))
     const both = ratios[k] + ratios[k + 1]
+    // 창이 낮아져 두 영역의 최소 높이를 함께 지킬 수 없으면 끌기 전 비율로 되돌린다
+    if (both < (MIN_HEIGHTS[k] + MIN_HEIGHTS[k + 1]) * perPixel) {
+      panes.forEach((pane, i) => pane.setStretchFactor(size[psy ? 3 : 2][i]))
+      return
+    }
     const upper = Math.max(MIN_HEIGHTS[k] * perPixel, Math.min(both - MIN_HEIGHTS[k + 1] * perPixel, ratios[k]))
     if (upper !== ratios[k]) {
       panes[k].setStretchFactor(upper)
