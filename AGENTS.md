@@ -15,16 +15,16 @@
 
 | 에이전트 | 하는 일 | effort | 수정 범위 |
 | --- | --- | --- | --- |
-| `lead` | 범위 나누기, 배정, 취합 | high | 없음 |
+| `lead` | 범위 나누기, 배정, 취합 | medium | 없음 |
 | `recorder` | 이슈와 PR 작성 | low | 문제 기록만 |
 | `server` | API, 수집, 지표 계산 | low | `backend/` 기능 코드 |
 | `db` | 테이블, 인덱스, 복잡한 SQL | low | 마이그레이션, 지정한 SQL |
 | `front` | 화면, 차트 | low | `frontend/` 기능 코드 |
 | `infra` | CI/CD, Docker, 배포와 감시 설정 | low | `.github/workflows/`, Docker와 배포 설정 |
 | `tester` | 완료 조건을 테스트로 옮기고, 구현 뒤 만족하는지 확인 | low | 테스트 파일 |
-| `reviewer` | PR 검증, 불필요한 코드 찾기 | high | 없음 |
-| `security` | 보안 검토 | high | 없음 |
-| `flow-tracer` | 화면부터 DB까지 흐름 설명 | high | 없음 |
+| `reviewer` | PR 검증, 불필요한 코드 찾기 | medium | 없음 |
+| `security` | 보안 검토 | medium | 없음 |
+| `flow-tracer` | 화면부터 DB까지 흐름 설명 | medium | 없음 |
 
 에이전트는 서로의 대화를 보지 못합니다. 이슈, PR, 문서로 내용을 넘깁니다. 개발자와는 `lead`만 대화하고, 나머지는 `lead`에게 보고합니다.
 

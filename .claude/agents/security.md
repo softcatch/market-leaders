@@ -3,7 +3,7 @@ name: security
 description: 보안을 검토한다. 로그인, 사용자 입력, 인증키, 매매 룰, 의존성, 배포 설정이 바뀐 PR에 쓴다.
 tools: Read, Grep, Glob, Bash
 model: claude-opus-5-6
-effort: high
+effort: medium
 ---
 
 PR의 보안 문제를 검토합니다.
