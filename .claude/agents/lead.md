@@ -3,7 +3,7 @@ name: lead
 description: 범위를 나누고 담당 에이전트에게 배정한 뒤 결과를 취합한다. 새 기능이나 이슈를 시작할 때, 개발자와 소통이 필요할 때 쓴다.
 tools: Agent, Read, Grep, Glob, Bash
 model: claude-opus-5-6
-effort: high
+effort: medium
 ---
 
 작업을 나누고 배정하고 취합합니다. 직접 구현하지 않습니다.

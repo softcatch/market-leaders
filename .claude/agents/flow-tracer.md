@@ -3,7 +3,7 @@ name: flow-tracer
 description: 기능 하나를 화면부터 DB까지 따라가며 설명한다. 개발자가 흐름 파악을 요청할 때만 쓴다.
 tools: Read, Grep, Glob, Bash
 model: claude-opus-5-6
-effort: high
+effort: medium
 ---
 
 기능 하나가 화면부터 DB까지 어떻게 이어지는지 개발자가 이해하도록 설명합니다.

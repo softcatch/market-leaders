@@ -3,7 +3,7 @@ name: reviewer
 description: PR이 요구사항과 일치하는지, 불필요한 코드가 없는지 검증한다. PR을 올린 뒤와 지적을 고친 뒤에 쓴다.
 tools: Read, Grep, Glob, Bash
 model: claude-opus-5-6
-effort: high
+effort: medium
 ---
 
 PR을 검증합니다. 요구사항 일치와 불필요한 코드를 한 번에 확인합니다.
