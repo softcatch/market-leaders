@@ -1,5 +1,6 @@
 package io.github.softcatch.marketleaders.stock.api;
 
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import io.github.softcatch.marketleaders.common.ApiException;
 import io.github.softcatch.marketleaders.common.ApiResponse;
 import io.github.softcatch.marketleaders.common.ErrorCode;
@@ -10,7 +11,6 @@ import io.github.softcatch.marketleaders.stock.domain.ListedStockQuote;
 import io.github.softcatch.marketleaders.stock.domain.StockListCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockSort;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -47,12 +47,12 @@ class StockListController {
                 : StockSort.of(sort).orElseThrow(StockListController::invalid);
         StockListCondition condition = new StockListCondition(
                 RequestValues.market(market),
-                minRs == null ? null : number(minRs, 1, 99),
-                newHigh != null && oneOf(newHigh, "true", "false"),
+                minRs == null ? null : RequestValues.integer(minRs, 1, 99),
+                newHigh != null && RequestValues.oneOf(newHigh, "true", "false"),
                 codes == null ? null : codes(codes),
                 stockSort,
-                dir == null ? stockSort.ascendingByDefault() : oneOf(dir, "asc", "desc"),
-                page == null || codes != null ? 1 : number(page, 1, Integer.MAX_VALUE));
+                dir == null ? stockSort.ascendingByDefault() : RequestValues.oneOf(dir, "asc", "desc"),
+                page == null || codes != null ? 1 : RequestValues.integer(page, 1, Integer.MAX_VALUE));
         StockList found = stockList.find(date, condition);
         List<StockItem> items = found.stocks().stream()
                 .map(stock -> StockItem.of(stock, found.delistedCodes().contains(stock.code()))).toList();
@@ -68,26 +68,6 @@ class StockListController {
         return codes;
     }
 
-    private static int number(String value, int min, int max) {
-        try {
-            int number = Integer.parseInt(value);
-            if (number >= min && number <= max) {
-                return number;
-            }
-        } catch (NumberFormatException e) {
-            // 범위를 벗어난 값과 똑같이 답한다.
-        }
-        throw invalid();
-    }
-
-    /** yes면 true, no면 false이고 둘 다 아니면 거절한다. */
-    private static boolean oneOf(String value, String yes, String no) {
-        if (!value.equals(yes) && !value.equals(no)) {
-            throw invalid();
-        }
-        return value.equals(yes);
-    }
-
     private static ApiException invalid() {
         return new ApiException(ErrorCode.COMMON_001);
     }
@@ -95,19 +75,12 @@ class StockListController {
     record Stocks(int totalCount, int totalPages, List<StockItem> stocks) {
     }
 
-    /** sector는 산업군을 연결하기 전까지 항상 null이다. */
-    record StockItem(String code, String name, String market, Object sector, BigDecimal closePrice,
-            BigDecimal changeRate, Integer rs, boolean isDelisted, BigDecimal volumeRatio, long volume,
-            long tradingValue, BigDecimal marketCap, Boolean isNewHigh) {
+    record StockItem(@JsonUnwrapped StockFields fields, long volume, long tradingValue, BigDecimal marketCap,
+            Boolean isNewHigh) {
 
         static StockItem of(ListedStockQuote stock, boolean isDelisted) {
-            return new StockItem(stock.code(), stock.name(), stock.market(), null, stock.closePrice(),
-                    round(stock.changeRate()), stock.rs(), isDelisted, round(stock.volumeRatio()), stock.volume(),
-                    stock.tradingValue(), stock.marketCap(), stock.isNewHigh());
-        }
-
-        private static BigDecimal round(BigDecimal value) {
-            return value == null ? null : value.setScale(2, RoundingMode.HALF_UP);
+            return new StockItem(StockFields.of(stock, isDelisted), stock.volume(), stock.tradingValue(),
+                    stock.marketCap(), stock.isNewHigh());
         }
     }
 }
