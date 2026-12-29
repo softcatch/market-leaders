@@ -9,10 +9,11 @@ import { StockDetailPage } from './StockDetailPage.tsx'
 
 // jsdom은 차트를 그리지 못하므로 화면이 차트에 넘긴 값만 본다
 type ChartProps = { candles: Candle[]; from?: string; onReachStart: () => void }
-const chart = vi.hoisted(() => ({ props: undefined as unknown }))
+const chart = vi.hoisted(() => ({ props: undefined as unknown, history: [] as unknown[] }))
 vi.mock('../../shared/chart/StockChart.tsx', () => ({
   StockChart: (props: unknown) => {
     chart.props = props
+    chart.history.push(props)
     return <div data-testid="chart" />
   },
 }))
@@ -25,6 +26,7 @@ const chartProps = () => {
 const AS_OF = '2026-12-24'
 let requests: URL[] = []
 let failing: (url: URL) => boolean
+let respond: typeof mockResponse
 // 참이면 release를 부를 때까지 답하지 않는다. 취소도 무시한다
 let holding: boolean
 let held: (() => void)[] = []
@@ -35,12 +37,14 @@ beforeEach(() => {
   holding = false
   held = []
   chart.props = undefined
+  chart.history = []
+  respond = mockResponse
   vi.stubGlobal('fetch', async (input: unknown) => {
     const url = new URL(String(input), 'http://localhost')
     requests.push(url)
     const { status, body } = failing(url)
       ? { status: 500, body: { success: false, error: { code: 'TEST-500', message: '지어낸 오류' } } }
-      : mockResponse(url)
+      : respond(url)
     if (holding) await new Promise<void>((resolve) => held.push(resolve))
     return Response.json(body, { status })
   })
@@ -138,6 +142,7 @@ test('끝에 가까워지면 이전 1년을 한 번만 받아 겹치지 않게 �
     onReachStart()
   })
   await reachStart()
+  await click('5년')
   const both = [FIRST, 'day 2024-12-24~2025-12-23']
   expect(ranges()).toEqual(both)
   expect(candleRequests()[1].searchParams.get('warmup')).toBe('120')
@@ -207,6 +212,46 @@ test.each([
     expect(chartProps().candles).toEqual(candlesOf(code, query))
   },
 )
+
+// 다음 날 5대 1 액면분할이 반영되어 모든 가격이 5분의 1이 된 응답
+const NEXT = '2026-12-25'
+const afterSplit: typeof mockResponse = (url) => {
+  const { status, body } = mockResponse(url)
+  const to = url.searchParams.get('to') ?? NEXT
+  const split = (key: string, value: unknown) => {
+    if (key === 'asOf') return NEXT
+    if (key === 'candles' && to >= NEXT) {
+      const candles = value as Candle[]
+      return [...candles, { ...candles.at(-1)!, date: NEXT, highDate: NEXT, lowDate: NEXT }]
+    }
+    return typeof value === 'number' && /price|52w/i.test(key) ? Math.round(value / 5) : value
+  }
+  return { status, body: JSON.parse(JSON.stringify(body), split) }
+}
+
+test('화면을 연 뒤 새 기준일이 공개되면 수정주가가 다른 봉을 섞지 않고, 요약값과 차트를 모두 새 기준일로 바꾼다', async () => {
+  await openChart('/stocks/T00001')
+  respond = afterSplit
+  await click('5년')
+
+  // 분할 전 종가는 모두 4만원대 이상, 분할 뒤 종가는 모두 1만원 안팎이다
+  const mixed = () =>
+    (chart.history as ChartProps[]).filter(
+      ({ candles }) => new Set(candles.map(({ closePrice }) => closePrice < 20_000)).size > 1,
+    ).length
+  expect.soft(mixed(), '두 기준일의 가격이 섞인 차트 수').toBe(0)
+  await waitFor(() => {
+    expect(main().textContent).toContain('12월 25일 종가')
+    expect(main().textContent).toContain('10,460원')
+    const { candles } = chartProps()
+    const { body } = afterSplit(new URL('/api/stocks/T00001/candles?interval=day', 'http://localhost'))
+    const all = (body as { data: { candles: Candle[] } }).data.candles
+    expect(candles.length).toBeGreaterThan(0)
+    expect(candles).toEqual(all.slice(-candles.length))
+  })
+  await settle()
+  expect(mixed(), '두 기준일의 가격이 섞인 차트 수').toBe(0)
+})
 
 test('합병이나 상장한 날이 1년 안이면 그날의 봉부터 그리고 더 앞을 요청하지 않는다. RS가 없으면 이유를 보여준다', async () => {
   await openChart('/stocks/T00200')
