@@ -60,6 +60,8 @@ let asOf: string | undefined
 // 참이면 answer를 부를 때까지 답하지 않는다. 취소도 무시한다
 let holding: boolean
 let held: { url: URL; answer: () => void }[] = []
+// 답했거나 곧 답할 요청 중 화면이 본문을 아직 다 읽지 않은 것. 답을 미룬 요청은 answer를 부를 때 들어온다
+let unread = new Set<URL>()
 
 beforeEach(() => {
   requests = []
@@ -68,14 +70,18 @@ beforeEach(() => {
   asOf = undefined
   holding = false
   held = []
+  unread = new Set()
   vi.stubGlobal('fetch', async (input: unknown) => {
     const url = new URL(String(input), 'http://localhost')
     requests.push(url)
+    if (!holding) unread.add(url)
     const failed = failing(url)
     const { status, body } = mockResponse(url) as { status: number; body: { data: never } }
     const answer = failed
       ? Response.json({ success: false, error: { code: 'TEST-500', message: '지어낸 오류' } }, { status: 500 })
       : Response.json(status === 200 ? { ...body, ...(asOf && { asOf }), data: patch(url, body.data) } : body, { status })
+    const read = answer.text.bind(answer)
+    answer.text = () => read().finally(() => unread.delete(url))
     if (holding) await new Promise<void>((resolve) => held.push({ url, answer: resolve }))
     return answer
   })
@@ -89,9 +95,22 @@ afterEach(() => {
   localStorage.clear()
 })
 
-const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
+// 정한 시간이 아니라, 답한 응답을 화면이 모두 읽고 그 결과로 새 요청도 보내지 않을 때까지 기다린다.
+// 늦은 응답도 처리가 끝난 뒤를 보게 된다. 읽은 결과는 setTimeout(0)을 거쳐 화면에 나오므로 조용한 차례를 두 번 본다
+const settle = async () => {
+  for (let quiet = 0; quiet < 2; ) {
+    const sent = requests.length
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve)))
+    quiet = unread.size === 0 && requests.length === sent ? quiet + 1 : 0
+  }
+}
 const answer = (wanted: (url: URL) => boolean = () => true) => {
-  held.filter(({ url }) => wanted(url)).forEach((request) => request.answer())
+  const answering = held.filter(({ url }) => wanted(url))
+  held = held.filter((request) => !answering.includes(request))
+  for (const request of answering) {
+    unread.add(request.url)
+    request.answer()
+  }
   return settle()
 }
 
