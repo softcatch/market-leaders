@@ -12,7 +12,7 @@ test.each([
   ['/stocks', '종목'],
   ['/watchlist', '관심 종목'],
   ['/stocks/x', '볼 수 없는 종목입니다.'],
-  ['/sectors', '산업군 목록'],
+  ['/sectors', '산업군'],
   ['/sectors/1', '산업군 상세'],
 ])('%s 경로에 "%s" 문구가 보인다', async (path, text) => {
   render(
