@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 모두 받은 날짜 하나를, 수집이 시세를 바꾸지 못하게 같은 잠금을 쥐고 계산해 저장한다. */
@@ -37,6 +38,10 @@ public class CalculateCollectedDate {
      * @param save 계산한 결과를 저장한다. 한 트랜잭션 안에서 부른다
      */
     public <T> void run(LocalDate date, Function<List<LocalDate>, T> calculate, Consumer<T> save) {
+        // 바깥 트랜잭션이 있으면 커밋 전에 잠금이 풀리고 MyBatis가 조회 결과를 계속 쥔다. NEVER도 세션을 묶어 쓰지 않는다.
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("트랜잭션 안에서 부를 수 없다");
+        }
         try (var held = lock.acquire()) {
             List<Dataset> missing = Stream.of(Dataset.STOCK_TYPE_HISTORY, Dataset.STOCK_QUOTE)
                     .filter(dataset -> !completed.findCompletedDates(dataset).contains(date)).toList();
