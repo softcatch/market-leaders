@@ -75,7 +75,7 @@ class StockListTest {
     }
 
     @Test
-    void 휴장일이면_바로_앞_거래일의_결과이고_공개하지_않은_날과_공개된_날이_없을_때는_DATE_002다() {
+    void 휴장일이면_바로_앞_거래일의_결과이고_공개하지_않은_거래일은_DATE_002다() {
         simple("000010", FRI, 90);
         simple("000020", MON, 80);
 
@@ -83,8 +83,13 @@ class StockListTest {
         assertThat(JsonPath.<String>read(saturday, "$.asOf")).isEqualTo("2025-03-07");
         assertThat(codes(saturday)).containsExactly("000010");
         assertFailure("DATE-002", "date=2025-03-11");
+    }
 
+    /** 한 테스트의 요청들은 같은 트랜잭션이라 MyBatis가 앞 요청의 공개 날짜를 다시 쓴다. 그래서 첫 요청 전에 지운다. */
+    @Test
+    void 공개된_날짜가_하나도_없으면_DATE_002다() {
         jdbc.update("DELETE FROM batch_run");
+
         assertFailure("DATE-002", "");
     }
 
@@ -185,7 +190,7 @@ class StockListTest {
 
     @ParameterizedTest
     @CsvSource({"minRs=1, 132", "minRs=80, 13", "minRs=81, 1", "minRs=99, ''", "newHigh=true, 32",
-            "newHigh=true&minRs=80, 3"})
+            "newHigh=false, 1324", "newHigh=true&minRs=80, 3"})
     void RS와_신고가로_거르고_개수도_거른_뒤의_수다(String query, String expected) {
         네_종목을_둔다();
 
@@ -199,7 +204,7 @@ class StockListTest {
     void codes는_100개까지_페이지를_나누지_않고_빈_값이면_0건이며_101개는_COMMON_001이다() {
         List<String> all = 종목_105개를_둔다();
 
-        String body = get("page=2&codes=" + String.join(",", all.subList(0, 100)));
+        String body = get("page=abc&codes=" + String.join(",", all.subList(0, 100)));
         assertThat(codes(body)).containsExactlyInAnyOrderElementsOf(all.subList(0, 100));
         assertCounts(body, 100, 1);
 
@@ -213,8 +218,8 @@ class StockListTest {
     /** 이름만 있고 값이 빈 요청은 생략이 아니다. */
     @ParameterizedTest
     @ValueSource(strings = {"market=NYSE", "sort=isin_code", "sort=", "sort=sector", "dir=up", "dir=", "sectorId=1",
-            "sectorId=", "page=0", "page=-1", "page=abc", "page=", "minRs=0", "minRs=100", "minRs=abc", "minRs=",
-            "newHigh=abc", "newHigh="})
+            "sectorId=", "page=0", "page=-1", "page=abc", "page=", "page=2147483648",
+            "minRs=0", "minRs=100", "minRs=abc", "minRs=", "newHigh=abc", "newHigh="})
     void 허용하지_않은_값과_빈_값은_COMMON_001이다(String query) {
         assertFailure("COMMON-001", query);
     }
