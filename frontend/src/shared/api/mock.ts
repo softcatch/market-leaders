@@ -211,20 +211,55 @@ function compare(a: string | number | null, b: string | number | null, dir: stri
   return dir === 'asc' ? order : -order
 }
 
+const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'
+const JONG = ' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ'
+const PAIR: Record<string, string> = {
+  ㄳ: 'ㄱㅅ', ㄵ: 'ㄴㅈ', ㄶ: 'ㄴㅎ', ㄺ: 'ㄹㄱ', ㄻ: 'ㄹㅁ', ㄼ: 'ㄹㅂ', ㄽ: 'ㄹㅅ', ㄾ: 'ㄹㅌ', ㄿ: 'ㄹㅍ', ㅀ: 'ㄹㅎ', ㅄ: 'ㅂㅅ',
+}
+const syllable = (index: number) => String.fromCharCode(0xac00 + index)
+const syllableIndex = (char: string) => (/^[가-힣]$/.test(char) ? char.charCodeAt(0) - 0xac00 : -1)
+const normalize = (value: string) => value.toLowerCase().replace(/\s/g, '')
+
+// 초성은 그 초성의 모든 글자와, 받침 없는 마지막 글자는 받침이 있는 글자와도 맞는다
+const searchPattern = (query: string) =>
+  [...query]
+    .flatMap((char) => [...(PAIR[char] ?? char)])
+    .map((char, i, chars) => {
+      const cho = CHO.indexOf(char)
+      if (cho >= 0) return `[${char}${syllable(cho * 588)}-${syllable(cho * 588 + 587)}]`
+      const index = syllableIndex(char)
+      if (i === chars.length - 1 && index >= 0 && index % 28 === 0) return `[${char}-${syllable(index + 27)}]`
+      return char.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    })
+    .join('')
+
+// 마지막 글자의 받침을 다음 글자의 첫소리로 넘긴다(깅 → 기ㅇ, 값 → 갑ㅅ). 넘길 받침이 없으면 그대로 준다
+function moveFinal(query: string) {
+  const index = syllableIndex(query.slice(-1))
+  if (index < 0 || index % 28 === 0) return query
+  const final = JONG[index % 28]
+  const [stay, next] = PAIR[final] ?? ` ${final}`
+  return query.slice(0, -1) + syllable(index - (index % 28) + JONG.indexOf(stay)) + next
+}
+
 function stockList(params: URLSearchParams, data: Stock[]): StockList {
-  const query = params.get('query') ?? ''
+  const query = normalize(params.get('query') ?? '')
+  const exact = searchPattern(query)
+  const moved = searchPattern(moveFinal(query))
   const sectorId = params.get('sectorId')
   const minRs = params.get('minRs')
   const codes = params.get('codes')?.split(',')
   const sort = (params.get('sort') || 'rs') as StockSort
   const dir = params.get('dir') || (['name', 'sector', 'market'].includes(sort) ? 'asc' : 'desc')
   const bySearch = query !== '' && !params.get('sort')
-  const startsWithQuery = (s: Stock) => Number(s.name.startsWith(query))
+  const matches = (pattern: string, s: Stock) => new RegExp(pattern).test(normalize(s.name))
+  // 이름이 검색어로 시작하면 먼저, 그중 받침까지 그대로 맞으면 더 먼저
+  const prefixRank = (s: Stock) => (matches(`^${exact}`, s) ? 2 : matches(`^${moved}`, s) ? 1 : 0)
   const page = Number(params.get('page') || 1)
 
   const found = data
     .filter(inMarket(params))
-    .filter((s) => s.name.includes(query) || s.code.includes(query))
+    .filter((s) => matches(`${exact}|${moved}`, s) || normalize(s.code).includes(query))
     .filter((s) => !sectorId || String(s.sector?.id) === sectorId)
     .filter((s) => !minRs || (s.rs !== null && s.rs >= Number(minRs)))
     .filter((s) => params.get('newHigh') !== 'true' || s.isNewHigh)
@@ -232,7 +267,7 @@ function stockList(params: URLSearchParams, data: Stock[]): StockList {
     .sort(
       (a, b) =>
         (bySearch
-          ? startsWithQuery(b) - startsWithQuery(a) || b.marketCap - a.marketCap
+          ? prefixRank(b) - prefixRank(a) || b.marketCap - a.marketCap
           : compare(sortValue(a, sort), sortValue(b, sort), dir)) ||
         compare(a.rs, b.rs, 'desc') ||
         b.marketCap - a.marketCap ||
