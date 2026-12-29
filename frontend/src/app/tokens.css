@@ -69,6 +69,7 @@ main:focus-visible{outline:0}
 .retry{height:32px;margin-left:12px;padding:0 4px;color:var(--ink);font-weight:500;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .foot{margin:40px 0 32px;border-top:1px solid var(--line);padding-top:14px;font-size:var(--fs-s);color:var(--ink-2)}
 .foot p{margin:0 0 4px}
+.foot a{text-decoration:underline;text-underline-offset:3px}
 @media (max-width:720px){
   .wrap{padding:0 16px}
   .top .wrap{flex-wrap:wrap;height:auto;gap:0 16px;padding-top:10px}
