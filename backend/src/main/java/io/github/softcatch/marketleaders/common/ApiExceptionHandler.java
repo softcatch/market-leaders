@@ -20,12 +20,12 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler
     ResponseEntity<Object> handleApi(ApiException e, WebRequest request) {
-        return failure(e, e.errorCode, new HttpHeaders(), request);
+        return failure(e, e.errorCode, request);
     }
 
     @ExceptionHandler
     ResponseEntity<Object> handleUnexpected(Exception e, WebRequest request) {
-        return failure(e, ErrorCode.COMMON_002, new HttpHeaders(), request);
+        return failure(e, ErrorCode.COMMON_002, request);
     }
 
     /** Spring이 만든 본문에는 받은 주소와 값이 들어가므로 쓰지 않는다. 정한 코드가 없는 404, 405 등은 본문을 비운다. */
@@ -33,18 +33,20 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception e, Object body, HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         if (status.is5xxServerError()) {
-            return failure(e, ErrorCode.COMMON_002, headers, request);
+            return failure(e, ErrorCode.COMMON_002, request);
         }
         if (status.isSameCodeAs(HttpStatus.BAD_REQUEST)) {
-            return failure(e, ErrorCode.COMMON_001, headers, request);
+            return failure(e, ErrorCode.COMMON_001, request);
         }
-        return super.handleExceptionInternal(e, null, headers, status, request);
+        // 상위 클래스에 null을 넘기면 받은 주소가 든 본문을 다시 채운다.
+        return new ResponseEntity<>(headers, status);
     }
 
-    private ResponseEntity<Object> failure(Exception e, ErrorCode code, HttpHeaders headers, WebRequest request) {
+    private ResponseEntity<Object> failure(Exception e, ErrorCode code, WebRequest request) {
         if (code == ErrorCode.COMMON_002) {
             log.error("예상하지 못한 예외", e);
         }
+        HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         Failure body = new Failure(false, new Failure.Detail(code.code(), code.message));
         return super.handleExceptionInternal(e, body, headers, code.status, request);
