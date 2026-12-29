@@ -3,12 +3,14 @@
 <mapper namespace="io.github.softcatch.marketleaders.quality.infra.DailyQualityMapper">
 
     <!-- GROUP BY가 없는 집계라 걸린 종목이 없어도 검사마다 한 행이 나온다.
-         거래가 없던 날은 시가, 고가, 저가가 NULL이라 비교 결과도 NULL이고 모순으로 세지 않는다. -->
+         거래가 없던 날은 시가, 고가, 저가가 모두 NULL이라 비교 결과도 NULL이고 모순으로 세지 않는다.
+         셋 중 일부만 NULL이면 모순으로 센다. -->
     <insert id="check">
         WITH quote AS (
             SELECT stock_code,
                    NOT (open_price BETWEEN low_price AND high_price
-                        AND close_price BETWEEN low_price AND high_price) AS inconsistent,
+                        AND close_price BETWEEN low_price AND high_price)
+                       OR num_nulls(open_price, high_price, low_price) IN (1, 2) AS inconsistent,
                    market_cap &lt;> close_price * listed_shares AS wrong_cap,
                    base_price IS NOT NULL AS adjusted
             FROM daily_price LEFT JOIN price_adjustment USING (stock_code, trade_date)
