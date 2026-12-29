@@ -255,16 +255,16 @@ class StockListTest {
 
     /** stock.market은 모두 KOSPI로 두어 그날의 시장으로 정렬하는지 드러나게 한다. */
     private void 네_종목을_둔다() {
-        stock("000010", "하늘", "KOSPI");
+        stock("000010", "SK가나", "KOSPI");
         price("000010", MON, "KOSPI", 101_001, 1001, 200, 3000, 1);
         indicator("000010", MON, 90, false, "1");
-        stock("000020", "다리", "KOSPI");
+        stock("000020", "하늘", "KOSPI");
         price("000020", MON, "KOSDAQ", 50_502, 502, 100, 2000, 100);
         indicator("000020", MON, 70, true, "2");
         stock("000030", "나라", "KOSPI");
         price("000030", MON, "KOSPI", 58_800, -1200, 400, 1000, 50);
         indicator("000030", MON, 80, true, "3");
-        stock("000040", "가나", "KOSPI");
+        stock("000040", "가나다라", "KOSPI");
         price("000040", MON, "KOSDAQ", 80_000, 0, 300, 4000, 100);
         indicator("000040", MON, null, null, null);
     }
