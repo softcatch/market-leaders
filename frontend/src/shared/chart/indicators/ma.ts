@@ -1,12 +1,12 @@
 import type { Candle } from '../../api/types.ts'
 import type { ChartIndicator, IndicatorLine } from './types.ts'
 
-export function average(candles: Candle[], period: number, valueOf: (candle: Candle) => number): IndicatorLine {
+export function average(candles: Candle[], period: number, valueOf: (candle: Candle, index: number) => number): IndicatorLine {
   const points: IndicatorLine['points'] = []
   let sum = 0
   candles.forEach((candle, i) => {
-    sum += valueOf(candle)
-    if (i >= period) sum -= valueOf(candles[i - period])
+    sum += valueOf(candle, i)
+    if (i >= period) sum -= valueOf(candles[i - period], i - period)
     if (i >= period - 1) points.push({ date: candle.date, value: sum / period })
   })
   return { points }

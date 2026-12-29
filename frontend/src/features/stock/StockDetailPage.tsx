@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 import { ApiError } from '../../shared/api/client.ts'
 import { type candlesQuery, stockQuery } from '../../shared/api/queries.ts'
 import type { StockDetail } from '../../shared/api/types.ts'
+import { ChartToolbar } from '../../shared/chart/ChartToolbar.tsx'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { count, won } from '../../shared/format.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
@@ -49,7 +50,7 @@ const candlesAt = (code: string, asOf: string, { queryKey, queryFn }: ReturnType
     queryFn: async (context) => {
       const result = await queryFn!(context)
       if (result.asOf === asOf) return result
-      if (result.asOf > asOf) await context.client.fetchQuery(stockQuery(code))
+      if (result.asOf > asOf) await context.client.fetchQuery({ ...stockQuery(code), retry: false })
       throw new Error('봉의 기준일이 화면과 다릅니다.')
     },
   })
@@ -101,13 +102,15 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
         <Fact name="거래대금">{won(s.tradingValue)}원</Fact>
         <Fact name="시가총액">{won(s.marketCap)}원</Fact>
       </dl>
-      <div className="units" role="group" aria-label="봉 단위">
-        {INTERVALS.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={key === interval} onClick={() => setInterval(key)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <ChartToolbar>
+        <div className="units" role="group" aria-label="봉 단위">
+          {INTERVALS.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={key === interval} onClick={() => setInterval(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </ChartToolbar>
       {data ? (
         <CandlePanel
           key={`${interval} ${asOf}`}

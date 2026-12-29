@@ -1,4 +1,5 @@
 import {
+  BaselineSeries,
   CandlestickSeries,
   createChart,
   HistogramSeries,
@@ -10,7 +11,9 @@ import {
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { Candle } from '../api/types.ts'
 import { count, rate } from '../format.ts'
+import { psychology } from './indicators/psychology.ts'
 import { indicators } from './indicators/registry.ts'
+import { type ChartSettings, DEFAULTS } from './settings.ts'
 import './StockChart.css'
 
 type Props = {
@@ -18,6 +21,8 @@ type Props = {
   from?: string // 이날보다 앞선 봉은 이동평균 계산에만 쓰고 그리지 않는다
   view: { from?: string } // 새 객체를 받을 때마다 이날부터 마지막 봉까지 보여준다
   onReachStart: () => void
+  settings: ChartSettings
+  onResize: (size: ChartSettings['size']) => void
 }
 
 const UP = '#dc5054'
@@ -26,6 +31,9 @@ const FLAT = '#7b8287'
 const PANE = { price: 0, volume: 1, separate: 2 }
 // 그린 첫 봉까지 이만큼 남으면 끝에 가까워진 것으로 본다
 const NEAR_BARS = 30
+// 영역의 최소 높이(px)
+const MIN_HEIGHTS = [180, 56, 56]
+const DOUBLE_TAP_MS = 500
 
 const shown = indicators
   .filter(({ defaultOn }) => defaultOn)
@@ -39,34 +47,60 @@ const volumeFormat = {
   minMove: 1,
 } as const
 
+const quiet = { lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false } as const
+const percent = {
+  ...quiet,
+  priceFormat: { type: 'custom', formatter: (v: number) => `${Math.round(v)}%`, minMove: 1 },
+  autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
+} as const
+const CLEAR = 'rgba(0,0,0,0)'
+// 기준선 바깥만 칠한다
+const zone = (price: number, top: string, bottom: string) => ({
+  ...percent,
+  baseValue: { type: 'price', price } as const,
+  topLineColor: CLEAR, bottomLineColor: CLEAR,
+  topFillColor1: top, topFillColor2: top, bottomFillColor1: bottom, bottomFillColor2: bottom,
+})
+
 type Drawn = {
   chart: IChartApi
   candle: ISeriesApi<'Candlestick'>
   volume: ISeriesApi<'Histogram'>
   lines: ISeriesApi<'Line'>[][] // shown과 같은 순서
   priceLine?: IPriceLine
+  psychology: ISeriesApi<'Baseline' | 'Line'>[] // 껐으면 비어 있다
 }
 
-export function StockChart({ candles, from, view, onReachStart }: Props) {
+export function StockChart({ candles, from, view, onReachStart, settings, onResize }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const priceLegend = useRef<HTMLDivElement>(null)
   const volumeLegend = useRef<HTMLDivElement>(null)
+  const psychologyLegend = useRef<HTMLDivElement>(null)
+  const upperGrip = useRef<HTMLDivElement>(null)
+  const lowerGrip = useRef<HTMLDivElement>(null)
   const highMark = useRef<HTMLDivElement>(null)
   const lowMark = useRef<HTMLDivElement>(null)
   const drawn = useRef<Drawn>(null)
   // 끌기나 휠 한 번에 한 번만 알린다. 받지 못했을 때 끄는 동안 되풀이해 요청하지 않게 한다
   const armed = useRef(false)
   const lastWheel = useRef(0)
+  // 누르고 있는 경계선. 0은 가격과 거래량 사이, 1은 거래량과 투자심리도 사이, -1은 없음
+  const edge = useRef(-1)
+  const lastTap = useRef(-Infinity)
   const [hovered, setHovered] = useState<string>()
 
   const bars = useMemo(() => (from ? candles.filter(({ date }) => date >= from) : candles), [candles, from])
   const results = useMemo(() => shown.map((item) => item.calculate(candles, item.lines)), [candles])
+  const { psy, pn, ph, pl, size } = settings
+  const psychologyPoints = useMemo(
+    () => psychology.calculate(candles, [{ ...psychology.defaultLines[0], period: pn }])[0].points,
+    [candles, pn],
+  )
 
   const drawMarks = useEffectEvent(() => {
     if (!drawn.current) return
     const { chart, candle } = drawn.current
     const scale = chart.timeScale()
-    volumeLegend.current!.style.top = `${chart.panes()[0].getHeight() + 5}px`
 
     const range = scale.getVisibleLogicalRange()
     let high: Candle | undefined
@@ -95,8 +129,14 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
   // 왼쪽 위 값이 캔들을 가리지 않게 위를 비운다. 바꾼 배율은 다음 프레임에 그려진다
   const layout = useEffectEvent(() => {
     requestAnimationFrame(() => {
-      const height = drawn.current?.chart.panes()[0].getHeight()
+      const [height, volumeHeight = 0] = drawn.current?.chart.panes().map((pane) => pane.getHeight()) ?? []
       if (!height) return
+      upperGrip.current!.style.top = `${height}px`
+      volumeLegend.current!.style.top = `${height + 5}px`
+      if (psy) {
+        lowerGrip.current!.style.top = `${height + volumeHeight + 1}px`
+        psychologyLegend.current!.style.top = `${height + volumeHeight + 7}px`
+      }
       const top = Math.min(0.45, (priceLegend.current!.offsetHeight + 34) / height)
       drawn.current!.candle.priceScale().applyOptions({ scaleMargins: { top, bottom: 0.09 } })
       requestAnimationFrame(drawMarks)
@@ -104,6 +144,48 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
   })
 
   const reachStart = useEffectEvent(onReachStart)
+
+  const edgeAt = (clientY: number) => {
+    let y = clientY - host.current!.getBoundingClientRect().top
+    // 라이브러리가 끌기를 받는 범위는 1px 경계선의 위아래 4px이다
+    return drawn.current!.chart.panes().slice(0, -1).findIndex((pane) => {
+      y -= pane.getHeight() + 1
+      return y >= -5 && y < 4
+    })
+  }
+  // 라이브러리가 옮긴 경계선을 그리기 전에 최소 높이까지 되돌린다
+  const keepMinimum = useEffectEvent(() => {
+    const k = edge.current
+    if (k < 0) return
+    const panes = drawn.current!.chart.panes()
+    const ratios = panes.map((pane) => pane.getStretchFactor())
+    const sum = (values: number[]) => values.reduce((total, value) => total + value, 0)
+    const perPixel = sum(ratios) / sum(panes.map((pane) => pane.getHeight()))
+    const both = ratios[k] + ratios[k + 1]
+    // 창이 낮아져 두 영역의 최소 높이를 함께 지킬 수 없으면 끌기 전 비율로 되돌린다
+    if (both < (MIN_HEIGHTS[k] + MIN_HEIGHTS[k + 1]) * perPixel) {
+      panes.forEach((pane, i) => pane.setStretchFactor(size[psy ? 3 : 2][i]))
+      return
+    }
+    const upper = Math.max(MIN_HEIGHTS[k] * perPixel, Math.min(both - MIN_HEIGHTS[k + 1] * perPixel, ratios[k]))
+    if (upper !== ratios[k]) {
+      panes[k].setStretchFactor(upper)
+      panes[k + 1].setStretchFactor(both - upper)
+    }
+    layout()
+  })
+  const release = useEffectEvent(({ timeStamp }: Event) => {
+    if (edge.current < 0) return
+    edge.current = -1
+    const mode = psy ? 3 : 2
+    const ratios = drawn.current!.chart.panes().map((pane) => pane.getStretchFactor())
+    const isTap = ratios.join() === size[mode].join()
+    // 터치로 두 번 누르면 라이브러리가 dblclick을 막으므로 직접 센다
+    const isDoubleTap = isTap && timeStamp - lastTap.current < DOUBLE_TAP_MS
+    lastTap.current = isTap && !isDoubleTap ? timeStamp : -Infinity
+    if (isDoubleTap) onResize({ ...size, [mode]: DEFAULTS.size[mode] })
+    else if (!isTap) onResize({ ...size, [mode]: ratios })
+  })
 
   useEffect(() => {
     const element = host.current!
@@ -114,7 +196,7 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
         textColor: FLAT,
         fontFamily: getComputedStyle(element).fontFamily,
         fontSize: 12,
-        panes: { separatorColor: '#cfd3d6', enableResize: false },
+        panes: { separatorColor: '#cfd3d6', separatorHoverColor: 'rgba(72,124,236,.18)' },
       },
       grid: { vertLines: { color: '#f1f2f4' }, horzLines: { color: '#f1f2f4' } },
       rightPriceScale: { borderVisible: false, minimumWidth: 72 },
@@ -137,16 +219,14 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
         chart.addSeries(
           LineSeries,
           {
-            color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+            ...quiet, color,
             priceFormat: item.placement === 'volume' ? volumeFormat : priceFormat,
           },
           PANE[item.placement],
         ),
       ),
     )
-    chart.panes()[0].setStretchFactor(72)
-    chart.panes()[1].setStretchFactor(28)
-    drawn.current = { chart, candle, volume, lines }
+    drawn.current = { chart, candle, volume, lines, psychology: [] }
 
     chart.subscribeCrosshairMove(({ time }) => setHovered(time as string | undefined))
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
@@ -162,7 +242,14 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
     observer.observe(element)
     // 글꼴이 늦게 오면 왼쪽 위 값의 높이가 달라진다
     document.fonts.ready.then(() => layout())
+    // 라이브러리는 html에서 듣는다. document에서 들어 라이브러리가 옮긴 다음에 받는다
+    const onMove = () => keepMinimum()
+    const onRelease = (event: Event) => release(event)
+    for (const type of ['mousemove', 'touchmove']) document.addEventListener(type, onMove)
+    for (const type of ['mouseup', 'touchend']) document.addEventListener(type, onRelease)
     return () => {
+      for (const type of ['mousemove', 'touchmove']) document.removeEventListener(type, onMove)
+      for (const type of ['mouseup', 'touchend']) document.removeEventListener(type, onRelease)
       observer.disconnect()
       chart.remove()
       drawn.current = null
@@ -206,6 +293,40 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
     layout()
   }, [bars, results])
 
+  useEffect(() => {
+    if (!psy) return
+    const { chart } = drawn.current!
+    const line = chart.addSeries(LineSeries, { ...percent, color: psychology.defaultLines[0].color }, PANE.separate)
+    for (const price of [ph, pl])
+      line.createPriceLine({ price, color: '#9aa1a6', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: '' })
+    line.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: 0.08 } })
+    const series = [
+      chart.addSeries(BaselineSeries, zone(ph, 'rgba(224,85,90,.18)', CLEAR), PANE.separate),
+      chart.addSeries(BaselineSeries, zone(pl, CLEAR, 'rgba(74,129,238,.18)'), PANE.separate),
+      line,
+    ]
+    drawn.current!.psychology = series
+    return () => {
+      // 화면을 떠날 때는 차트가 먼저 지워진다. 비어 있는 영역은 라이브러리가 없앤다
+      if (!drawn.current) return
+      for (const item of series) chart.removeSeries(item)
+      drawn.current.psychology = []
+    }
+  }, [psy, ph, pl])
+
+  useEffect(() => {
+    const data = psychologyPoints
+      .filter(({ date }) => date >= bars[0]?.date)
+      .map(({ date, value }) => ({ time: date, value }))
+    for (const series of drawn.current!.psychology) series.setData(data)
+  }, [bars, psychologyPoints, psy, ph, pl])
+
+  // 기준을 바꾸면 투자심리도 영역이 새로 생기므로 높이를 다시 맞춘다
+  useEffect(() => {
+    drawn.current!.chart.panes().forEach((pane, i) => pane.setStretchFactor(size[psy ? 3 : 2][i]))
+    layout()
+  }, [size, psy, ph, pl])
+
   const showView = useEffectEvent(() => {
     if (bars.length === 0) return
     const index = view.from ? bars.findIndex(({ date }) => date >= view.from!) : 0
@@ -220,6 +341,7 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
   const hoveredIndex = candles.findIndex(({ date }) => date === hovered)
   const index = hoveredIndex < 0 ? candles.length - 1 : hoveredIndex
   const bar = candles.at(index)
+  const psychologyValue = psychologyPoints.find(({ date }) => date === bar?.date)?.value
   const change = (price: number) => {
     if (index < 1) return null
     const text = rate((price / candles[index - 1].closePrice - 1) * 100)
@@ -235,7 +357,10 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
   return (
     <div
       className="stock-chart"
-      onPointerDownCapture={() => (armed.current = true)}
+      onPointerDownCapture={({ clientY }) => {
+        armed.current = true
+        edge.current = edgeAt(clientY)
+      }}
       onWheelCapture={({ timeStamp }) => {
         if (timeStamp - lastWheel.current > 300) armed.current = true
         lastWheel.current = timeStamp
@@ -282,6 +407,18 @@ export function StockChart({ candles, from, view, onReachStart }: Props) {
         ))}
         {bar && count(bar.volume)}
       </div>
+      {psy && (
+        <div className="leg" ref={psychologyLegend}>
+          {psychology.name} {pn}{' '}
+          <b>
+            {psychologyPoints.length === 0
+              ? '봉이 부족해 계산할 수 없습니다'
+              : psychologyValue !== undefined && `${Math.round(psychologyValue)}%`}
+          </b>
+        </div>
+      )}
+      <div className="grip" ref={upperGrip} />
+      {psy && <div className="grip" ref={lowerGrip} />}
       <div className="ext" ref={highMark} style={{ color: UP }} />
       <div className="ext" ref={lowMark} style={{ color: DOWN }} />
     </div>

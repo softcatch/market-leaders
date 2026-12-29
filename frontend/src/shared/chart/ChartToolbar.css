@@ -1,0 +1,21 @@
+.chart-tool{display:flex;align-items:center;justify-content:space-between;gap:8px;position:relative}
+.chart-tool .menus{display:flex;gap:2px}
+.chart-tool .menus button,.chart-tool .act button{height:34px;border-radius:8px}
+.chart-tool .menus button{padding:0 12px;color:#4e5661}
+.chart-tool .menus button:hover,.chart-tool .act button:hover{background:#f5f6f8}
+.chart-tool .menus button[aria-expanded=true]{background:#eef0f3;color:var(--ink);font-weight:600}
+.chart-tool .pop{position:absolute;right:0;top:40px;z-index:10;width:326px;background:#fff;border:1px solid #b8bec2;border-radius:4px;padding:14px}
+.chart-tool .pop[hidden]{display:none}
+.chart-tool h2{font-size:var(--fs-m);font-weight:600;margin:0 0 8px}
+.chart-tool .row{display:flex;align-items:center;gap:8px;padding:5px 0}
+.chart-tool label.row{cursor:pointer}
+.chart-tool .row label{width:64px}
+.chart-tool .row input[type=number]{width:70px;height:32px;border:1px solid var(--line);border-radius:2px;text-align:right;padding:0 6px}
+.chart-tool .err{color:var(--up);font-size:var(--fs-s);min-height:18px;margin:4px 0 0}
+.chart-tool .act{display:flex;justify-content:flex-end;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.chart-tool .act button{padding:0 6px;font-weight:500}
+@media (max-width:720px){
+  .chart-tool{flex-wrap:wrap}
+  .chart-tool .menus button{padding:0 8px}
+  .chart-tool .pop{left:0;width:auto}
+}

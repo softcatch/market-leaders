@@ -10,3 +10,7 @@
 .stock-chart .leg i{font-style:normal;margin-right:4px}
 .stock-chart .ext{position:absolute;z-index:2;font-size:var(--fs-s);line-height:16px;white-space:nowrap;pointer-events:none;transform:translateX(-50%);text-align:center}
 @media (max-width:720px){.stock-chart .leg .it{margin-right:7px}}
+.stock-chart .leg b{font-weight:500;margin-left:6px}
+.stock-chart .grip{position:absolute;left:50%;z-index:4;width:36px;height:5px;margin:-2px 0 0 -18px;border-radius:3px;background:#aeb4b9;border:1px solid #fff;box-sizing:content-box;pointer-events:none}
+/* 라이브러리가 만드는 경계선. 터치로 끌 때 화면이 함께 스크롤되지 않게 한다 */
+.stock-chart td[colspan] div{touch-action:none}
