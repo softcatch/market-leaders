@@ -70,7 +70,7 @@ class TradingDatesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"2025-3-14", "20250314", "abc", "", "2025-02-30"})
+    @ValueSource(strings = {"2025-3-14", "20250314", "abc", "", "2025-02-30", "+12025-01-01"})
     void 형식이_틀리거나_없는_날짜는_date도_from과_to도_DATE_001이다(String value) {
         assertFailure(400, "DATE-001", "/probe/date?date={value}", value);
         assertFailure(400, "DATE-001", "/probe/from-to?value={value}", value);
@@ -116,10 +116,11 @@ class TradingDatesTest {
         assertThat(RequestValues.market(market)).isEqualTo(expected);
     }
 
+    /** 마지막은 필수 값이 빠진 요청이다. 첫 구현에서는 400에 본문이 없었다. */
     @ParameterizedTest
-    @ValueSource(strings = {"NYSE", "kospi", ""})
-    void 허용하지_않은_시장은_COMMON_001이다(String market) {
-        assertFailure(400, "COMMON-001", "/probe/market?market={market}", market);
+    @ValueSource(strings = {"?market=NYSE", "?market=kospi", "?market=", ""})
+    void 허용하지_않은_시장과_빠진_필수_값은_COMMON_001이다(String query) {
+        assertFailure(400, "COMMON-001", "/probe/market" + query);
     }
 
     @Test
