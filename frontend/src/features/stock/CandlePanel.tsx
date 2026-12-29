@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ApiResult } from '../../shared/api/client.ts'
 import { candlesQuery, stockQuery } from '../../shared/api/queries.ts'
 import type { Candle, Candles } from '../../shared/api/types.ts'
+import { saveChartSettings, useChartSettings } from '../../shared/chart/settings.ts'
 import { StockChart } from '../../shared/chart/StockChart.tsx'
 import { showToast } from '../../shared/toast.ts'
 import { dayBefore, firstDay, type Interval, monthsBefore, WARMUP } from './candleRange.ts'
@@ -34,6 +35,7 @@ type Props = {
 // 종목, 봉, 기준일이 바뀌면 key로 새로 만들어 이어 받은 구간이 섞이지 않게 한다
 export function CandlePanel({ code, asOf, interval, recent, load }: Props) {
   const client = useQueryClient()
+  const settings = useChartSettings()
   const recentFrom = firstDay(interval, asOf)
   // from은 지금까지 받은 구간의 첫날. 가장 오래된 봉까지 받았으면 없다
   const [older, setOlder] = useState(() => ({ candles: [] as Candle[], from: unlessOldest(recent, recentFrom) }))
@@ -99,7 +101,14 @@ export function CandlePanel({ code, asOf, interval, recent, load }: Props) {
   return (
     <>
       <div className="box">
-        <StockChart candles={candles} from={older.from} view={view} onReachStart={() => void loadOlder()} />
+        <StockChart
+          candles={candles}
+          from={older.from}
+          view={view}
+          onReachStart={() => void loadOlder()}
+          settings={settings}
+          onResize={(size) => saveChartSettings({ ...settings, size })}
+        />
       </div>
       <div className="range" role="group" aria-label="조회 기간">
         {PERIODS.map(([months, label]) => (
