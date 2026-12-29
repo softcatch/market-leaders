@@ -115,7 +115,7 @@ class StockListTest {
         history("000020", FRI, "COMMON");
         history("000020", MON, "UNKNOWN");
 
-        for (String query : List.of("", "&codes=000010,000020")) {
+        for (String query : List.of("", "&codes=000010,000020", "&query=가짜")) {
             String latest = get("market=ALL" + query);
             assertThat(codes(latest)).containsExactly("000010");
             assertCounts(latest, 1, 1);
@@ -222,9 +222,67 @@ class StockListTest {
     @ParameterizedTest
     @ValueSource(strings = {"market=NYSE", "sort=isin_code", "sort=", "sort=sector", "dir=up", "dir=", "sectorId=1",
             "sectorId=", "page=0", "page=-1", "page=abc", "page=", "page=2147483648",
-            "minRs=0", "minRs=100", "minRs=abc", "minRs=", "newHigh=abc", "newHigh="})
+            "minRs=0", "minRs=100", "minRs=abc", "minRs=", "newHigh=abc", "newHigh=", "query=가\0"})
     void 허용하지_않은_값과_빈_값은_COMMON_001이다(String query) {
         assertFailure("COMMON-001", query);
+    }
+
+    @Test
+    void query는_공백을_포함해_50자까지_받고_51자는_COMMON_001이다() {
+        String fifty = "가".repeat(49) + " ";
+
+        assertCounts(get("query=" + fifty), 0, 0);
+        assertFailure("COMMON-001", "query=" + fifty + " ");
+    }
+
+    /** dir까지 보내 본다. 검색으로 여기면 dir을 무시하고 시가총액 순이 된다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"query=", "query=  "})
+    void 공백만_있는_query는_생략한_것과_같다(String query) {
+        네_종목을_둔다();
+
+        assertThat(get(query + "&dir=asc")).isEqualTo(get("dir=asc"));
+    }
+
+    /**
+     * 000010은 받침까지 그대로, 000020과 000030은 받침을 넘겨 맞고, 000040과 000050은 이름의 중간이 맞는다.
+     * 시가총액은 뒤의 묶음일수록 크고, RS 순서는 검색 순서와 다르다. 000060은 맞지 않는다.
+     */
+    @ParameterizedTest
+    @CsvSource({"'', 13254", "&dir=asc, 13254", "&dir=desc, 13254", "&sort=rs, 52413", "&sort=rs&dir=asc, 31425"})
+    void 검색은_앞부분_받침_시가총액_순이고_sort가_있으면_그_정렬을_따른다(String query, String expected) {
+        named("000010", "깅스", 60, 1);
+        named("000020", "기아", 80, 10);
+        named("000030", "기운", 50, 20);
+        named("000040", "대깅", 70, 100);
+        named("000050", "대기아", 90, 200);
+        named("000060", "나라", 99, 300);
+
+        String body = get("query=깅" + query);
+
+        assertThat(order(body)).isEqualTo(expected);
+        assertCounts(body, 5, 1);
+    }
+
+    /** 0000은 000001부터 000099까지의 종목코드에만 있다. 순위와 시가총액은 모두 같다. */
+    @Test
+    void 검색_결과가_50개를_넘으면_거른_뒤의_수로_페이지를_나눈다() {
+        List<String> all = 종목_105개를_둔다();
+
+        List<String> seen = new ArrayList<>();
+        for (int page = 1; page <= 2; page++) {
+            String body = get("query=0000&page=" + page);
+            assertCounts(body, 99, 2);
+            assertThat(codes(body)).hasSize(page == 2 ? 49 : 50);
+            seen.addAll(codes(body));
+        }
+
+        assertThat(seen).containsExactlyInAnyOrderElementsOf(all.subList(0, 99));
+        for (String page : List.of("3", "2147483647")) {
+            String body = get("query=0000&page=" + page);
+            assertCounts(body, 99, 2);
+            assertThat(codes(body)).isEmpty();
+        }
     }
 
     // ---- 도구
@@ -282,7 +340,11 @@ class StockListTest {
     }
 
     private void tied(String code, Integer rs, long shares) {
-        stock(code, "가짜종목", "KOSPI");
+        named(code, "가짜종목", rs, shares);
+    }
+
+    private void named(String code, String name, Integer rs, long shares) {
+        stock(code, name, "KOSPI");
         price(code, MON, "KOSPI", 100, 0, 1, 1, shares);
         indicator(code, MON, rs, false, "1");
     }
