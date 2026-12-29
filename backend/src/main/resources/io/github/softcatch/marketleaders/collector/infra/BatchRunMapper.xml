@@ -25,4 +25,31 @@
         INSERT INTO batch_run (trade_date, status, finished_at)
         VALUES (#{date}, CASE WHEN #{published} THEN 'COMPLETED' ELSE 'HELD' END, clock_timestamp())
     </insert>
+
+    <!-- 열 순서는 BatchRun의 생성자와 같아야 한다. -->
+    <select id="findAll" resultType="io.github.softcatch.marketleaders.collector.domain.BatchRun">
+        SELECT trade_date, status = 'COMPLETED' AS published FROM batch_run ORDER BY trade_date
+    </select>
+
+    <!-- 종목 종류를 다시 받을 때는 그날부터 끝까지 다시 받으므로 그 종류가 이어지는 기간도 모두 잡힌다. -->
+    <select id="findOutdated" resultType="java.time.LocalDate">
+        SELECT trade_date
+        FROM (SELECT trade_date, max(received_at) OVER (ORDER BY trade_date
+                                                        ROWS BETWEEN #{days} - 1 PRECEDING AND CURRENT ROW) AS received_at
+              FROM (SELECT DISTINCT trade_date FROM market_index_daily) trading_day
+              LEFT JOIN (SELECT base_date AS trade_date, max(completed_at) AS received_at FROM collection_log
+                         WHERE dataset IN ('STOCK_QUOTE', 'STOCK_TYPE_HISTORY')
+                         GROUP BY base_date) received USING (trade_date)) used
+        JOIN batch_run USING (trade_date)
+        WHERE received_at > finished_at
+        ORDER BY trade_date
+    </select>
+
+    <delete id="deleteChecks">
+        DELETE FROM data_quality_check WHERE trade_date = #{date}
+    </delete>
+
+    <update id="updateFinishedAt">
+        UPDATE batch_run SET finished_at = clock_timestamp() WHERE trade_date = #{date}
+    </update>
 </mapper>

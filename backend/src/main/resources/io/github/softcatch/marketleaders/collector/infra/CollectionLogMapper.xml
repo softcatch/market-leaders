@@ -6,6 +6,25 @@
         SELECT base_date FROM collection_log WHERE dataset = #{dataset}
     </select>
 
+    <select id="findLatestQuoteCompletion" resultType="java.time.OffsetDateTime">
+        SELECT max(completed_at) FROM collection_log WHERE dataset = 'STOCK_QUOTE'
+    </select>
+
+    <!-- 찾는 조건은 PriceAdjustmentMapper.xml의 refresh와 같아야 한다. 다르면 채우기가 시작되지 않는다. OFFSET 0의 이유도 같다. -->
+    <select id="isPriceAdjustmentRefreshed" resultType="boolean">
+        SELECT NOT EXISTS (
+            SELECT 1
+            FROM (SELECT stock_code, trade_date, base_price, prev_close
+                  FROM (SELECT stock_code, trade_date, close_price - price_change AS base_price,
+                               lag(close_price) OVER (PARTITION BY stock_code ORDER BY trade_date) AS prev_close
+                        FROM (SELECT stock_code, trade_date, close_price, price_change FROM daily_price
+                              WHERE trade_date &lt;= #{until} OFFSET 0) price
+                       ) quote
+                  WHERE base_price &lt;> prev_close) found
+            FULL JOIN (SELECT * FROM price_adjustment WHERE trade_date &lt;= #{until}) saved USING (stock_code, trade_date)
+            WHERE (found.base_price, found.prev_close) IS DISTINCT FROM (saved.base_price, saved.prev_close))
+    </select>
+
     <insert id="complete">
         INSERT INTO collection_log (dataset, base_date, received_count, saved_count, completed_at)
         VALUES (#{dataset}, #{date}, #{received}, #{saved}, #{completedAt})
