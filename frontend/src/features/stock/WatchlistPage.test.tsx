@@ -72,6 +72,13 @@ test('거른 뒤 0개면 조회하지 않는다', async () => {
   expect(requests).toEqual([])
 })
 
+test('산업군은 열, 보조 줄, 정렬 메뉴 어디에도 없다', async () => {
+  store(['T00001'])
+  renderPage()
+  await link('달빛중공업')
+  expect(screen.getByRole('main').textContent).not.toMatch(/산업군|조선/)
+})
+
 test('형식이 맞는 서로 다른 종목코드를 100개까지만 보내고, 보내지 않은 종목은 볼 수 없는 종목으로 빼지 않는다', async () => {
   store(['T0001', 'T00001', null, 'T00001', ...gone(99), 'T00013'])
   const before = localStorage.getItem('ml.fav')
