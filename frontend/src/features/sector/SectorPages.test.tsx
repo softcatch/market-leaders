@@ -463,3 +463,19 @@ test.each([
     }
   },
 )
+
+test.each([
+  ['요약값', isDetail],
+  ['차트', isSeries],
+  ['소속 종목', isStocks],
+] as const)('없는 산업군은 %s 응답이 먼저 와도 "다시 시도" 없이 "볼 수 없는 산업군입니다."만 보인다', async (_, first) => {
+  holding = true
+  await open('/sectors/999')
+  // 나머지 요청은 거래일 목록을 받은 뒤에 나간다
+  await answer(({ pathname }) => pathname === '/api/trading-dates')
+  expect(held.some(({ url }) => first(url))).toBe(true)
+  await answer(first)
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
+  await answer()
+  expect(text()).toBe('볼 수 없는 산업군입니다.')
+})
