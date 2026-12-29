@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { stocksQuery } from '../../shared/api/queries.ts'
+import type { StockListItem } from '../../shared/api/types.ts'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { SearchError } from '../../shared/RequestStatus.tsx'
@@ -18,21 +19,24 @@ export function StockSearch() {
   const [text, setText] = useState('')
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1)
+  const [previous, setPrevious] = useState<StockListItem[]>()
   const box = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const navigate = useNavigate()
   const withDate = useDateLink()
 
-  const query = text.trim()
+  // 한글을 조합하는 동안에는 maxLength를 넘겨 입력되고, 서버는 50자를 넘으면 거절한다
+  const query = text.slice(0, 50)
   const { data, isSuccess, isFetchedAfterMount, errorUpdateCount, refetch } = useQuery({
     ...stocksQuery({ query }),
-    enabled: query !== '',
+    enabled: query.trim() !== '',
   })
   // 다시 시도하면 상태가 error에서 pending으로 돌아가므로 isError 대신 이 검색어로 응답을 받은 적이 있는지 본다
   const failed = !isSuccess && isFetchedAfterMount
-  // 기다리는 중에는 목록을 열지 않는다
-  const stocks = isSuccess ? data.data.stocks.slice(0, 8) : []
-  const shown = open && isSuccess
+  // 다음 결과를 기다리는 동안 이전 목록을 보여준다. placeholderData는 실패한 뒤 다시 시도할 때 이전 목록을 되살려 쓰지 않는다
+  const result = isSuccess ? data.data.stocks.slice(0, 8) : failed ? undefined : previous
+  const stocks = result ?? []
+  const shown = open && result !== undefined
   // 고른 뒤 결과가 줄어 그 항목이 없어지면 고르지 않은 것으로 본다
   const current = active < stocks.length ? active : -1
 
@@ -46,6 +50,7 @@ export function StockSearch() {
 
   const change = (value: string) => {
     setText(value)
+    setPrevious(value.trim() === '' ? undefined : result)
     setActive(-1)
     setOpen(true)
   }
@@ -63,7 +68,8 @@ export function StockSearch() {
     // Safari는 한글 조합을 끝내는 키를 isComposing 없이 keyCode 229로 보낸다
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') setOpen(false)
-    if (stocks.length === 0) return
+    // 이전 목록에서는 고르지 못한다
+    if (!isSuccess || stocks.length === 0) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       const next = event.key === 'ArrowDown' ? current + 1 : Math.max(current, 0) - 1
@@ -88,6 +94,7 @@ export function StockSearch() {
         aria-controls="stock-hits"
         aria-activedescendant={shown && current >= 0 ? `stock-hit-${current}` : undefined}
         autoComplete="off"
+        maxLength={50}
         value={text}
         onChange={(event) => change(event.target.value)}
         onFocus={() => setOpen(true)}
@@ -112,7 +119,7 @@ export function StockSearch() {
             </span>
           </Link>
         ))}
-        {isSuccess && stocks.length === 0 && <p>찾는 종목이 없습니다. 종목명이나 종목코드를 확인해 주세요.</p>}
+        {result?.length === 0 && <p>찾는 종목이 없습니다. 종목명이나 종목코드를 확인해 주세요.</p>}
       </div>
       {open && failed && (
         <div className="hits" ref={moveFocusToInput} onKeyDown={closeOnEscape}>
