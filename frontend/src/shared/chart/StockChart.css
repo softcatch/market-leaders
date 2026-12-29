@@ -1,0 +1,12 @@
+.stock-chart{position:absolute;inset:0}
+.stock-chart .canvas{position:absolute;inset:0}
+/* table.css의 전역 표 모양을 차트 안의 표에서는 되돌린다 */
+.stock-chart table{border:0;width:auto}
+.stock-chart td{padding:0;border:0;height:auto}
+.stock-chart tr:hover td{background:none}
+.stock-chart .leg{position:absolute;left:6px;z-index:3;font-size:var(--fs-s);line-height:20px;color:var(--ink);pointer-events:none;background:rgba(255,255,255,.8);padding:0 4px}
+.stock-chart .leg span{margin-right:8px}
+.stock-chart .leg .it{display:inline-block;white-space:nowrap;margin-right:10px}
+.stock-chart .leg i{font-style:normal;margin-right:4px}
+.stock-chart .ext{position:absolute;z-index:2;font-size:var(--fs-s);line-height:16px;white-space:nowrap;pointer-events:none;transform:translateX(-50%);text-align:center}
+@media (max-width:720px){.stock-chart .leg .it{margin-right:7px}}
