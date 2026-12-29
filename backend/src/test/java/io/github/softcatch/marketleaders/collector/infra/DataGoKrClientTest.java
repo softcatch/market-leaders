@@ -9,6 +9,8 @@ import static io.github.softcatch.marketleaders.collector.infra.FakeDataGoKr.sta
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 
+import io.github.softcatch.marketleaders.PostgresTestConfiguration;
+import io.github.softcatch.marketleaders.collector.application.CollectMarketData;
 import io.github.softcatch.marketleaders.collector.domain.IncompleteDataException;
 import io.github.softcatch.marketleaders.collector.domain.IndexQuote;
 import io.github.softcatch.marketleaders.collector.domain.ListedStock;
@@ -34,6 +36,7 @@ import java.util.regex.Matcher;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -44,8 +47,13 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 
 @Timeout(20)
 @ExtendWith(OutputCaptureExtension.class)
@@ -220,6 +228,37 @@ class DataGoKrClientTest {
             assertFailsWithoutKey(client, MarketDataUnavailableException.class, output); // 0번
 
             assertThat(server.requests).hasSize(7);
+        }
+    }
+
+    /** 앱이 계속 떠 있어도 지난 수집에서 보낸 요청이 다음 수집의 상한을 줄이지 않는다. 두 지수가 0건이면 한 번에 2번 보낸다. */
+    @Nested
+    @SpringBootTest
+    @Import({PostgresTestConfiguration.class, LimitedClient.class})
+    class 요청_상한이_3번인_앱에서 {
+
+        @Test
+        void 수집을_실행할_때마다_요청_수를_다시_센다(@Autowired CollectMarketData collect, @Autowired FakeDataGoKr server) {
+            collect.run(DATE, DATE);
+            collect.run(DATE, DATE);
+
+            assertThat(server.requests).hasSize(4);
+        }
+    }
+
+    // 다른 테스트가 자동으로 찾아 쓰지 않게 @TestConfiguration을 붙이지 않는다.
+    static class LimitedClient {
+
+        @Bean
+        FakeDataGoKr server() throws IOException {
+            return new FakeDataGoKr(items(0));
+        }
+
+        @Bean
+        @Primary
+        DataGoKrClient limitedClient(FakeDataGoKr server) {
+            return new DataGoKrClient(server.url(), KEY, Duration.ofMillis(1), Duration.ofMillis(1),
+                    Duration.ofSeconds(5), 3);
         }
     }
 
