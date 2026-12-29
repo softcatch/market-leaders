@@ -49,14 +49,14 @@ class StockListTest {
                 + " VALUES (?, 'COMPLETED', now()), (?, 'COMPLETED', now())", FRI, MON);
     }
 
-    /** 0.125%와 2.345배는 0.13과 2.35가 된다. 시가총액은 801 × 30억이고, 저장된 market_cap은 모두 1이다. */
+    /** 0.125%와 2.345배는 0.13과 2.35가 된다. 시가총액은 801 × 30억이고, 저장된 market_cap은 모두 1이다. 000020은 기준가가 0이다. */
     @Test
     void 모든_필드가_문서와_같고_구할_수_없는_값은_null이다() {
         stock("000010", "가짜중공업", "KOSPI");
         price("000010", MON, "KOSPI", 801, 1, 1_840_000, 94_760_000_000L, 3_000_000_000L);
         indicator("000010", MON, 97, true, "2.345");
         stock("000020", "가짜바이오", "KOSDAQ");
-        price("000020", MON, "KOSDAQ", 8150, -100, 0, 0, 1000);
+        price("000020", MON, "KOSDAQ", 8150, 8150, 0, 0, 1000);
         indicator("000020", MON, null, null, null);
 
         client.get().uri("/api/stocks").exchange()
@@ -68,7 +68,7 @@ class StockListTest {
                            "volume": 1840000, "tradingValue": 94760000000, "marketCap": 2403000000000,
                            "isNewHigh": true},
                           {"code": "000020", "name": "가짜바이오", "market": "KOSDAQ", "sector": null,
-                           "closePrice": 8150, "changeRate": -1.21, "rs": null, "isDelisted": false,
+                           "closePrice": 8150, "changeRate": null, "rs": null, "isDelisted": false,
                            "volumeRatio": null, "volume": 0, "tradingValue": 0, "marketCap": 8150000,
                            "isNewHigh": null}]}}
                         """, JsonCompareMode.STRICT);
@@ -176,10 +176,13 @@ class StockListTest {
                 .containsExactly("000004", "000005", "000003", "000002", "000001");
     }
 
-    /** 열마다 순서가 다르다. 000010과 000020의 등락률은 1.001%와 1.004%로, 반올림하면 같아져 RS 순으로 뒤집힌다. */
+    /**
+     * 열마다 순서가 다르다. 000010과 000020의 등락률은 1.001%와 1.004%로, 반올림하면 같아져 RS 순으로 뒤집힌다.
+     * 000040은 기준가가 0이라 등락률이 없다.
+     */
     @ParameterizedTest
-    @CsvSource({"'', 1324", "sort=rs, 1324", "sort=rs&dir=asc, 2314", "sort=changeRate, 2143",
-            "sort=changeRate&dir=asc, 3412", "sort=tradingValue, 4123", "sort=volume, 3412", "sort=volumeRatio, 3214",
+    @CsvSource({"'', 1324", "sort=rs, 1324", "sort=rs&dir=asc, 2314", "sort=changeRate, 2134",
+            "sort=changeRate&dir=asc, 3124", "sort=tradingValue, 4123", "sort=volume, 3412", "sort=volumeRatio, 3214",
             "sort=volumeRatio&dir=asc, 1234", "sort=marketCap, 4231", "sort=market, 2413", "sort=name, 4321",
             "sort=name&dir=desc, 1234", "sort=closePrice, 1432"})
     void 허용한_열마다_반올림하기_전의_값으로_정렬하고_dir을_생략하면_이름과_시장만_asc다(String query, String expected) {
@@ -265,7 +268,7 @@ class StockListTest {
         price("000030", MON, "KOSPI", 58_800, -1200, 400, 1000, 50);
         indicator("000030", MON, 80, true, "3");
         stock("000040", "가나다라", "KOSPI");
-        price("000040", MON, "KOSDAQ", 80_000, 0, 300, 4000, 100);
+        price("000040", MON, "KOSDAQ", 80_000, 80_000, 300, 4000, 100);
         indicator("000040", MON, null, null, null);
     }
 
