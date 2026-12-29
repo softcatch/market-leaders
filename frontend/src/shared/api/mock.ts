@@ -140,11 +140,11 @@ export function mockResponse(url: URL, data = stocks): { status: number; body: u
   }
 
   const sector = resource === 'sectors' && id ? sectors.find((s) => String(s.id) === id) : undefined
-  // MOCK- 코드는 문서에 없는 임시 값이다. 화면이 이 값에 기대면 안 된다
-  if (resource === 'sectors' && id && !sector) return fail(404, 'MOCK-404', '산업군을 찾을 수 없습니다.')
+  if (resource === 'sectors' && id && !sector) return fail(404, 'SECTOR-001', '볼 수 없는 산업군입니다.')
   if (sector && child === 'series') return ok(series(params))
 
   const asOf = resolveDate(params.get('date'))
+  // MOCK- 코드는 문서에 없는 임시 값이다. 화면이 이 값에 기대면 안 된다
   if (!asOf) return fail(400, 'MOCK-400', '고를 수 없는 날짜입니다.')
 
   if (resource === 'leaders') return ok(leaders(params, stocks.filter(shownOn(asOf))), asOf)

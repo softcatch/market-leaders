@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useState } from 'react'
 import { useParams } from 'react-router'
+import { ApiError } from '../../shared/api/client.ts'
 import { sectorQuery, sectorSeriesQuery, stocksQuery } from '../../shared/api/queries.ts'
 import type { Market, MarketFilter as MarketScope, SectorDetail } from '../../shared/api/types.ts'
 import { DatePicker } from '../../shared/date/DatePicker.tsx'
@@ -28,6 +29,14 @@ const BENCHMARKS = ['KOSPI', 'KOSDAQ'] as const
 
 const defaultBenchmark = (market: MarketScope): Market => (market === 'KOSDAQ' ? 'KOSDAQ' : 'KOSPI')
 
+const isUnavailable = (error: Error | null) => error instanceof ApiError && error.code === 'SECTOR-001'
+
+const SectorUnavailable = () => (
+  <div className="none" role="status">
+    볼 수 없는 산업군입니다.
+  </div>
+)
+
 export function SectorDetailPage() {
   const { id = '' } = useParams()
   return (
@@ -35,9 +44,7 @@ export function SectorDetailPage() {
       {/^[1-9]\d*$/.test(id) ? (
         <Detail key={id} id={Number(id)} />
       ) : (
-        <div className="none" role="status">
-          볼 수 없는 산업군입니다.
-        </div>
+        <SectorUnavailable />
       )}
     </div>
   )
@@ -71,6 +78,8 @@ function Detail({ id }: { id: number }) {
   // 시장이나 날짜를 바꾸는 동안에도, 바꾼 뒤 요약값을 받지 못해도 제목과 범례에 이름을 남긴다
   const [name, setName] = useState('산업군 상세')
   if (sector && sector.name !== name) setName(sector.name)
+
+  if (isUnavailable(detail.error) || isUnavailable(series.error)) return <SectorUnavailable />
 
   return (
     <>
