@@ -67,3 +67,25 @@ test('취소가 새 안내를 띄우면 그 안내가 남는다', () => {
   expect(screen.getByRole('status').textContent).toBe('새 안내')
   expect(undoButton()).toBeNull()
 })
+
+test('초점이 있는 "취소"가 사라지면 main으로 옮기고, 초점이 다른 곳에 있으면 그대로 둔다', () => {
+  render(
+    <>
+      <button type="button">다른 버튼</button>
+      <main tabIndex={-1} />
+      <Toast />
+    </>,
+  )
+  const other = screen.getByRole('button', { name: '다른 버튼' })
+  const press = (focused: () => HTMLElement) => {
+    act(() => showToast('안내', () => {}))
+    act(() => focused().focus())
+    fireEvent.click(undoButton()!)
+    expect(undoButton()).toBeNull()
+  }
+
+  press(() => undoButton()!)
+  expect(document.activeElement).toBe(screen.getByRole('main'))
+  press(() => other)
+  expect(document.activeElement).toBe(other)
+})

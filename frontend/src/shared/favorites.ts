@@ -22,9 +22,11 @@ export function addFavorite(code: string): 'added' | 'kept' | 'full' {
   return 'added'
 }
 
+export const removeFavorite = (code: string) => setFavorites(toCodes(load(KEY)).filter((saved) => saved !== code))
+
 export function toggleFavorite(code: string): 'added' | 'removed' | 'full' {
   const outcome = addFavorite(code)
   if (outcome !== 'kept') return outcome
-  setFavorites(toCodes(load(KEY)).filter((saved) => saved !== code))
+  removeFavorite(code)
   return 'removed'
 }
