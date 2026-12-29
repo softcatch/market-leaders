@@ -1,16 +1,20 @@
 package io.github.softcatch.marketleaders.price.application;
 
+import static java.util.function.Function.identity;
 import static java.util.stream.Collectors.groupingBy;
+import static java.util.stream.Collectors.toMap;
 
 import io.github.softcatch.marketleaders.price.domain.AdjustedPrice;
 import io.github.softcatch.marketleaders.price.domain.DailyPrice;
 import io.github.softcatch.marketleaders.price.domain.PriceAdjustment;
 import io.github.softcatch.marketleaders.price.domain.PriceAdjustmentStore;
 import io.github.softcatch.marketleaders.stock.application.FindMergerDates;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.springframework.stereotype.Service;
 
 /** 수정주가를 읽는 유일한 곳. */
@@ -49,5 +53,33 @@ public class FindAdjustedPrices {
                 .forEach((code, prices) -> adjusted.put(code,
                         AdjustedPrice.adjust(prices, adjustments.getOrDefault(code, List.of()))));
         return adjusted;
+    }
+
+    /** 같은 거래일로 맞춘 한 종목의 수정주가와 수정 거래량. 시세가 없는 날은 네 값이 모두 null이다. */
+    public record Series(List<BigDecimal> highs, List<BigDecimal> lows, List<BigDecimal> closes,
+                         List<BigDecimal> volumes) {
+    }
+
+    /**
+     * 마지막 거래일을 기준 날짜로 {@link #find}를 불러 거래일마다 값 하나씩으로 맞춘다.
+     *
+     * @param tradingDays 빠진 날이 없는 거래일 오름차순
+     */
+    public Map<String, Series> findSeries(List<String> codes, List<LocalDate> tradingDays) {
+        LocalDate last = tradingDays.getLast();
+        Map<String, Series> series = new HashMap<>();
+        find(codes, tradingDays.getFirst(), last, last).forEach((code, prices) -> {
+            Map<LocalDate, AdjustedPrice> byDate = prices.stream().collect(toMap(AdjustedPrice::tradeDate, identity()));
+            series.put(code, new Series(align(tradingDays, byDate, AdjustedPrice::highPrice),
+                    align(tradingDays, byDate, AdjustedPrice::lowPrice),
+                    align(tradingDays, byDate, AdjustedPrice::closePrice),
+                    align(tradingDays, byDate, AdjustedPrice::volume)));
+        });
+        return series;
+    }
+
+    private static List<BigDecimal> align(List<LocalDate> tradingDays, Map<LocalDate, AdjustedPrice> byDate,
+            Function<AdjustedPrice, BigDecimal> value) {
+        return tradingDays.stream().map(byDate::get).map(price -> price == null ? null : value.apply(price)).toList();
     }
 }

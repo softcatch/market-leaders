@@ -34,7 +34,7 @@ public record SectorSummary(
                 members.stream().max(BY_LEADERSHIP).map(Member::stockCode),
                 ratio(members, member -> Boolean.TRUE.equals(member.newHigh())),
                 median(members.stream().map(Member::volumeRatio).filter(Objects::nonNull).sorted().toList()),
-                ratio(members, member -> aboveMa50(member.closes(), t)));
+                ratio(members, member -> aboveMa50(member.closes(), t).orElse(false)));
     }
 
     private static Optional<BigDecimal> ratio(List<Member> members, Predicate<Member> condition) {
@@ -55,16 +55,17 @@ public record SectorSummary(
                 .divide(BigDecimal.TWO, MathContext.DECIMAL64));
     }
 
-    private static boolean aboveMa50(List<BigDecimal> closes, int t) {
+    /** 종가가 50일선보다 위인지. 최근 50거래일에 종가가 없는 날이 있으면 비어 있다. */
+    static Optional<Boolean> aboveMa50(List<BigDecimal> closes, int t) {
         if (t < MA_DAYS - 1) {
-            return false;
+            return Optional.empty();
         }
         List<BigDecimal> recent = closes.subList(t - MA_DAYS + 1, t + 1);
         if (recent.stream().anyMatch(Objects::isNull)) {
-            return false;
+            return Optional.empty();
         }
         // 종가 > 합계 / 50을 나누지 않고 비교해 반올림 오차를 없앤다.
         BigDecimal sum = recent.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
-        return closes.get(t).multiply(BigDecimal.valueOf(MA_DAYS)).compareTo(sum) > 0;
+        return Optional.of(closes.get(t).multiply(BigDecimal.valueOf(MA_DAYS)).compareTo(sum) > 0);
     }
 }
