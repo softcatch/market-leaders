@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.collector.infra.BatchAttemptMapper">
+
+    <insert id="start">
+        INSERT INTO batch_attempt (scheduled_at, status) VALUES (#{scheduledAt}, 'RUNNING')
+        ON CONFLICT DO NOTHING
+    </insert>
+
+    <update id="finish">
+        UPDATE batch_attempt
+        SET status = CASE WHEN #{failure}::varchar IS NULL THEN 'SUCCEEDED' ELSE 'FAILED' END,
+            finished_at = #{finishedAt},
+            failure = #{failure}::varchar
+        WHERE scheduled_at = #{scheduledAt}
+    </update>
+
+    <select id="failAbandoned" resultType="string" affectData="true">
+        UPDATE batch_attempt
+        SET status = 'FAILED',
+            finished_at = #{finishedAt},
+            failure = to_char(scheduled_at AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI') || ' 실행, 단계 모름, 도중에 꺼짐'
+        WHERE status = 'RUNNING' AND scheduled_at &lt; #{before}
+        RETURNING failure
+    </select>
+</mapper>

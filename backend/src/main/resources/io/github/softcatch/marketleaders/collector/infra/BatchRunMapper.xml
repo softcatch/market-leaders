@@ -12,6 +12,14 @@
           AND trade_date > coalesce((SELECT max(trade_date) FROM batch_run WHERE status = 'COMPLETED'), '-infinity')
     </select>
 
+    <!-- 열 순서는 QualityCheck의 생성자와 같아야 한다. -->
+    <select id="findChecksAfter" resultType="io.github.softcatch.marketleaders.collector.domain.QualityCheck">
+        SELECT trade_date, status = 'COMPLETED' AS published, check_name, failed_count, passed
+        FROM batch_run JOIN data_quality_check USING (trade_date)
+        WHERE trade_date > coalesce(#{date}::date, '-infinity')
+        ORDER BY trade_date, check_name
+    </select>
+
     <!-- now()는 트랜잭션을 시작한 시각이라 검사가 끝나기 전이다. -->
     <insert id="finish">
         INSERT INTO batch_run (trade_date, status, finished_at)

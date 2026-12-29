@@ -16,4 +16,8 @@ public interface MarketDataClient {
     List<ListedStock> fetchListedStocks(LocalDate date);
 
     List<StockQuote> fetchStockQuotes(LocalDate date);
+
+    /** 수집 한 번을 시작할 때 부른다. 한 번에 보내는 요청 수를 제한하는 출처는 여기서부터 다시 센다. */
+    default void startRun() {
+    }
 }

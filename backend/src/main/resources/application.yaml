@@ -20,6 +20,9 @@ management:
       show-details: never
 
 market-leaders:
+  batch:
+    # true인 서버에서만 평일 2시와 4시에 실제 API를 불러 매일 배치를 실행한다.
+    enabled: false
   quality:
     # 하루에 이 수 이상의 종목이 목록에서 빠지면 공개하지 않고 보류한다.
     missing-stock-limit: 10

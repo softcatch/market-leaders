@@ -61,10 +61,7 @@ class DataGoKrClient implements MarketDataClient {
 
     private static final Logger log = LoggerFactory.getLogger(DataGoKrClient.class);
     private static final int MAX_ATTEMPTS = 4;
-    /**
-     * 재시도를 포함해 보내는 요청의 상한. 한 번 실행하고 끝나는 프로세스라 합계가 실행당 합계다.
-     * 로드맵 9번에서 계속 떠 있는 앱이 수집하게 되면 실행마다 새로 세도록 바꿔야 한다.
-     */
+    /** 수집 한 번에 재시도를 포함해 보내는 요청의 상한. */
     private static final int MAX_REQUESTS = 3000;
     private static final int ROWS = 5000;
     /** 하루치와 지수 전체 기간 응답은 약 1MB다. */
@@ -152,6 +149,11 @@ class DataGoKrClient implements MarketDataClient {
                         price(item, "mkp"), price(item, "hipr"), price(item, "lopr"), price(item, "clpr"),
                         decimal(item, "vs"), number(item, "trqu"), number(item, "trPrc"), number(item, "lstgStCnt"),
                         number(item, "mrktTotAmt")));
+    }
+
+    @Override
+    public synchronized void startRun() {
+        requests = 0;
     }
 
     /** 하루치 전 종목. 읽지 못한 행은 종목코드와 항목 이름만 알린다. */

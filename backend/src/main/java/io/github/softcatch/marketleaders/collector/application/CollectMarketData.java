@@ -79,6 +79,7 @@ public class CollectMarketData {
                     "시작일 ≤ 종료일 ≤ 오늘(" + today + ")이어야 한다: " + from + "~" + to);
         }
         try (var held = lock.acquire()) {
+            client.startRun(); // 잠금을 얻기 전에 부르면 실행 중인 다른 수집의 요청 수를 지운다.
             SortedSet<LocalDate> tradingDays = collectIndexes(held, from, to);
             List<String> failures = new ArrayList<>(collectTypeHistory(held));
             failures.addAll(collectStockQuotes(held, tradingDays));

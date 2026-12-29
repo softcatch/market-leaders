@@ -58,7 +58,7 @@ public class PublishDailyIndicators {
     }
 
     /** 처리할 날짜. 밀린 날짜가 없거나 보류된 날짜가 있으면 null. */
-    private LocalDate nextDate() {
+    LocalDate nextDate() {
         if (runs.findHeld() != null) {
             return null;
         }
