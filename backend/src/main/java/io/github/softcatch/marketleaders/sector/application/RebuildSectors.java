@@ -92,7 +92,7 @@ public class RebuildSectors {
 
     private Map<LocalDate, Map<Key, Value>> calculate(SectorTable table, List<LocalDate> tradingDays, long start,
             Duration limit) {
-        checkIndicators(tradingDays);
+        checkInputs(tradingDays);
         Map<Key, List<BigDecimal>> indexes = new HashMap<>();
         for (String sector : table.categories().keySet()) {
             CalculateGroupDay.SCOPES.forEach(scope -> indexes.put(new Key(sector, scope), new ArrayList<>()));
@@ -110,7 +110,8 @@ public class RebuildSectors {
     }
 
     /** 잠금을 잡은 뒤에 다시 읽는다. 그 사이에 매일 배치가 하루를 더했으면 그 날짜가 빠지므로 멈춘다. */
-    private void checkIndicators(List<LocalDate> tradingDays) {
+    private void checkInputs(List<LocalDate> tradingDays) {
+        collectedDate.requireQuotes(tradingDays);
         List<LocalDate> indicatorDates = store.findIndicatorDates();
         if (!indicatorDates.getLast().equals(tradingDays.getLast())) {
             throw new IllegalStateException("시작하는 동안 종목 지표의 마지막 날짜가 바뀌었다. 다시 실행한다");
