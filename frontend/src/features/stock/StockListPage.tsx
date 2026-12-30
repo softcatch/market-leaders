@@ -65,7 +65,6 @@ export function StockListPage() {
             stocks={data.data.stocks}
             sort={sort}
             onSort={setSort}
-            sector={false}
             empty={`${dayWord} 52주 신고가를 넘은 종목이 없습니다. 시장을 전체로 바꿔 보세요.`}
           />
           <Pages page={page} totalPages={data.data.totalPages} onPage={goToPage} />

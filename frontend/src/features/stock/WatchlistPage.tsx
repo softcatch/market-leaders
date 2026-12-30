@@ -83,14 +83,7 @@ export function WatchlistPage() {
         <span className="dim end">{`${favorites.length} / ${FAV_MAX}개`}</span>
       </div>
       {!waiting ? (
-        <StockTable
-          stocks={sortStocks(shown, sort)}
-          sort={sort}
-          onSort={setSort}
-          empty={empty}
-          sector={false}
-          onRemoved={onRemoved}
-        />
+        <StockTable stocks={sortStocks(shown, sort)} sort={sort} onSort={setSort} empty={empty} onRemoved={onRemoved} />
       ) : isError ? (
         <LoadError onRetry={refetch} />
       ) : (

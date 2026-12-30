@@ -132,7 +132,7 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
                     {s.isNewHigh && <span className="nh">신고가</span>} <NewListing rs={s.rs} />{' '}
                     <Delisted isDelisted={s.isDelisted} />
                     <span className="sub">
-                      <MarketBadge market={s.market} /> {sector && s.sector?.name}
+                      <MarketBadge market={s.market} /> {sector && (s.sector?.name ?? '미정')}
                     </span>
                   </div>
                 </div>
@@ -147,7 +147,7 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
                       {s.sector.name}
                     </Link>
                   ) : (
-                    (s.sector?.name ?? '-')
+                    (s.sector?.name ?? '미정')
                   )}
                 </td>
               )}

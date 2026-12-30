@@ -83,6 +83,7 @@ test('메뉴로 옮겨도 주소의 date만 이어진다', async () => {
   await screen.findByRole('banner')
 
   for (const [name, path] of [
+    ['산업군', '/sectors'],
     ['관심', '/watchlist'],
     ['종목', '/stocks'],
     ['주도주', '/'],
@@ -105,6 +106,7 @@ test('주소의 date가 없는 날짜이면 메뉴로 잇지 않는다', async (
     ['마켓리더스', '/'],
     ['주도주', '/'],
     ['종목', '/stocks'],
+    ['산업군', '/sectors'],
     ['관심', '/watchlist'],
   ]) {
     expect(screen.getByRole('link', { name }).getAttribute('href')).toBe(path)

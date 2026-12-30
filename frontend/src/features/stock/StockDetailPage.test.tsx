@@ -287,15 +287,15 @@ test('화면을 연 뒤 새 기준일이 공개되면 수정주가가 다른 봉
   expect(mixed(), '두 기준일의 가격이 섞인 차트 수').toBe(0)
 })
 
-test('산업군은 없고, 등락률이 없으면 전일 대비 금액 옆에 "-"가 보인다', async () => {
+test('산업군 링크에 날짜가 남고, 등락률이 없으면 전일 대비 금액 옆에 "-"가 보인다', async () => {
   respond = (url) => {
     const response = mockResponse(url)
     if (url.pathname.endsWith('/candles')) return response
     const body = response.body as { data: object }
     return { ...response, body: { ...body, data: { ...body.data, changeRate: null } } }
   }
-  await openChart('/stocks/T00001')
-  expect.soft(main().textContent).not.toContain('조선')
+  await openChart('/stocks/T00001?date=2026-12-23')
+  expect.soft(screen.queryByRole('link', { name: '조선' })?.getAttribute('href')).toBe('/sectors/1?date=2026-12-23')
   expect(main().textContent).toMatch(/\+2,300원 \(?-/)
   expect(main().textContent).not.toContain('0.00%')
 })
@@ -311,11 +311,12 @@ test('합병이나 상장한 날이 1년 안이면 그날의 봉부터 그리고
   for (const text of ['신규 상장', 'RS는 상장하고 1년 뒤부터 나옵니다']) expect(main().textContent).toContain(text)
 })
 
-test('거래가 없는 날은 1일 범위가 "-"이고, RS가 있으면 신규 상장 안내가 없다', async () => {
+test('거래가 없는 날은 1일 범위가 "-"이고, RS가 있으면 신규 상장 안내가 없다. 산업군이 없으면 링크 없는 "미정"이다', async () => {
   await openChart('/stocks/T00415')
   expect(fact('1일 범위')).toBe('-')
   expect(fact('RS')).toBe('23')
   expect(main().textContent).not.toMatch(/신규 상장|1년 뒤부터/)
+  expect(screen.getByText('미정').closest('a')).toBeNull()
 })
 
 test.each([
