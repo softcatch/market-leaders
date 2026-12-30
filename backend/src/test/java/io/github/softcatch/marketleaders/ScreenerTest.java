@@ -55,42 +55,38 @@ class ScreenerTest {
     @Test
     void 여러_조건을_보내면_모두_만족하는_종목만_나온다() {
         long sector = sector("가짜반도체");
-        // 12일 중 9일 올라 75%이고, 마지막 날은 1000에서 1010으로 올라 1%다. 10은 전날 내렸다.
+        // 12일 중 9일 올라 75%이고 이틀 넘게 양봉으로 올랐다. 4는 마지막 날이 음봉, 5는 8일, 10은 전날 하락, 13은 10일이다.
         for (int n = 1; n <= 13; n++) {
-            bars(code(n), n == 10 ? "=^^^^^^^^vvv^" : "=vvv^^^^^^^^^", "");
+            bars(code(n), switch (n) {
+                case 4 -> "=vvv^^^^^^^^g";
+                case 5 -> "=vvvv^^^^^^^^";
+                case 10 -> "=^^^^^^^^vvd^";
+                case 13 -> "=vv^^^^^^^^^^";
+                default -> "=vvv^^^^^^^^^";
+            }, "");
             jdbc.update("INSERT INTO stock_sector VALUES (?, ?)", code(n), n == 3 ? null : sector);
-            jdbc.update("UPDATE daily_indicator SET rs_rating = 80, volume_ratio = 2, high_gap_pct = 5,"
+            jdbc.update("UPDATE daily_indicator SET rs_rating = 80, high_gap_pct = 5,"
                     + " is_above_ma50 = true WHERE stock_code = ?", code(n));
         }
         change("daily_price", 2, "market = 'KOSDAQ'");
-        change("daily_indicator", 4, "volume_ratio = 1.9");
-        change("daily_indicator", 5, "volume_ratio = NULL");
         change("daily_indicator", 6, "rs_rating = 79");
         change("daily_indicator", 7, "rs_rating = NULL");
-        change("daily_indicator", 8, "high_gap_pct = 5.1");
+        // 반올림하면 5%가 된다.
+        change("daily_indicator", 8, "high_gap_pct = 5.004");
         change("daily_indicator", 9, "high_gap_pct = NULL");
         change("daily_indicator", 11, "is_above_ma50 = false");
         change("daily_indicator", 12, "is_above_ma50 = NULL");
-        // 100000에서 100999로 올라 0.999%다. 반올림하면 1%가 된다.
-        jdbc.update("UPDATE daily_price SET open_price = open_price * 100, high_price = high_price * 100,"
-                + " low_price = low_price * 100, close_price = close_price * 100, price_change = price_change * 100"
-                + " WHERE stock_code = ?", code(13));
-        change("daily_price", 13, "close_price = 100999, price_change = 999");
-        // 상장 첫날이라 기준가가 0이고 등락률이 없다.
-        bars(code(14), "=", "");
-        change("daily_price", 14, "price_change = close_price");
 
         Map<String, List<Integer>> failing = new LinkedHashMap<>();
         failing.put("\"market\": \"KOSPI\"", List.of(2));
         failing.put("\"sectorId\": " + sector, List.of(3));
-        failing.put("\"minVolumeRatio\": 2", List.of(4, 5));
+        failing.put("\"minBullishDays\": 2", List.of(4));
         failing.put("\"minRs\": 80", List.of(6, 7));
         failing.put("\"maxGap\": 5", List.of(8, 9));
         failing.put("\"minRisingDays\": 2", List.of(10));
         failing.put("\"aboveMa50\": true", List.of(11, 12));
-        failing.put("\"minChangeRate\": 1", List.of(13));
-        failing.put("\"candle\": \"up\"", List.of());
-        failing.put("\"minPsychology\": 75", List.of());
+        failing.put("\"minPsychology\": 75", List.of(5));
+        failing.put("\"maxPsychology\": 75", List.of(13));
 
         assertThat(codes(search(String.join(", ", failing.keySet())))).containsExactly(code(1));
         failing.forEach((removed, numbers) -> {
@@ -102,7 +98,6 @@ class ScreenerTest {
         // false는 생략과 같다.
         assertThat(codes(search(String.join(", ", failing.keySet()).replace("true", "false"))))
                 .containsExactlyInAnyOrder(code(1), code(11), code(12));
-        assertThat(codes(search("\"minChangeRate\": -100"))).hasSize(13).doesNotContain(code(14));
     }
 
     /**
@@ -152,8 +147,6 @@ class ScreenerTest {
             "minRisingDays": 3                      | 1269
             "minRisingDays": 20                     | 9
             "minBullishDays": 3, "minRisingDays": 3 | 169
-            "candle": "up"                          | 13456789B
-            "candle": "down"                        | 2
             """)
     void 연속_양봉과_연속_상승은_기준일부터_끊기기_전까지_센다(String conditions, String expected) {
         bars("000010", "v^^^", "v");
@@ -207,13 +200,13 @@ class ScreenerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"\"goldenCross\": {}", "\"rs\": 80", "\"market\": \"NYSE\"", "\"sectorId\": 0",
-            "\"sectorId\": \"1\"", "\"candle\": \"flat\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
+            "\"sectorId\": \"1\"", "\"candle\": \"up\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
             "\"minBullishDays\": 2.5", "\"minRisingDays\": 1", "\"minRisingDays\": 21", "\"minRisingDays\": \"5\"",
             "\"minPsychology\": -1", "\"minPsychology\": 101", "\"minPsychology\": 74.5", "\"maxPsychology\": -1",
             "\"maxPsychology\": 101", "\"minPsychology\": 76, \"maxPsychology\": 75", "\"minRs\": 0",
             "\"minRs\": 100", "\"minRs\": \"80\"", "\"minRs\": \"\"", "\"minRs\": 80.5", "\"minRs\": 80.0",
-            "\"maxGap\": -1", "\"maxGap\": 101", "\"minVolumeRatio\": -0.1", "\"minVolumeRatio\": \"2\"",
-            "\"minChangeRate\": \"3\"", "\"aboveMa50\": \"true\"", "\"aboveMa50\": 1", "\"sort\": \"isin_code\"",
+            "\"maxGap\": -1", "\"maxGap\": 101", "\"minVolumeRatio\": 2", "\"minChangeRate\": 3",
+            "\"aboveMa50\": \"true\"", "\"aboveMa50\": 1", "\"sort\": \"isin_code\"",
             "\"dir\": \"up\"", "\"page\": 0", "\"page\": \"1\"", "\"minRs\": "})
     void 모르는_필드와_틀린_형식과_범위를_벗어난_값은_COMMON_001이다(String field) {
         assertFailure("COMMON-001", field);
@@ -228,10 +221,9 @@ class ScreenerTest {
     /** 범위의 양 끝과, 생략과 같은 null은 받는다. */
     @ParameterizedTest
     @ValueSource(strings = {
-            "\"minPsychology\": 0, \"maxPsychology\": 0, \"minRs\": 1, \"maxGap\": 0, \"minVolumeRatio\": 0",
-            "\"minPsychology\": 100, \"maxPsychology\": 100, \"minRs\": 99, \"maxGap\": 100, \"minChangeRate\": -1.5,"
-                    + " \"minVolumeRatio\": 2.5",
-            "\"market\": null, \"sectorId\": null, \"candle\": null, \"maxPsychology\": null, \"sort\": null,"
+            "\"minPsychology\": 0, \"maxPsychology\": 0, \"minRs\": 1, \"maxGap\": 0",
+            "\"minPsychology\": 100, \"maxPsychology\": 100, \"minRs\": 99, \"maxGap\": 100",
+            "\"market\": null, \"sectorId\": null, \"maxPsychology\": null, \"sort\": null,"
                     + " \"page\": null"})
     void 범위의_양_끝과_null은_받는다(String fields) {
         assertCounts(search(fields), 0, 0);
