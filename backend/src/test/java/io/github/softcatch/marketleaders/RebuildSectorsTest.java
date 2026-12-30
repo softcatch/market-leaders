@@ -44,10 +44,12 @@ class RebuildSectorsTest {
             000050,의약,바이오
             000060,의약,바이오
             000070,서비스,게임
+            000071,서비스,게임
+            000072,서비스,게임
             000080,,
             """;
 
-    /** 분류를 바꾼 표. 000030의 산업군, 바이오의 대분류, 000070의 산업군 이름이 다르고 서비스 대상인 000080이 없다. */
+    /** 분류를 바꾼 표. 000030의 산업군, 바이오의 대분류, 게임의 이름이 다르고 서비스 대상인 000080이 없다. */
     private static final String CHANGED_CSV = CSV.replace("000030,전기,반도체", "000030,헬스,바이오")
             .replace("의약", "헬스").replace("게임", "오락").replace("000080,,\n", "");
 
@@ -64,9 +66,9 @@ class RebuildSectorsTest {
             "반도체 KOSPI 100 2 - - - - - -");
 
     private static final List<String> DAY_253 = List.of(
-            "게임 ALL 120 1 - - 000070 0 1 0", // 마지막 지수 120에 잇는다.
+            "게임 ALL 120 3 - - 000070 0 1 0", // 마지막 지수 120에 잇는다. 252거래일 전이 첫 지수보다 앞이라 RS가 없다.
             "게임 KOSDAQ - 0 - - - - - -",
-            "게임 KOSPI 120 1 - - 000070 0 1 0",
+            "게임 KOSPI 120 3 - - 000070 0 1 0",
             "바이오 ALL 105 3 1 2 000050 0 1.5 1", // (10% + 0%) / 2. 합병 첫날인 000060은 뺀다.
             "바이오 KOSDAQ 105 3 99 1 000050 0 1.5 1", // 이 범위에는 혼자다.
             "바이오 KOSPI - 0 - - - - - -",
@@ -75,13 +77,13 @@ class RebuildSectorsTest {
             "반도체 KOSPI 120 2 - - 000020 2 2.25 2");
 
     private static final List<String> DAY_254 = List.of(
-            "게임 ALL 132 1 - - 000070 0 1 0",
+            "게임 ALL 132 3 - - 000070 0 1 0",
             "게임 KOSDAQ - 0 - - - - - -",
-            "게임 KOSPI 132 1 - - 000070 0 1 0",
+            "게임 KOSPI 132 3 - - 000070 0 1 0",
             "바이오 ALL 110.25 2 - - 000050 0 2 0", // 상장폐지된 000040이 빠져 두 종목이다. (0% + 10%) / 2
             "바이오 KOSDAQ 110.25 2 - - 000050 0 2 0",
             "바이오 KOSPI - 0 - - - - - -",
-            "반도체 ALL 114 3 99 1 000020 2 1.5 2", // (0% - 10%) / 2
+            "반도체 ALL 114 3 99 1 000020 2 1.5 2", // (0% - 10%) / 2. 252거래일 전이 비어 있어 첫날의 지수로 RS를 구한다.
             "반도체 KOSDAQ 100 1 - - 000030 0 0 0",
             "반도체 KOSPI 114 2 - - 000020 2 2.25 2");
 
@@ -119,6 +121,8 @@ class RebuildSectorsTest {
         type("000030", 1, "COMMON");
         save("000030", "KOSDAQ", 1, 252, 100, 0, 1, 10);
         save("000030", "KOSDAQ", 253, LAST, 100, 0, 0, 10);
+        // 둘째 날에는 반도체 종목이 하나도 없다.
+        jdbc.update("DELETE FROM daily_price WHERE trade_date = ?", day(2));
 
         type("000040", 1, "COMMON");
         type("000040", LAST, "UNKNOWN");
@@ -133,10 +137,15 @@ class RebuildSectorsTest {
         save("000060", "KOSDAQ", 254, 254, 5500, 500, 1, 10);
 
         type("000070", 1, "COMMON");
-        save("000070", "KOSPI", 1, 250, 100, 0, 1, 10);
+        save("000070", "KOSPI", 3, 250, 100, 0, 1, 10);
         save("000070", "KOSPI", 251, 251, 120, 20, 1, 10);
         save("000070", "KOSPI", 253, 253, 130, 10, 1, 10); // 252일의 시세가 없어 이날의 등락률은 쓰지 않는다.
         save("000070", "KOSPI", 254, 254, 143, 13, 1, 10);
+        // 게임을 3종목으로 만들지만 거래량이 0이라 지수는 바꾸지 않는다.
+        for (String code : List.of("000071", "000072")) {
+            type(code, 253, "COMMON");
+            save(code, "KOSPI", 253, LAST, 1, 0, 0, 10);
+        }
 
         type("000080", 1, "COMMON");
         save("000080", "KOSPI", 1, LAST, 100, 0, 1, 10);
@@ -172,7 +181,8 @@ class RebuildSectorsTest {
         assertThat(jdbc.queryForObject("SELECT concat_ws(' ', min(trade_date), max(trade_date), count(*))"
                 + " FROM sector_daily", String.class)).isEqualTo(day(1) + " " + day(LAST) + " " + LAST * 9);
         assertThat(classification()).containsExactly("000010 전기 반도체", "000020 전기 반도체", "000030 전기 반도체",
-                "000040 의약 바이오", "000050 의약 바이오", "000060 의약 바이오", "000070 서비스 게임", "000080 - -");
+                "000040 의약 바이오", "000050 의약 바이오", "000060 의약 바이오", "000070 서비스 게임",
+                "000071 서비스 게임", "000072 서비스 게임", "000080 - -");
     }
 
     @Test
@@ -206,7 +216,8 @@ class RebuildSectorsTest {
         sectors.run(CHANGED_CSV, LIMIT);
         assertThat(jdbc.queryForObject(ids, String.class)).isEqualTo(kept);
         assertThat(classification()).containsExactly("000010 전기 반도체", "000020 전기 반도체", "000030 헬스 바이오",
-                "000040 헬스 바이오", "000050 헬스 바이오", "000060 헬스 바이오", "000070 서비스 오락");
+                "000040 헬스 바이오", "000050 헬스 바이오", "000060 헬스 바이오", "000070 서비스 오락",
+                "000071 서비스 오락", "000072 서비스 오락");
         assertThat(rows(LAST)).hasSize(9).contains("바이오 ALL 110.25 3 99 1 000050 0 1 0")
                 .noneMatch(row -> row.startsWith("게임"));
     }
@@ -262,6 +273,19 @@ class RebuildSectorsTest {
         assertThatThrownBy(() -> sectors.run(CSV, LIMIT)).hasMessageContaining(day(253).toString());
 
         assertThat(snapshot()).isEmpty();
+    }
+
+    @Test
+    void 시세를_다_받지_않은_거래일이_중간에_있으면_계산하지_않고_그_날짜를_알리며_이전_결과가_남는다() {
+        sectors.run(CSV, LIMIT);
+        List<String> before = snapshot();
+        // 종목 지표가 없는 처음 252거래일 안이라 지표로는 알 수 없다.
+        jdbc.update("DELETE FROM daily_price WHERE trade_date = ?", day(100));
+        jdbc.update("DELETE FROM collection_log WHERE dataset = 'STOCK_QUOTE' AND base_date = ?", day(100));
+
+        assertThatThrownBy(() -> sectors.run(CSV, LIMIT)).hasMessageContaining(day(100).toString());
+
+        assertThat(snapshot()).isEqualTo(before);
     }
 
     @ParameterizedTest
