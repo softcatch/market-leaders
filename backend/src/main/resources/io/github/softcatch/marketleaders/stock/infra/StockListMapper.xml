@@ -47,7 +47,8 @@
     </select>
 
     <!-- 종목마다 최근 일봉을 필요한 수만큼만 읽는다. nth는 기준일이 1이고 과거로 갈수록 커진다.
-         rose는 직전 일봉의 수정 종가와 비교한다. 기준가가 바뀐 날은 그 값이 base_price이고, 직전 일봉이 없으면 NULL이다.
+         rose는 전일 대비로 판단한다. 기준가(종가 - 전일 대비)보다 올랐는지와 같아 기준가가 바뀐 날도 맞다.
+         직전 일봉이 없으면 NULL이다. 상장 첫날과 스팩 합병 첫날을 세지 않기 위해서다.
          12는 투자심리도에 쓰는 일봉 수다. -->
     <select id="findCodesByBars" resultType="string">
         <bind name="barCount" value="screen.barCount()"/>
@@ -62,16 +63,13 @@
                 count(*) FILTER (WHERE nth &lt;= 12 AND rose) AS risen,
                 count(*) FILTER (WHERE nth &lt;= #{screen.minBullishDays,jdbcType=INTEGER} AND close_price > open_price) AS bullish_days,
                 count(*) FILTER (WHERE nth &lt;= #{screen.minRisingDays,jdbcType=INTEGER} AND rose) AS rising_days
-            FROM (SELECT nth, open_price, close_price,
-                      close_price > CASE WHEN previous_close IS NOT NULL THEN coalesce(base_price, previous_close) END AS rose
-                  FROM (SELECT stock_code, trade_date, open_price, close_price,
-                            row_number() OVER recent AS nth, lead(close_price) OVER recent AS previous_close
-                        FROM daily_price
-                        WHERE stock_code = indicator.stock_code AND trade_date &lt;= #{date}
-                          AND trade_date >= coalesce(merged_on, '-infinity')
-                        WINDOW recent AS (ORDER BY trade_date DESC)
-                        LIMIT #{barCount}) bar
-                  LEFT JOIN price_adjustment USING (stock_code, trade_date)) compared_bar) bars
+            FROM (SELECT open_price, close_price, row_number() OVER recent AS nth,
+                      CASE WHEN lead(true) OVER recent THEN price_change > 0 END AS rose
+                  FROM daily_price
+                  WHERE stock_code = indicator.stock_code AND trade_date &lt;= #{date}
+                    AND trade_date >= coalesce(merged_on, '-infinity')
+                  WINDOW recent AS (ORDER BY trade_date DESC)
+                  LIMIT #{barCount}) bar) bars
         WHERE indicator.trade_date = #{date}
         <if test="screen.hasPsychology()">AND traded = 1 AND compared = 12</if>
         <if test="screen.minPsychology != null">AND risen * 100 >= #{screen.minPsychology} * 12</if>
