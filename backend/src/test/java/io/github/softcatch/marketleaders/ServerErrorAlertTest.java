@@ -3,10 +3,15 @@ package io.github.softcatch.marketleaders;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.softcatch.marketleaders.notification.domain.OperatorChannel;
+import jakarta.servlet.Filter;
+import java.io.IOException;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -22,6 +27,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
@@ -42,10 +49,15 @@ class ServerErrorAlertTest {
     private static final Duration INTERVAL = Duration.ofMinutes(10);
     private static final FakeClock CLOCK = new FakeClock();
     private static final BlockingQueue<String> ALERTS = new LinkedBlockingQueue<>();
+    /** 큰 응답의 처리가 예외 처리까지 끝나면 연결이 끊겨 있었는지를 담는다. */
+    private static final BlockingQueue<Boolean> DISCONNECTED = new LinkedBlockingQueue<>();
     private static volatile OperatorChannel slack;
 
     @Autowired
     private RestTestClient client;
+
+    @LocalServerPort
+    private int port;
 
     /** 앱이 기억하는 앞 테스트의 건수를 알림 한 번으로 비우고, 다음 알림을 보낼 수 있는 시각으로 옮긴다. */
     @BeforeEach
@@ -128,6 +140,24 @@ class ServerErrorAlertTest {
         nextAlert();
     }
 
+    /** 끊은 것에 알림이 가면 10분에 1건을 먼저 써서, 이어서 난 진짜 500의 알림이 가지 않는다. */
+    @Test
+    void 사용자가_응답을_받다가_연결을_끊으면_알리지_않고_이어서_난_500을_알린다() throws Exception {
+        try (Socket socket = new Socket("localhost", port)) {
+            socket.setSoLinger(true, 0); // 닫는 즉시 서버의 쓰기가 실패하게 한다.
+            socket.getOutputStream().write("GET /probe/large HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                    .getBytes(StandardCharsets.US_ASCII));
+            assertThat(socket.getInputStream().read()).as("응답의 첫 바이트").isEqualTo('H');
+        }
+        assertThat(DISCONNECTED.poll(10, TimeUnit.SECONDS)).as("서버가 끊긴 연결의 처리를 끝낸다").isTrue();
+
+        fail500();
+
+        assertThat(nextAlert()).contains("/probe/{code}/throw", "IllegalStateException")
+                .doesNotContain("보내지 않은"); // 끊은 것은 건수로도 세지 않는다.
+        assertThat(ALERTS).isEmpty();
+    }
+
     private void fail500() {
         client.get().uri("/probe/000010/throw").exchange()
                 .expectStatus().isEqualTo(500)
@@ -165,6 +195,27 @@ class ServerErrorAlertTest {
             return text -> slack.post(text);
         }
 
+        /** 예외 처리까지 끝난 뒤 다시 써 보아 연결이 끊겼는지 확인한다. */
+        @Bean
+        FilterRegistrationBean<Filter> largeResponseFinished() {
+            var registration = new FilterRegistrationBean<Filter>((request, response, chain) -> {
+                try {
+                    chain.doFilter(request, response);
+                } finally {
+                    boolean disconnected = false;
+                    try {
+                        response.getOutputStream().write(' ');
+                        response.flushBuffer();
+                    } catch (IOException e) {
+                        disconnected = true;
+                    }
+                    DISCONNECTED.add(disconnected);
+                }
+            });
+            registration.addUrlPatterns("/probe/large");
+            return registration;
+        }
+
         @Bean
         ProbeController probeController() {
             return new ProbeController() {};
@@ -178,6 +229,12 @@ class ServerErrorAlertTest {
         @GetMapping("/probe/number")
         int number(@RequestParam int value) {
             return value;
+        }
+
+        /** 소켓 버퍼에 다 들어가지 않는 크기라, 받는 쪽이 읽지 않으면 끊길 때까지 쓰는 중이다. */
+        @GetMapping("/probe/large")
+        List<String> large() {
+            return List.of("x".repeat(20_000_000));
         }
 
         @GetMapping("/probe/{code}/throw")
