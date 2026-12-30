@@ -6,12 +6,19 @@ import io.github.softcatch.marketleaders.notification.domain.OperatorChannel;
 import jakarta.servlet.Filter;
 import java.io.IOException;
 import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -36,6 +43,8 @@ import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -72,7 +81,7 @@ class ServerErrorAlertTest {
 
     /** 400이나 404에 알림이 가면 10분에 1건을 먼저 써서 첫 알림이 500의 것이 아니게 된다. 뒤쪽 행은 Spring이 500으로 정한 예외다. */
     @ParameterizedTest
-    @CsvSource({"throw, IllegalStateException", "unwritable, HttpMessageNotWritableException"})
+    @CsvSource({"throw, IllegalArgumentException", "unwritable, HttpMessageNotWritableException"})
     void 응답이_500일_때만_알리고_문구에는_받은_값과_예외_메시지가_없다(String path, String exception)
             throws InterruptedException {
         CLOCK.now = CLOCK.now.atZone(CLOCK.getZone()).plusDays(1).withHour(14).withMinute(7).toInstant();
@@ -153,8 +162,29 @@ class ServerErrorAlertTest {
 
         fail500();
 
-        assertThat(nextAlert()).contains("/probe/{code}/throw", "IllegalStateException")
+        assertThat(nextAlert()).contains("/probe/{code}/throw", "IllegalArgumentException")
                 .doesNotContain("보내지 않은"); // 끊은 것은 건수로도 세지 않는다.
+        assertThat(ALERTS).isEmpty();
+    }
+
+    /** 500이 되면 로그인 없이 보낸 요청 하나가 10분에 1건을 먼저 써서, 이어서 난 진짜 500의 알림을 가린다. */
+    @ParameterizedTest
+    @CsvSource({
+            "GET, /probe/none, multipart/form-data", // boundary가 없다.
+            "POST, /probe/body, */*"})
+    void 잘못된_Content_Type은_400이고_알리지_않고_이어서_난_500을_알린다(String method, String path, String contentType)
+            throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                .method(method, BodyPublishers.ofString("{}")).header("Content-Type", contentType).build();
+        HttpResponse<String> response;
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            response = http.send(request, BodyHandlers.ofString());
+        }
+
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
+        assertThat(response.body()).contains("\"COMMON-001\"");
+        fail500();
+        assertThat(nextAlert()).contains("/probe/{code}/throw").doesNotContain("보내지 않은");
         assertThat(ALERTS).isEmpty();
     }
 
@@ -231,15 +261,21 @@ class ServerErrorAlertTest {
             return value;
         }
 
+        @PostMapping("/probe/body")
+        Map<String, Object> body(@RequestBody Map<String, Object> body) {
+            return body;
+        }
+
         /** 소켓 버퍼에 다 들어가지 않는 크기라, 받는 쪽이 읽지 않으면 끊길 때까지 쓰는 중이다. */
         @GetMapping("/probe/large")
         List<String> large() {
             return List.of("x".repeat(20_000_000));
         }
 
+        /** 잘못된 Content-Type과 같은 종류의 예외다. 이 종류를 모두 400으로 바꾸면 진짜 500을 놓친다. */
         @GetMapping("/probe/{code}/throw")
         String fail(@PathVariable String code) {
-            throw new IllegalStateException("SECRETMESSAGE " + code);
+            throw new IllegalArgumentException("SECRETMESSAGE " + code);
         }
 
         @GetMapping("/probe/{code}/unwritable")
