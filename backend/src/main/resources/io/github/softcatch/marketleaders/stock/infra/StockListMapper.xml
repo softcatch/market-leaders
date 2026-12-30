@@ -19,23 +19,10 @@
             AND stock_code = ANY (#{condition.codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
         </if>
         <if test="condition.screen != null">
-            <if test="condition.screen.bullish != null">
-                AND price.close_price
-                <choose><when test="condition.screen.bullish">></when><otherwise>&lt;</otherwise></choose>
-                price.open_price
-            </if>
-            <if test="condition.screen.minVolumeRatio != null">
-                AND indicator.volume_ratio >= #{condition.screen.minVolumeRatio}
-            </if>
-            <if test="condition.screen.minChangeRate != null">
-                AND <include refid="changeRate"/> >= #{condition.screen.minChangeRate}
-            </if>
             <if test="condition.screen.maxGap != null">AND indicator.high_gap_pct &lt;= #{condition.screen.maxGap}</if>
             <if test="condition.screen.aboveMa50">AND indicator.is_above_ma50</if>
         </if>
     </sql>
-
-    <sql id="changeRate">price.price_change * 100 / NULLIF(price.close_price - price.price_change, 0)</sql>
 
     <select id="count" resultType="int">
         SELECT count(*) <include refid="matched"/>
@@ -47,7 +34,7 @@
     <select id="find" resultType="io.github.softcatch.marketleaders.stock.domain.ListedStockQuote">
         SELECT stock_code AS code, stock.name COLLATE "ko-x-icu" AS name, price.market AS market,
             sector_id, sector.name COLLATE "ko-x-icu" AS sector, price.close_price AS close_price,
-            <include refid="changeRate"/> AS change_rate,
+            price.price_change * 100 / NULLIF(price.close_price - price.price_change, 0) AS change_rate,
             indicator.rs_rating AS rs, indicator.volume_ratio AS volume_ratio, price.volume AS volume,
             price.trading_value AS trading_value, price.close_price * price.listed_shares AS market_cap,
             indicator.is_new_high AS is_new_high,

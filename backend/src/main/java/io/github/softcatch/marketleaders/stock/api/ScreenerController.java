@@ -30,15 +30,11 @@ class ScreenerController {
         Integer minPsychology = range(request.minPsychology, 0, 100);
         Integer maxPsychology = range(request.maxPsychology, 0, 100);
         require(minPsychology == null || maxPsychology == null || minPsychology <= maxPsychology);
-        require(request.minVolumeRatio == null || request.minVolumeRatio >= 0);
         ScreenCondition screen = new ScreenCondition(
-                request.candle == null ? null : RequestValues.oneOf(request.candle, "up", "down"),
                 range(request.minBullishDays, 2, 20),
                 range(request.minRisingDays, 2, 20),
                 minPsychology,
                 maxPsychology,
-                request.minVolumeRatio,
-                request.minChangeRate,
                 range(request.maxGap, 0, 100),
                 Boolean.TRUE.equals(request.aboveMa50));
         StockListCondition condition = new StockListCondition(
@@ -66,9 +62,8 @@ class ScreenerController {
         }
     }
 
-    record Conditions(String date, String market, Integer sectorId, String candle, Integer minBullishDays,
-            Integer minRisingDays, Integer minPsychology, Integer maxPsychology, Double minVolumeRatio,
-            Double minChangeRate, Integer minRs, Integer maxGap, Boolean aboveMa50, String sort, String dir,
-            Integer page) {
+    record Conditions(String date, String market, Integer sectorId, Integer minBullishDays, Integer minRisingDays,
+            Integer minPsychology, Integer maxPsychology, Integer minRs, Integer maxGap, Boolean aboveMa50,
+            String sort, String dir, Integer page) {
     }
 }
