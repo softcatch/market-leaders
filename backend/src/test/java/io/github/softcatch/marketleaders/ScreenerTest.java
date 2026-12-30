@@ -71,7 +71,11 @@ class ScreenerTest {
         change("daily_indicator", 9, "high_gap_pct = NULL");
         change("daily_indicator", 11, "is_above_ma50 = false");
         change("daily_indicator", 12, "is_above_ma50 = NULL");
-        change("daily_price", 13, "close_price = 1009, price_change = 9");
+        // 100000에서 100999로 올라 0.999%다. 반올림하면 1%가 된다.
+        jdbc.update("UPDATE daily_price SET open_price = open_price * 100, high_price = high_price * 100,"
+                + " low_price = low_price * 100, close_price = close_price * 100, price_change = price_change * 100"
+                + " WHERE stock_code = ?", code(13));
+        change("daily_price", 13, "close_price = 100999, price_change = 999");
         // 상장 첫날이라 기준가가 0이고 등락률이 없다.
         bars(code(14), "=", "");
         change("daily_price", 14, "price_change = close_price");
@@ -95,6 +99,9 @@ class ScreenerTest {
             String rest = failing.keySet().stream().filter(c -> !c.equals(removed)).collect(Collectors.joining(", "));
             assertThat(codes(search(rest))).as(removed + " 없이").containsExactlyInAnyOrderElementsOf(expected);
         });
+        // false는 생략과 같다.
+        assertThat(codes(search(String.join(", ", failing.keySet()).replace("true", "false"))))
+                .containsExactlyInAnyOrder(code(1), code(11), code(12));
         assertThat(codes(search("\"minChangeRate\": -100"))).hasSize(13).doesNotContain(code(14));
     }
 
@@ -133,18 +140,19 @@ class ScreenerTest {
     /**
      * 1은 3일, 2는 음봉으로 3일 오름, 3은 양봉으로 3일 내림, 4와 5는 보합과 거래 없는 날에 끊긴다.
      * 6은 액면분할한 날에 올랐고 7은 액면병합한 날에 내렸다. 8은 합병 첫날이라 비교할 전날이 없다. 9는 20일이다.
-     * 0은 그날 거래가 없고 A는 시가와 종가가 같다. 다음 날은 모두 내린다.
+     * 0은 그날 거래가 없고 A는 시가와 종가가 같다.
+     * B는 상장한 지 이틀째이고 이틀 모두 양봉이다. 상장 첫날은 거래소 전일 대비가 양수여도 오른 날로 세지 않는다. 다음 날은 모두 내린다.
      */
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            "minBullishDays": 2                     | 13456789
+            "minBullishDays": 2                     | 13456789B
             "minBullishDays": 3                     | 1369
             "minBullishDays": 20                    | 9
             "minRisingDays": 2                      | 1245679
             "minRisingDays": 3                      | 1269
             "minRisingDays": 20                     | 9
             "minBullishDays": 3, "minRisingDays": 3 | 169
-            "candle": "up"                          | 13456789
+            "candle": "up"                          | 13456789B
             "candle": "down"                        | 2
             """)
     void 연속_양봉과_연속_상승은_기준일부터_끊기기_전까지_센다(String conditions, String expected) {
@@ -159,6 +167,7 @@ class ScreenerTest {
         bars("000090", "v" + "^".repeat(20), "v");
         bars("000000", "^^^-", "v");
         bars("0000A0", "^^^=", "v");
+        bars("0000B0", "^^", "v");
         adjustments.refresh();
 
         assertThat(order(search(conditions))).isEqualTo(expected);
@@ -169,7 +178,7 @@ class ScreenerTest {
     void 응답과_정렬은_종목_목록과_같고_산업군이_있어도_50개씩_나눈다() {
         long sector = sector("가짜반도체");
         for (int n = 1; n <= 60; n++) {
-            bars(code(n), "^", "");
+            bars(code(n), "^", "^");
             change("daily_price", n, "listed_shares = " + (n * 7 % 61));
             jdbc.update("INSERT INTO stock_sector VALUES (?, ?)", code(n), n <= 55 ? sector : null);
         }
@@ -180,6 +189,10 @@ class ScreenerTest {
                     .expectBody().json(list("sort=marketCap&dir=asc&page=" + page), JsonCompareMode.STRICT);
         }
         post("\"date\": \"" + DAY + "\"").expectBody().json(list(""), JsonCompareMode.STRICT);
+        // {}는 공개된 최근 날짜의 전체 종목이다.
+        post("").expectStatus().isOk().expectBody()
+                .jsonPath("$.asOf").isEqualTo(DAY.plusDays(1).toString())
+                .jsonPath("$.data.totalCount").isEqualTo(60);
 
         List<String> seen = new ArrayList<>();
         for (int page = 1; page <= 2; page++) {
@@ -194,22 +207,30 @@ class ScreenerTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"\"goldenCross\": {}", "\"rs\": 80", "\"market\": \"NYSE\"", "\"sectorId\": 0",
-            "\"sectorId\": \"abc\"", "\"candle\": \"flat\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
-            "\"minBullishDays\": 2.5", "\"minRisingDays\": 1", "\"minRisingDays\": 21", "\"minRisingDays\": \"abc\"",
+            "\"sectorId\": \"1\"", "\"candle\": \"flat\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
+            "\"minBullishDays\": 2.5", "\"minRisingDays\": 1", "\"minRisingDays\": 21", "\"minRisingDays\": \"5\"",
             "\"minPsychology\": -1", "\"minPsychology\": 101", "\"minPsychology\": 74.5", "\"maxPsychology\": -1",
-            "\"maxPsychology\": 101", "\"minRs\": 0", "\"minRs\": 100", "\"maxGap\": -1", "\"maxGap\": 101",
-            "\"minVolumeRatio\": -0.1", "\"minVolumeRatio\": \"abc\"", "\"minChangeRate\": \"abc\"",
-            "\"aboveMa50\": \"abc\"", "\"sort\": \"isin_code\"", "\"dir\": \"up\"", "\"page\": 0", "\"page\": \"abc\"",
-            "\"minRs\": "})
+            "\"maxPsychology\": 101", "\"minPsychology\": 76, \"maxPsychology\": 75", "\"minRs\": 0",
+            "\"minRs\": 100", "\"minRs\": \"80\"", "\"minRs\": \"\"", "\"minRs\": 80.5", "\"minRs\": 80.0",
+            "\"maxGap\": -1", "\"maxGap\": 101", "\"minVolumeRatio\": -0.1", "\"minVolumeRatio\": \"2\"",
+            "\"minChangeRate\": \"3\"", "\"aboveMa50\": \"true\"", "\"aboveMa50\": 1", "\"sort\": \"isin_code\"",
+            "\"dir\": \"up\"", "\"page\": 0", "\"page\": \"1\"", "\"minRs\": "})
     void 모르는_필드와_틀린_형식과_범위를_벗어난_값은_COMMON_001이다(String field) {
         assertFailure("COMMON-001", field);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "null", "[]"})
+    void 본문이_객체가_아니면_COMMON_001이다(String body) {
+        postBody(body).expectStatus().isBadRequest().expectBody().jsonPath("$.error.code").isEqualTo("COMMON-001");
     }
 
     /** 범위의 양 끝과, 생략과 같은 null은 받는다. */
     @ParameterizedTest
     @ValueSource(strings = {
             "\"minPsychology\": 0, \"maxPsychology\": 0, \"minRs\": 1, \"maxGap\": 0, \"minVolumeRatio\": 0",
-            "\"minPsychology\": 100, \"maxPsychology\": 100, \"minRs\": 99, \"maxGap\": 100, \"minChangeRate\": -1.5",
+            "\"minPsychology\": 100, \"maxPsychology\": 100, \"minRs\": 99, \"maxGap\": 100, \"minChangeRate\": -1.5,"
+                    + " \"minVolumeRatio\": 2.5",
             "\"market\": null, \"sectorId\": null, \"candle\": null, \"maxPsychology\": null, \"sort\": null,"
                     + " \"page\": null"})
     void 범위의_양_끝과_null은_받는다(String fields) {
@@ -225,8 +246,11 @@ class ScreenerTest {
     // ---- 도구
 
     private RestTestClient.ResponseSpec post(String fields) {
-        return client.post().uri("/api/screener").contentType(MediaType.APPLICATION_JSON)
-                .body("{" + fields + "}").exchange();
+        return postBody("{" + fields + "}");
+    }
+
+    private RestTestClient.ResponseSpec postBody(String body) {
+        return client.post().uri("/api/screener").contentType(MediaType.APPLICATION_JSON).body(body).exchange();
     }
 
     /** DAY의 결과 */
