@@ -32,7 +32,7 @@ public class FindStockDetail {
     public StockDetail find(String code) {
         LocalDate asOf = tradingDates.latest();
         StockListCondition condition =
-                new StockListCondition("ALL", null, false, new String[] {code}, StockSort.RS, false, 1);
+                new StockListCondition("ALL", null, null, false, new String[] {code}, StockSort.RS, false, 1);
         List<ListedStockQuote> found = stocks.find(asOf, condition, 1, 0);
         if (found.isEmpty() || delistedStocks.on(asOf).contains(code)) {
             throw new ApiException(ErrorCode.STOCK_001);

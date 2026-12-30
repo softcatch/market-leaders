@@ -42,10 +42,6 @@ class StockListController {
             @RequestParam(required = false) String sort,
             @RequestParam(required = false) String dir,
             @RequestParam(required = false) String page) {
-        // 산업군이 없는 동안 무시하면 산업군으로 거른 것처럼 전체 종목이 나온다.
-        if (sectorId != null) {
-            throw invalid();
-        }
         StockSort stockSort = sort == null ? StockSort.RS
                 : StockSort.of(sort).orElseThrow(StockListController::invalid);
         boolean ascending = dir == null ? stockSort.ascendingByDefault() : RequestValues.oneOf(dir, "asc", "desc");
@@ -54,12 +50,14 @@ class StockListController {
         boolean bySearchRank = search != null && sort == null;
         StockListCondition condition = new StockListCondition(
                 RequestValues.market(market),
+                sectorId == null ? null : RequestValues.integer(sectorId, 1, Integer.MAX_VALUE),
                 minRs == null ? null : RequestValues.integer(minRs, 1, 99),
                 newHigh != null && RequestValues.oneOf(newHigh, "true", "false"),
                 codes == null ? null : codes(codes),
                 bySearchRank ? StockSort.MARKET_CAP : stockSort,
                 !bySearchRank && ascending,
-                page == null || codes != null ? 1 : RequestValues.integer(page, 1, Integer.MAX_VALUE));
+                page == null || codes != null || sectorId != null ? 1
+                        : RequestValues.integer(page, 1, Integer.MAX_VALUE));
         StockList found = stockList.find(date, condition, search, bySearchRank);
         List<StockItem> items = found.stocks().stream()
                 .map(stock -> StockItem.of(stock, found.delistedCodes().contains(stock.code()))).toList();

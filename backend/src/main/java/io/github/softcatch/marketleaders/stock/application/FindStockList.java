@@ -49,9 +49,9 @@ public class FindStockList {
         } else {
             List<ListedStockQuote> matched = search(asOf, condition, search, bySearchRank);
             totalCount = matched.size();
-            page = condition.codes() == null ? matched.stream().skip(offset).limit(PAGE_SIZE).toList() : matched;
+            page = condition.paged() ? matched.stream().skip(offset).limit(PAGE_SIZE).toList() : matched;
         }
-        int totalPages = condition.codes() == null ? Math.ceilDiv(totalCount, PAGE_SIZE) : Math.min(totalCount, 1);
+        int totalPages = condition.paged() ? Math.ceilDiv(totalCount, PAGE_SIZE) : Math.min(totalCount, 1);
         return new StockList(asOf, totalCount, totalPages, page, delistedStocks.on(tradingDates.latest()));
     }
 

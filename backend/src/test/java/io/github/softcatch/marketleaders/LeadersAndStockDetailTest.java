@@ -56,18 +56,21 @@ class LeadersAndStockDetailTest {
         indicator("000020", MON, 80, true, "0", 400, 500, null);
         leader("000030", MON, "KOSDAQ", 90, false, "5");
         leader("000040", MON, "KOSPI", 90, false, "5.004");
+        long sector = sector("조선");
+        classify("000010", sector);
 
         client.get().uri("/api/leaders").exchange()
                 .expectStatus().isOk()
                 .expectBody().json("""
                         {"success": true, "asOf": "2025-03-10", "data": {"counts": {"breakout": 2, "near": 1}, "stocks": [
-                          {"code": "000010", "name": "가짜종목", "market": "KOSPI", "sector": null,
+                          {"code": "000010", "name": "가짜종목", "market": "KOSPI",
+                           "sector": {"id": %d, "name": "조선"},
                            "closePrice": 8150, "changeRate": -1.21, "rs": 97, "isDelisted": false,
                            "volumeRatio": 2.35, "highGapPct": 1.24, "low52w": 4100},
                           {"code": "000020", "name": "가짜종목", "market": "KOSDAQ", "sector": null,
                            "closePrice": 500, "changeRate": null, "rs": 80, "isDelisted": false,
                            "volumeRatio": null, "highGapPct": 0, "low52w": 400}]}}
-                        """, JsonCompareMode.STRICT);
+                        """.formatted(sector), JsonCompareMode.STRICT);
     }
 
     /** 000020과 000070은 RS 79다. 000080은 직전 252거래일에 거래가 없어 신고가를 판정하지 않은 종목이다. */
@@ -135,14 +138,18 @@ class LeadersAndStockDetailTest {
         history("000010", TUE, "UNKNOWN");
         price("000020", MON, "KOSDAQ", 8150, 8150, null, null);
         indicator("000020", MON, null, null, null, null, null, null);
+        long sector = sector("조선");
+        classify("000010", sector);
+        classify("000020", null);
 
         assertDetail("000010", """
                 {"success": true, "asOf": "2025-03-10", "data": {
-                  "code": "000010", "name": "가짜종목", "market": "KOSPI", "sector": null, "closePrice": 801,
+                  "code": "000010", "name": "가짜종목", "market": "KOSPI",
+                  "sector": {"id": %d, "name": "조선"}, "closePrice": 801,
                   "changeRate": 0.13, "rs": 97, "isDelisted": false, "volumeRatio": 2.35, "priceChange": 1,
                   "lowPrice": 790, "highPrice": 810, "low52w": 400, "high52w": 900,
                   "tradingValue": 94760000000, "marketCap": 2403000000000}}
-                """);
+                """.formatted(sector));
         assertDetail("000020", """
                 {"success": true, "asOf": "2025-03-10", "data": {
                   "code": "000020", "name": "가짜종목", "market": "KOSDAQ", "sector": null, "closePrice": 8150,
@@ -221,6 +228,17 @@ class LeadersAndStockDetailTest {
         jdbc.update("INSERT INTO daily_indicator (stock_code, trade_date, rs_rating, is_new_high, high_gap_pct,"
                 + " low_52w, high_52w, volume_ratio) VALUES (?, ?, ?, ?, ?::numeric, ?, ?, ?::numeric)",
                 code, day, rs, newHigh, gap, low52w, high52w, volumeRatio);
+    }
+
+    /** sectorId가 null이면 확인했지만 미정인 종목이다. 부르지 않은 종목은 분류표에 없다. */
+    private void classify(String code, Long sectorId) {
+        jdbc.update("INSERT INTO stock_sector VALUES (?, ?)", code, sectorId);
+    }
+
+    private long sector(String name) {
+        jdbc.update("INSERT INTO sector_category (name) VALUES ('가짜대분류') ON CONFLICT DO NOTHING");
+        return jdbc.queryForObject("INSERT INTO sector (category_id, name) SELECT category_id, ? FROM sector_category"
+                + " RETURNING sector_id", Long.class, name);
     }
 
     private void history(String code, LocalDate from, String type) {
