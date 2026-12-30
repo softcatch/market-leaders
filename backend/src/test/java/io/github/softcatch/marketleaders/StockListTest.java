@@ -58,12 +58,16 @@ class StockListTest {
         stock("000020", "가짜바이오", "KOSDAQ");
         price("000020", MON, "KOSDAQ", 8150, 8150, 0, 0, 1000);
         indicator("000020", MON, null, null, null);
+        long sector = sector("조선");
+        classify("000010", sector);
+        classify("000020", null);
 
         client.get().uri("/api/stocks").exchange()
                 .expectStatus().isOk()
                 .expectBody().json("""
                         {"success": true, "asOf": "2025-03-10", "data": {"totalCount": 2, "totalPages": 1, "stocks": [
-                          {"code": "000010", "name": "가짜중공업", "market": "KOSPI", "sector": null,
+                          {"code": "000010", "name": "가짜중공업", "market": "KOSPI",
+                           "sector": {"id": %d, "name": "조선"},
                            "closePrice": 801, "changeRate": 0.13, "rs": 97, "isDelisted": false, "volumeRatio": 2.35,
                            "volume": 1840000, "tradingValue": 94760000000, "marketCap": 2403000000000,
                            "isNewHigh": true},
@@ -71,7 +75,7 @@ class StockListTest {
                            "closePrice": 8150, "changeRate": null, "rs": null, "isDelisted": false,
                            "volumeRatio": null, "volume": 0, "tradingValue": 0, "marketCap": 8150000,
                            "isNewHigh": null}]}}
-                        """, JsonCompareMode.STRICT);
+                        """.formatted(sector), JsonCompareMode.STRICT);
     }
 
     @Test
@@ -114,8 +118,11 @@ class StockListTest {
         price("000020", MON, "KOSPI", 100, 0, 1, 1, 1);
         history("000020", FRI, "COMMON");
         history("000020", MON, "UNKNOWN");
+        long sector = sector("조선");
+        classify("000010", sector);
+        classify("000020", sector);
 
-        for (String query : List.of("", "&codes=000010,000020", "&query=가짜")) {
+        for (String query : List.of("", "&codes=000010,000020", "&query=가짜", "&sectorId=" + sector)) {
             String latest = get("market=ALL" + query);
             assertThat(codes(latest)).containsExactly("000010");
             assertCounts(latest, 1, 1);
@@ -218,10 +225,41 @@ class StockListTest {
         assertFailure("COMMON-001", "codes=" + String.join(",", all.subList(0, 101)));
     }
 
+    /** 105개 중 60개만 분류했다. 검색은 Java에서 거르므로 함께 보내 본다. */
+    @Test
+    void sectorId가_있으면_page를_무시하고_소속_종목을_모두_주며_없는_번호는_0건이다() {
+        List<String> members = 종목_105개를_둔다().subList(0, 60);
+        long sector = sector("조선");
+        members.forEach(code -> classify(code, sector));
+
+        for (String query : List.of("", "&query=가짜")) {
+            String body = get("page=abc&sectorId=" + sector + query);
+            assertThat(codes(body)).containsExactlyInAnyOrderElementsOf(members);
+            assertCounts(body, 60, 1);
+        }
+
+        String unknown = get("sectorId=" + (sector + 1000));
+        assertThat(codes(unknown)).isEmpty();
+        assertCounts(unknown, 0, 0);
+    }
+
+    /** 산업군의 번호 순서와 글자 수 순서는 이름순과 반대다. 000030은 미정이고 000040은 분류표에 없다. */
+    @ParameterizedTest
+    @CsvSource({"sort=sector, 2134", "sort=sector&dir=asc, 2134", "sort=sector&dir=desc, 1234"})
+    void 산업군은_이름순이고_dir을_생략하면_asc이며_산업군이_없는_종목은_방향과_관계없이_맨_뒤다(
+            String query, String expected) {
+        네_종목을_둔다();
+        classify("000010", sector("조선"));
+        classify("000020", sector("가짜반도체"));
+        classify("000030", null);
+
+        assertThat(order(get(query))).isEqualTo(expected);
+    }
+
     /** 이름만 있고 값이 빈 요청은 생략이 아니다. */
     @ParameterizedTest
-    @ValueSource(strings = {"market=NYSE", "sort=isin_code", "sort=", "sort=sector", "dir=up", "dir=", "sectorId=1",
-            "sectorId=", "page=0", "page=-1", "page=abc", "page=", "page=2147483648",
+    @ValueSource(strings = {"market=NYSE", "sort=isin_code", "sort=", "dir=up", "dir=", "sectorId=", "sectorId=abc",
+            "sectorId=0", "sectorId=-1", "sectorId=99999999999999999999", "page=0", "page=-1", "page=abc", "page=", "page=2147483648",
             "minRs=0", "minRs=100", "minRs=abc", "minRs=", "newHigh=abc", "newHigh=", "query=가\0"})
     void 허용하지_않은_값과_빈_값은_COMMON_001이다(String query) {
         assertFailure("COMMON-001", query);
@@ -369,6 +407,17 @@ class StockListTest {
     private void indicator(String code, LocalDate day, Integer rs, Boolean newHigh, String volumeRatio) {
         jdbc.update("INSERT INTO daily_indicator (stock_code, trade_date, rs_rating, is_new_high, volume_ratio)"
                 + " VALUES (?, ?, ?, ?, ?::numeric)", code, day, rs, newHigh, volumeRatio);
+    }
+
+    /** sectorId가 null이면 확인했지만 미정인 종목이다. 부르지 않은 종목은 분류표에 없다. */
+    private void classify(String code, Long sectorId) {
+        jdbc.update("INSERT INTO stock_sector VALUES (?, ?)", code, sectorId);
+    }
+
+    private long sector(String name) {
+        jdbc.update("INSERT INTO sector_category (name) VALUES ('가짜대분류') ON CONFLICT DO NOTHING");
+        return jdbc.queryForObject("INSERT INTO sector (category_id, name) SELECT category_id, ? FROM sector_category"
+                + " RETURNING sector_id", Long.class, name);
     }
 
     private void history(String code, LocalDate from, String type) {

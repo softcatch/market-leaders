@@ -3,9 +3,11 @@ package io.github.softcatch.marketleaders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.jayway.jsonpath.JsonPath;
 import io.github.softcatch.marketleaders.collector.application.PublishDailyIndicators;
 import io.github.softcatch.marketleaders.collector.application.PublishDailyIndicators.Result;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -16,14 +18,17 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 밀린 날짜의 검사와 공개를 실제 PostgreSQL로 확인한다. 종목과 시세는 모두 지어냈다. */
 @SpringBootTest
+@AutoConfigureRestTestClient
 @Import(PostgresTestConfiguration.class)
 class PublishDailyIndicatorsTest {
 
@@ -39,6 +44,8 @@ class PublishDailyIndicatorsTest {
     private TransactionTemplate transaction;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private RestTestClient client;
 
     /** 거래일은 1~5일이다. 2일까지 공개해 3~5일이 밀려 있다. */
     @BeforeEach
@@ -124,6 +131,30 @@ class PublishDailyIndicatorsTest {
                 "5 COMPLETED 지표 2 검사 4 산업군 3");
     }
 
+    /** 5일은 종목 목록만 받아 4일까지 공개된다. 분류표에 없는 000040은 산업군과 목록 어느 쪽에서도 세지 않는다. */
+    @Test
+    void 다음_날_목록에서_빠진_종목이_있어도_산업군의_종목_수와_sectorId로_조회한_개수가_같다() {
+        jdbc.update("DELETE FROM market_index_daily WHERE trade_date = ?", day(5));
+        jdbc.update("DELETE FROM daily_price WHERE trade_date = ?", day(5));
+        type(TRADED, 5, "UNKNOWN");
+        // 대표 종목은 앞 거래일이 252일 있어야 저장되고, 대표 종목이 없는 산업군은 목록에 나오지 않는다.
+        jdbc.update("INSERT INTO market_index_daily SELECT code, ?::date - n, 100"
+                + " FROM unnest(ARRAY['KOSPI', 'KOSDAQ']) code, generate_series(1, 252) n", day(1));
+        jdbc.update("INSERT INTO sector_daily (sector_id, market_scope, trade_date, index_value, stock_count)"
+                + " SELECT sector_id, market_scope, trade_date - n, index_value, stock_count"
+                + " FROM sector_daily, generate_series(1, 252) n WHERE trade_date = ?", day(1));
+        jdbc.update("UPDATE daily_price SET market = 'KOSPI' WHERE stock_code = ?", HALTED);
+        type("000040", 1, "COMMON");
+        quote("000040", 1, 4);
+        assertThat(publish.run().published()).containsExactly(day(3), day(4));
+
+        // GONE은 3일까지만 있다.
+        assertSameCount("market=ALL", 2);
+        assertSameCount("market=KOSPI", 1);
+        assertSameCount("market=KOSDAQ", 1);
+        assertSameCount("market=ALL&date=" + day(3), 3);
+    }
+
     @Test
     void 공개한_날짜가_없으면_가장_최근_거래일_하나만_처리한다() {
         jdbc.execute("TRUNCATE batch_run");
@@ -184,6 +215,22 @@ class PublishDailyIndicatorsTest {
     }
 
     // ---- 도구
+
+    /** 산업군은 하나뿐이다. */
+    private void assertSameCount(String query, int expected) {
+        String sectors = get("/api/sectors?" + query);
+        assertThat(JsonPath.<List<Integer>>read(sectors, "$.data.sectors[*].stockCount")).containsExactly(expected);
+        int id = JsonPath.read(sectors, "$.data.sectors[0].id");
+        assertThat(JsonPath.<Integer>read(get("/api/stocks?sectorId=" + id + "&" + query), "$.data.totalCount"))
+                .isEqualTo(expected);
+    }
+
+    private String get(String uri) {
+        byte[] body = client.get().uri(uri).exchange()
+                .expectStatus().isOk()
+                .expectBody().returnResult().getResponseBody();
+        return new String(body, StandardCharsets.UTF_8);
+    }
 
     /** 5일의 검사 결과와, 그 결과에 맞는 공개 여부. */
     private void assertChecked(String check, boolean passed) {
