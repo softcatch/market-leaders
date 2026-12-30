@@ -321,12 +321,12 @@ class SectorDetailTest {
         daily(sector, "KOSPI", day, null, 0, null);
     }
 
-    /** 종목이 있으면 대표 종목은 000010, 신고가와 50일선 위는 1개, 거래량 배율은 1이고 RS는 99 - 순위다. */
+    /** RS는 99 - 순위다. 대표 종목은 000010, 신고가와 50일선 위는 1개, 거래량 배율은 1이고, 종목이 없으면 실제 저장처럼 모두 NULL이다. */
     private void daily(long sector, String market, LocalDate day, String index, int count, Integer rank) {
-        int one = Math.min(count, 1);
+        Integer one = count == 0 ? null : 1;
         jdbc.update("INSERT INTO sector_daily VALUES (?, ?, ?, ?::numeric, ?, ?, ?, ?, ?, ?, ?)", sector, market, day,
                 index, count, rank == null ? null : 99 - rank, rank, count == 0 ? null : "000010", one,
-                count == 0 ? null : 1, one);
+                one, one);
     }
 
     private void run(LocalDate day, String status) {
