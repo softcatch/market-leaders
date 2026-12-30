@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.sector.infra.SectorListMapper">
+
+    <select id="findCategories" resultType="io.github.softcatch.marketleaders.sector.domain.SectorListStore$Category">
+        SELECT category_id AS id, name FROM sector_category ORDER BY category_id
+    </select>
+
+    <!-- 열 순서는 ListedSector의 생성자와 같아야 한다.
+         직전 지수는 산업군마다 기본 키를 최근 날짜부터 거꾸로 읽어 처음 나온 값에서 멈춘다.
+         과거 날짜는 공개 여부나 산업군 값과 관계없이 거래일로 센다.
+         이름에 ko-x-icu를 지정하는 이유는 StockListMapper와 같다. -->
+    <select id="find" resultType="io.github.softcatch.marketleaders.sector.domain.ListedSector">
+        SELECT sector.sector_id AS id, sector.name, daily.stock_count,
+            CASE WHEN daily.market_scope = 'KOSDAQ' THEN 0 ELSE kospi.stock_count END AS kospi_count,
+            round((daily.index_value - previous.index_value) * 100 / previous.index_value, 2) AS change_rate,
+            daily.rs_rating AS rs, daily.rs_rank AS rank, past.rs_rank - daily.rs_rank AS rank_change,
+            daily.new_high_count, stock.stock_code AS top_stock_code, stock.name AS top_stock_name,
+            price.market AS top_stock_market
+        FROM sector_daily daily
+        JOIN sector USING (sector_id)
+        JOIN sector_daily kospi ON kospi.sector_id = daily.sector_id AND kospi.market_scope = 'KOSPI'
+            AND kospi.trade_date = daily.trade_date
+        JOIN stock ON stock.stock_code = daily.top_stock_code
+        JOIN daily_price price ON price.stock_code = daily.top_stock_code AND price.trade_date = daily.trade_date
+        LEFT JOIN LATERAL (
+            SELECT index_value FROM sector_daily
+            WHERE sector_id = daily.sector_id AND market_scope = daily.market_scope
+                AND trade_date &lt; daily.trade_date AND index_value IS NOT NULL
+            ORDER BY trade_date DESC LIMIT 1) previous ON true
+        LEFT JOIN sector_daily past ON past.sector_id = daily.sector_id AND past.market_scope = daily.market_scope
+            AND past.trade_date = (SELECT DISTINCT trade_date FROM market_index_daily WHERE trade_date &lt;= #{date}
+                                   ORDER BY trade_date DESC LIMIT 1 OFFSET #{rankChangeDays})
+        WHERE daily.trade_date = #{date} AND daily.market_scope = #{market} AND daily.stock_count > 0
+        <if test="categoryId != null">AND sector.category_id = #{categoryId}</if>
+        ORDER BY daily.rs_rank NULLS LAST, sector.name COLLATE "ko-x-icu"
+    </select>
+</mapper>
