@@ -8,13 +8,13 @@ export type StockBase = {
   market: Market
   sector: { id: number; name: string } | null
   closePrice: number
-  changeRate: number
+  changeRate: number | null
   rs: number | null
   isDelisted: boolean
   volumeRatio: number | null
 }
 
-export type LeaderStock = StockBase & { rs: number; highGapPct: number; low52w: number }
+export type LeaderStock = StockBase & { rs: number; highGapPct: number; low52w: number | null }
 
 export type Leaders = {
   counts: { breakout: number; near: number }

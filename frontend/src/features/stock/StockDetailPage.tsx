@@ -1,11 +1,10 @@
 import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { ApiError } from '../../shared/api/client.ts'
 import { type candlesQuery, stockQuery } from '../../shared/api/queries.ts'
 import type { StockDetail } from '../../shared/api/types.ts'
 import { ChartToolbar } from '../../shared/chart/ChartToolbar.tsx'
-import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { count, won } from '../../shared/format.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { NewListing } from '../../shared/NewListing.tsx'
@@ -56,7 +55,6 @@ const candlesAt = (code: string, asOf: string, { queryKey, queryFn }: ReturnType
   })
 
 function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
-  const withDate = useDateLink()
   const [interval, setInterval] = useState<Interval>('day')
   const client = useQueryClient()
   const { data, error, refetch } = useQuery(candlesAt(s.code, asOf, firstCandles(s.code, interval, asOf)))
@@ -73,18 +71,13 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
         <MarketBadge market={s.market} />
         <NewListing rs={s.rs} />
         {s.rs === null && <span className="dim">RS는 상장하고 1년 뒤부터 나옵니다</span>}
-        {s.sector && (
-          <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
-            {s.sector.name}
-          </Link>
-        )}
         <StarButton code={s.code} name={s.name} />
       </div>
       <div className="price">
         <b>{count(s.closePrice)}원</b>
         <span className={sign === '+' ? 'up' : sign ? 'down' : 'dim'}>
           {sign}
-          {count(Math.abs(s.priceChange))}원 ({Math.abs(s.changeRate).toFixed(2)}%)
+          {count(Math.abs(s.priceChange))}원 ({s.changeRate === null ? '-' : `${Math.abs(s.changeRate).toFixed(2)}%`})
         </span>
         <span className="dim">
           {month}월 {day}일 종가

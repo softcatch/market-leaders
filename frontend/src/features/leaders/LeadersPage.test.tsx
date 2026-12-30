@@ -4,6 +4,7 @@ import { createMemoryRouter } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { mockResponse } from '../../shared/api/mock.ts'
+import type { Leaders } from '../../shared/api/types.ts'
 import { save } from '../../shared/storage.ts'
 import { LeadersPage } from './LeadersPage.tsx'
 
@@ -116,7 +117,7 @@ test('막대를 빠르게 움직이면 앞 값의 응답이 늦게 와도 마지
   expect(screen.getByRole('link', { name: '서강디펜스' })).toBeTruthy()
 })
 
-test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜가 남으며, 상장폐지된 줄에는 링크와 별이 없다', async () => {
+test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜가 남으며, 상장폐지된 줄에는 링크와 별이 없고, 산업군은 보이지 않는다', async () => {
   renderPage()
   await openNear()
   change(number(), '10')
@@ -131,9 +132,38 @@ test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜�
   const row = screen.getByRole('link', { name: '서강디펜스' }).closest('tr')!
   expect(within(row).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
     '/stocks/T00013?date=2026-12-23',
-    '/sectors/2?date=2026-12-23',
   ])
   expect(within(row).getByRole('button', { name: '서강디펜스 관심 종목' })).toBeTruthy()
+  expect(screen.getByRole('table').textContent).not.toMatch(/산업군|방산|수처리/)
+})
+
+test('등락률이 없으면 "-"가 보이고, 근접 탭에서 52주 최저가가 없으면 그 종목의 막대만 없다', async () => {
+  respond = async (url) => {
+    const body = mockResponse(url).body as { data: Leaders }
+    const stocks = body.data.stocks.flatMap((s) => [
+      s,
+      { ...s, code: 'T00999', name: '멈춘상사', highGapPct: 4.5, changeRate: null, low52w: null },
+    ])
+    return Response.json({ ...body, data: { ...body.data, stocks } })
+  }
+  renderPage()
+  await openNear()
+
+  const row = async (name: string) => (await screen.findByRole('link', { name })).closest('tr')!
+  expect((await row('서강디펜스')).querySelector('.track i')).toBeTruthy()
+  const stopped = await row('멈춘상사')
+  expect(within(stopped).getByText('-')).toBeTruthy()
+  expect(within(stopped).getByText('4.5%')).toBeTruthy()
+  expect(stopped.querySelector('.track')).toBeNull()
+})
+
+test('공개된 날짜가 없어 거래일 목록과 주도주가 모두 DATE-002로 실패하면 "다시 시도"가 보인다', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ success: false, error: { code: 'DATE-002', message: '지어낸 오류' } }, { status: 400 }),
+  )
+  renderPage()
+  expect((await screen.findByRole('alert')).textContent).toContain('데이터를 불러오지 못했습니다.')
+  expect(screen.getByRole('button', { name: '다시 시도' })).toBeTruthy()
 })
 
 // 세 화면의 공통 규칙이라 이 화면에서만 확인한다

@@ -101,7 +101,7 @@ export function StockSearch() {
         onKeyDown={onKeyDown}
       />
       <div className="hits" id="stock-hits" role="listbox" hidden={!shown}>
-        {stocks.map(({ code, name, market, sector }, i) => (
+        {stocks.map(({ code, name, market }, i) => (
           <Link
             key={code}
             id={`stock-hit-${i}`}
@@ -113,9 +113,7 @@ export function StockSearch() {
             <StockMark name={name} />
             <span>
               <b>{name}</b> <MarketBadge market={market} />
-              <small>
-                {code} {sector?.name}
-              </small>
+              <small>{code}</small>
             </span>
           </Link>
         ))}

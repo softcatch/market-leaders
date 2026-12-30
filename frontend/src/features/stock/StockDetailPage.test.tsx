@@ -287,6 +287,19 @@ test('화면을 연 뒤 새 기준일이 공개되면 수정주가가 다른 봉
   expect(mixed(), '두 기준일의 가격이 섞인 차트 수').toBe(0)
 })
 
+test('산업군은 없고, 등락률이 없으면 전일 대비 금액 옆에 "-"가 보인다', async () => {
+  respond = (url) => {
+    const response = mockResponse(url)
+    if (url.pathname.endsWith('/candles')) return response
+    const body = response.body as { data: object }
+    return { ...response, body: { ...body, data: { ...body.data, changeRate: null } } }
+  }
+  await openChart('/stocks/T00001')
+  expect.soft(main().textContent).not.toContain('조선')
+  expect(main().textContent).toMatch(/\+2,300원 \(?-/)
+  expect(main().textContent).not.toContain('0.00%')
+})
+
 test('합병이나 상장한 날이 1년 안이면 그날의 봉부터 그리고 더 앞을 요청하지 않는다. RS가 없으면 이유를 보여준다', async () => {
   await openChart('/stocks/T00200')
   expect(chartProps().candles[0].date).toBe('2026-03-03')
