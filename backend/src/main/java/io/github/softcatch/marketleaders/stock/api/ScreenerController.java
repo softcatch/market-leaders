@@ -9,6 +9,7 @@ import io.github.softcatch.marketleaders.stock.application.FindStockList;
 import io.github.softcatch.marketleaders.stock.domain.ScreenCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockListCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockSort;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -23,7 +24,7 @@ class ScreenerController {
     }
 
     /** 모르는 필드와 JSON 타입이 다른 값은 application.yaml의 Jackson 설정이 거절한다. */
-    @PostMapping("/api/screener")
+    @PostMapping(path = "/api/screener", consumes = MediaType.APPLICATION_JSON_VALUE)
     ApiResponse<Stocks> screen(@RequestBody Conditions request) {
         StockSort sort = request.sort == null ? StockSort.RS
                 : StockSort.of(request.sort).orElseThrow(() -> new ApiException(ErrorCode.COMMON_001));
