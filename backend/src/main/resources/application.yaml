@@ -8,6 +8,11 @@ spring:
       accept-float-as-int: false
     mapper:
       allow-coercion-of-scalars: false
+    # 큰 요청 본문을 한꺼번에 보내 메모리가 바닥나지 않게, 본문이 이 바이트 수를 넘으면 읽다가 거절한다.
+    factory:
+      constraints:
+        read:
+          max-document-length: 10000
   # 다른 주소의 DB를 쓸 때는 환경 변수 SPRING_DATASOURCE_URL로 바꾼다.
   datasource:
     url: jdbc:postgresql://127.0.0.1:15433/market_leaders
