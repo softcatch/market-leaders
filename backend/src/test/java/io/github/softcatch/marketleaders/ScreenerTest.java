@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
@@ -199,22 +200,26 @@ class ScreenerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"\"goldenCross\": {}", "\"rs\": 80", "\"market\": \"NYSE\"", "\"sectorId\": 0",
-            "\"sectorId\": \"1\"", "\"candle\": \"up\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
+    @ValueSource(strings = {"\"unknownField\": 1", "\"market\": \"NYSE\"", "\"sectorId\": 0",
+            "\"sectorId\": \"1\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
             "\"minBullishDays\": 2.5", "\"minRisingDays\": 1", "\"minRisingDays\": 21", "\"minRisingDays\": \"5\"",
             "\"minPsychology\": -1", "\"minPsychology\": 101", "\"minPsychology\": 74.5", "\"maxPsychology\": -1",
             "\"maxPsychology\": 101", "\"minPsychology\": 76, \"maxPsychology\": 75", "\"minRs\": 0",
             "\"minRs\": 100", "\"minRs\": \"80\"", "\"minRs\": \"\"", "\"minRs\": 80.5", "\"minRs\": 80.0",
-            "\"maxGap\": -1", "\"maxGap\": 101", "\"minVolumeRatio\": 2", "\"minChangeRate\": 3",
-            "\"aboveMa50\": \"true\"", "\"aboveMa50\": 1", "\"sort\": \"isin_code\"",
-            "\"dir\": \"up\"", "\"page\": 0", "\"page\": \"1\"", "\"minRs\": "})
+            "\"maxGap\": -1", "\"maxGap\": 101", "\"aboveMa50\": \"true\"", "\"aboveMa50\": 1",
+            "\"sort\": \"isin_code\"", "\"dir\": \"up\"", "\"page\": 0", "\"page\": \"1\"", "\"minRs\": "})
     void 모르는_필드와_틀린_형식과_범위를_벗어난_값은_COMMON_001이다(String field) {
         assertFailure("COMMON-001", field);
     }
 
+    /** 마지막은 공백만 더한 빈 조건이라, 크기 한도(10000)가 없으면 200이 된다. */
+    static List<String> 받지_않는_본문() {
+        return List.of("", "null", "[]", "{" + " ".repeat(10_001) + "}");
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"", "null", "[]"})
-    void 본문이_객체가_아니면_COMMON_001이다(String body) {
+    @MethodSource("받지_않는_본문")
+    void 본문이_객체가_아니거나_한도를_넘으면_COMMON_001이다(String body) {
         postBody(body).expectStatus().isBadRequest().expectBody().jsonPath("$.error.code").isEqualTo("COMMON-001");
     }
 
