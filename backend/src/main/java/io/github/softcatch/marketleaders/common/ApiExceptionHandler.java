@@ -3,6 +3,8 @@ package io.github.softcatch.marketleaders.common;
 import jakarta.servlet.ServletException;
 import java.time.Clock;
 import java.time.ZonedDateTime;
+import java.util.Objects;
+import java.util.stream.Stream;
 import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +18,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
+import org.springframework.web.multipart.MultipartException;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -44,6 +48,21 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return failure(e, ErrorCode.COMMON_001, request);
     }
 
+    /** boundary가 없는 multipart 요청 등이다. 크기 초과는 상위 클래스가 413으로 답한다. */
+    @ExceptionHandler
+    ResponseEntity<Object> handleMultipart(MultipartException e, WebRequest request) {
+        return failure(e, ErrorCode.COMMON_001, request);
+    }
+
+    /** Content-Type이 와일드카드면 Spring이 헤더를 읽다가 이 예외를 던진다. 나머지는 서버 오류다. */
+    @ExceptionHandler
+    ResponseEntity<Object> handleIllegalArgument(IllegalArgumentException e, WebRequest request) {
+        String contentType = request.getHeader(HttpHeaders.CONTENT_TYPE);
+        // "*"는 boundary 같은 파라미터 값에는 쓸 수 있으므로 ";" 앞에서만 찾는다.
+        boolean wildcard = contentType != null && contentType.matches("[^;]*\\*.*");
+        return failure(e, wildcard ? ErrorCode.COMMON_001 : ErrorCode.COMMON_002, request);
+    }
+
     @ExceptionHandler
     ResponseEntity<Object> handleUnexpected(Exception e, WebRequest request) {
         return failure(e, ErrorCode.COMMON_002, request);
@@ -64,6 +83,11 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     private ResponseEntity<Object> failure(Exception e, ErrorCode code, WebRequest request) {
+        // 사용자가 응답을 받다가 연결을 끊었다. 서버 오류가 아니고 답할 곳도 없다.
+        if (Stream.<Throwable>iterate(e, Objects::nonNull, Throwable::getCause)
+                .anyMatch(AsyncRequestNotUsableException.class::isInstance)) {
+            return null;
+        }
         if (code == ErrorCode.COMMON_002) {
             log.error("예상하지 못한 예외", e);
             publish(e, request);
