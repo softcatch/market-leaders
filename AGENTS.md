@@ -48,9 +48,9 @@
 - 보안, 비용, 새 기술
 - 데이터 변경과 삭제, 운영 영향
 
-그 밖의 질문은 `lead`가 `sub-developer`에게 맡기고 그 결정대로 진행합니다. `sub-developer`가 "개발자에게"라고 답하면 `lead`가 개발자에게 묻습니다.
+그 밖의 질문은 `lead`가 `sub-developer`에게 맡깁니다. `sub-developer`는 결정을 `lead`에게만 돌려주고, `lead`가 그 결정대로 다른 에이전트에게 지시합니다. `sub-developer`가 "개발자에게"라고 답하면 `lead`가 개발자에게 묻습니다.
 
-`sub-developer`가 정한 것과 이유는 PR 본문에 적고, 이슈가 끝날 때 `lead`가 모아서 개발자에게 알립니다.
+`sub-developer`가 정한 것과 이유는 `lead`가 `recorder`에게 전달해 PR 본문에 적게 하고, 이슈가 끝날 때 모아서 개발자에게 알립니다.
 
 ## 작업 순서
 
