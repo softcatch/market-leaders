@@ -14,8 +14,10 @@ import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import io.github.softcatch.marketleaders.notification.domain.OperatorChannel;
+import io.github.softcatch.marketleaders.sector.application.RebuildSectors;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -80,6 +82,8 @@ class DailyBatchTest {
     /** 채우기에서 생긴 보류. 공개된 최근 날짜보다 앞이라 매일 배치를 멈추지도 알리지도 않는다. */
     private static final LocalDate OLD_HELD = LocalDate.of(2026, 1, 2);
     private static final String KEY = "notARealKey";
+    private static final String CSV = "종목코드,대분류,산업군\n000010,전기,반도체\n";
+    private static final String NO_SECTOR_VALUES = "산업군 값 없음, 전체 계산 필요";
 
     private static final FakeClient API = new FakeClient();
     private static final FakeClock CLOCK = new FakeClock();
@@ -91,6 +95,8 @@ class DailyBatchTest {
     private CollectMarketData collect;
     @Autowired
     private PublishDailyIndicators publish;
+    @Autowired
+    private RebuildSectors sectors;
     @Autowired
     private CollectionLock lock;
     @Autowired
@@ -124,7 +130,8 @@ class DailyBatchTest {
     @AfterEach
     void 비운다() {
         jdbc.execute("ALTER TABLE daily_indicator DROP CONSTRAINT IF EXISTS fake_failure");
-        jdbc.execute("TRUNCATE batch_run, data_quality_check, daily_indicator, price_adjustment, market_index_daily,"
+        jdbc.execute("TRUNCATE sector_daily, stock_sector, sector, sector_category, batch_run, data_quality_check,"
+                + " daily_indicator, price_adjustment, market_index_daily,"
                 + " collection_log, stock CASCADE");
         jdbc.execute("TRUNCATE batch_attempt");
     }
@@ -276,7 +283,117 @@ class DailyBatchTest {
         }
     }
 
+    @Test
+    void 분류표에_없는_새_종목은_산업군_없이_공개되고_분류표에_넣을_때까지_공개_완료마다_알린다() {
+        rebuildSectors(CSV);
+        // 000030은 확인했지만 미정이다.
+        jdbc.update("INSERT INTO stock (stock_code, isin_code, name, market, stock_type)"
+                + " VALUES ('000030', 'KR7000000000', '가짜종목', 'KOSPI', 'COMMON')");
+        jdbc.update("INSERT INTO stock_sector VALUES ('000030', NULL)");
+        API.listed = API.quoted = List.of("000010", "000020", "000030");
+
+        API.open(MON, TUE);
+        runAt(WED.atTime(14, 0));
+        API.open(MON, TUE, WED);
+        runAt(THU.atTime(14, 0));
+
+        assertThat(published()).containsExactly(MON, TUE, WED);
+        assertThat(sectorStockCounts()).containsExactly(MON + " 1", TUE + " 1", WED + " 1");
+        assertThat(ALERTS).hasSize(2).allSatisfy(alert ->
+                assertThat(alert).contains("공개 완료", "000020").doesNotContain("000010", "000030"));
+
+        rebuildSectors(CSV + "000020,전기,반도체\n000030,,\n");
+        API.open(MON, TUE, WED, THU);
+        runAt(FRI.atTime(14, 0));
+
+        assertThat(ALERTS).hasSize(3);
+        assertThat(ALERTS.getLast()).contains("공개 완료").doesNotContain("000020", "000030");
+        assertThat(sectorStockCounts()).endsWith(THU + " 2");
+    }
+
+    /** 저장된 마지막 날짜인 월요일에 이으면 화요일의 등락이 빠진 지수가 저장된다. */
+    @Test
+    void 바로_앞_거래일의_산업군_값이_없으면_전체_계산을_할_때까지_종목_지표만_공개하고_알린다() {
+        rebuildSectors(CSV);
+        API.open(MON, TUE);
+        runAt(WED.atTime(14, 0));
+        jdbc.update("DELETE FROM sector_daily WHERE trade_date = ?", TUE);
+        ALERTS.clear();
+
+        API.open(MON, TUE, WED);
+        runAt(THU.atTime(14, 0));
+        API.open(MON, TUE, WED, THU);
+        runAt(FRI.atTime(14, 0));
+
+        assertThat(published()).containsExactly(MON, TUE, WED, THU);
+        assertThat(jdbc.queryForList("SELECT trade_date FROM daily_indicator ORDER BY trade_date", LocalDate.class))
+                .containsExactly(MON, TUE, WED, THU);
+        assertThat(sectorStockCounts()).containsExactly(MON + " 1");
+        assertThat(ALERTS).hasSize(2).allSatisfy(alert -> assertThat(alert).contains("공개 완료", NO_SECTOR_VALUES));
+
+        rebuildSectors(CSV);
+        API.open(MON, TUE, WED, THU, FRI);
+        runAt(NEXT_MON.atTime(14, 0));
+
+        assertThat(sectorStockCounts()).containsExactly(MON + " 1", TUE + " 1", WED + " 1", THU + " 1", FRI + " 1");
+        assertThat(ALERTS.getLast()).contains("공개 완료").doesNotContain(NO_SECTOR_VALUES);
+    }
+
+    @Test
+    void 잘못_온_목록과_시세로_보류된_날짜를_SQL로_지우고_다시_받으면_새_자료로_다시_계산하고_검사한다() {
+        rebuildSectors(CSV);
+        API.open(MON, TUE, WED);
+        // 목록에서 000010이 빠졌는데 시세는 있고, 저가가 모순이며, 없는 종목 000090이 들어 있다.
+        API.listed = List.of("000090");
+        API.quoted = List.of("000010", "000090");
+        API.contradictory = TUE;
+        runAt(THU.atTime(14, 0));
+        assertThat(checkedOnTuesday()).containsExactly("HELD INCONSISTENT_PRICE 1", "HELD MISSING_STOCK 1");
+
+        // 수요일의 목록도 화요일에 이어 저장했으므로 이력은 그 날짜부터 모두 지운다.
+        jdbc.execute("""
+                BEGIN;
+                DELETE FROM stock_type_history WHERE valid_from >= '2026-01-06';
+                DELETE FROM collection_log WHERE dataset = 'STOCK_TYPE_HISTORY' AND base_date >= '2026-01-06';
+                DELETE FROM collection_log WHERE dataset = 'STOCK_QUOTE' AND base_date = '2026-01-06';
+                DELETE FROM daily_price WHERE trade_date = '2026-01-06';
+                DELETE FROM daily_indicator WHERE trade_date = '2026-01-06';
+                DELETE FROM sector_daily WHERE trade_date = '2026-01-06';
+                DELETE FROM data_quality_check WHERE trade_date = '2026-01-06';
+                DELETE FROM batch_run WHERE trade_date = '2026-01-06' AND status = 'HELD';
+                COMMIT;
+                """);
+        API.listed = API.quoted = List.of("000010");
+        API.contradictory = null;
+        runAt(FRI.atTime(14, 0));
+
+        assertThat(published()).containsExactly(MON, TUE, WED);
+        assertThat(checkedOnTuesday()).containsExactly("COMPLETED INCONSISTENT_PRICE 0", "COMPLETED MISSING_STOCK 0");
+        for (String table : List.of("daily_price", "daily_indicator")) {
+            assertThat(jdbc.queryForList("SELECT stock_code FROM " + table + " WHERE trade_date = ?", String.class, TUE))
+                    .as(table).containsExactly("000010");
+        }
+        assertThat(sectorStockCounts()).containsExactly(MON + " 1", TUE + " 1", WED + " 1");
+    }
+
     // ---- 도구
+
+    private void rebuildSectors(String csv) {
+        sectors.run(csv, Duration.ofMinutes(1));
+    }
+
+    /** 산업군 값이 있는 날짜와 그날의 전체 시장 종목 수. */
+    private List<String> sectorStockCounts() {
+        return jdbc.queryForList("SELECT trade_date || ' ' || stock_count FROM sector_daily"
+                + " WHERE market_scope = 'ALL' ORDER BY trade_date", String.class);
+    }
+
+    /** 화요일의 공개 표시와, 공개를 막는 검사마다 걸린 수. */
+    private List<String> checkedOnTuesday() {
+        return jdbc.queryForList("SELECT status || ' ' || check_name || ' ' || failed_count"
+                + " FROM batch_run JOIN data_quality_check USING (trade_date) WHERE trade_date = ?"
+                + " AND check_name IN ('INCONSISTENT_PRICE', 'MISSING_STOCK') ORDER BY check_name", String.class, TUE);
+    }
 
     private void assertHeldAlert(int count) {
         assertThat(ALERTS).hasSize(count);
@@ -410,8 +527,11 @@ class DailyBatchTest {
         volatile Runnable duringCall;
         /** 이날 시세를 받을 때 실패한다. */
         volatile LocalDate failingQuotes;
-        /** 이날 시세는 저가가 시가보다 높다. */
+        /** 이날 000010의 시세는 저가가 시가보다 높다. */
         volatile LocalDate contradictory;
+        /** 상장종목 목록과 시세에 들어 있는 종목코드. */
+        volatile List<String> listed;
+        volatile List<String> quoted;
         private volatile List<LocalDate> dates;
 
         void reset() {
@@ -419,6 +539,7 @@ class DailyBatchTest {
             duringCall = () -> { };
             failingQuotes = null;
             contradictory = null;
+            listed = quoted = List.of("000010");
         }
 
         /** 자료가 올라온 거래일. */
@@ -441,7 +562,8 @@ class DailyBatchTest {
         @Override
         public List<ListedStock> fetchListedStocks(LocalDate date) {
             called("상장종목 " + date);
-            return List.of(new ListedStock(date, "000010", "KR7000000000", "가짜종목", Market.KOSPI, "가짜 법인"));
+            return listed.stream().map(code ->
+                    new ListedStock(date, code, "KR7000000000", "가짜종목", Market.KOSPI, "가짜 법인")).toList();
         }
 
         @Override
@@ -451,9 +573,9 @@ class DailyBatchTest {
                 throw new MarketDataUnavailableException("가짜 주소?serviceKey=" + KEY);
             }
             BigDecimal price = new BigDecimal(100);
-            BigDecimal low = date.equals(contradictory) ? new BigDecimal(101) : price;
-            return List.of(new StockQuote(date, "000010", "KR7000000000", "가짜종목", Market.KOSPI, price, price, low,
-                    price, BigDecimal.ZERO, 10, 1000, 7, 700));
+            return quoted.stream().map(code -> new StockQuote(date, code, "KR7000000000", "가짜종목", Market.KOSPI,
+                    price, price, date.equals(contradictory) && code.equals("000010") ? new BigDecimal(101) : price,
+                    price, BigDecimal.ZERO, 10, 1000, 7, 700)).toList();
         }
     }
 }
