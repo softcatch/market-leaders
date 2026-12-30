@@ -6,12 +6,6 @@ import io.github.softcatch.marketleaders.notification.domain.OperatorChannel;
 import jakarta.servlet.Filter;
 import java.io.IOException;
 import java.net.Socket;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpRequest.BodyPublishers;
-import java.net.http.HttpResponse;
-import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -171,18 +165,24 @@ class ServerErrorAlertTest {
     @ParameterizedTest
     @CsvSource({
             "GET, /probe/none, multipart/form-data", // boundary가 없다.
-            "POST, /probe/body, */*"})
+            "POST, /probe/body, */*",
+            "POST, /probe/body, */*;a=\"\u0085\""}) // 정규식의 .이 줄바꿈으로 보는 바이트다.
     void 잘못된_Content_Type은_400이고_알리지_않고_이어서_난_500을_알린다(String method, String path, String contentType)
             throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .method(method, BodyPublishers.ofString("{}")).header("Content-Type", contentType).build();
-        HttpResponse<String> response;
-        try (HttpClient http = HttpClient.newHttpClient()) {
-            response = http.send(request, BodyHandlers.ofString());
+        String response;
+        try (Socket socket = new Socket("localhost", port)) { // HttpClient는 ASCII가 아닌 바이트를 "?"로 바꿔 보낸다.
+            socket.getOutputStream().write("""
+                    %s %s HTTP/1.1\r
+                    Host: localhost\r
+                    Connection: close\r
+                    Content-Type: %s\r
+                    Content-Length: 2\r
+                    \r
+                    {}""".formatted(method, path, contentType).getBytes(StandardCharsets.ISO_8859_1));
+            response = new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         }
 
-        assertThat(response.statusCode()).as(response.body()).isEqualTo(400);
-        assertThat(response.body()).contains("\"COMMON-001\"");
+        assertThat(response).startsWith("HTTP/1.1 400").contains("\"COMMON-001\"");
         fail500();
         assertThat(nextAlert()).contains("/probe/{code}/throw").doesNotContain("보내지 않은");
         assertThat(ALERTS).isEmpty();
