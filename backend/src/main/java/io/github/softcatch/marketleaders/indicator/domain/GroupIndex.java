@@ -3,36 +3,19 @@ package io.github.softcatch.marketleaders.indicator.domain;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 
-/** 그룹 지수와 날짜별 시세가 있는 종목 수. 종목이 없는 날의 지수는 {@code null}이다. */
-public record GroupIndex(List<BigDecimal> values, List<Integer> stockCounts) {
+/** 그룹 지수를 하루씩 잇고 RS 점수를 구한다. */
+public final class GroupIndex {
 
     private static final int SCALE = 10;
 
-    /** 한 종목의 하루. 등락률은 직전 종가가 아니라 기준가로 구한다. */
-    public record Day(BigDecimal close, BigDecimal basePrice, long volume) {
+    private GroupIndex() {
     }
 
-    /** 종목별 하루(같은 거래일로 맞춘 오름차순, 시세가 없는 날은 null)로 지수를 만든다. */
-    public static GroupIndex of(List<List<Day>> stocks) {
-        List<BigDecimal> values = new ArrayList<>();
-        List<Integer> stockCounts = new ArrayList<>();
-        int days = stocks.isEmpty() ? 0 : stocks.getFirst().size();
-        BigDecimal last = null;
-        for (int i = 0; i < days; i++) {
-            int t = i;
-            int stockCount = (int) stocks.stream().filter(stock -> stock.get(t) != null).count();
-            last = next(last, stockCount, stocks.stream()
-                    .filter(stock -> t > 0 && stock.get(t - 1) != null)
-                    .map(stock -> stock.get(t)).filter(Objects::nonNull).toList());
-            values.add(stockCount == 0 ? null : last);
-            stockCounts.add(stockCount);
-        }
-        return new GroupIndex(values, stockCounts);
+    /** 한 종목의 하루. 등락률은 직전 종가가 아니라 기준가로 구한다. */
+    public record Day(BigDecimal close, BigDecimal basePrice, long volume) {
     }
 
     /**
@@ -56,19 +39,11 @@ public record GroupIndex(List<BigDecimal> values, List<Integer> stockCounts) {
         return last.multiply(ratioSum).divide(BigDecimal.valueOf(traded.size()), SCALE, RoundingMode.HALF_UP);
     }
 
-    /** {@code t}번째 날의 RS 점수. 그날 시세가 있는 종목이 3개 미만이면 비어 있다. */
-    public Optional<BigDecimal> score(int t) {
-        List<BigDecimal> filled = new ArrayList<>();
-        for (BigDecimal value : values.subList(0, t + 1)) {
-            filled.add(value == null && !filled.isEmpty() ? filled.getLast() : value);
-        }
-        return score(filled, stockCounts.get(t));
-    }
-
     /**
-     * 마지막 날의 RS 점수.
+     * 마지막 날의 RS 점수. 그날 시세가 있는 종목이 3개 미만이면 비어 있다.
      *
      * @param filled 거래일마다 하나씩인 지수. 종목이 없는 날은 그 전의 마지막 지수이고, 첫 지수보다 앞은 null이다
+     * @param stockCount 마지막 날 시세가 있는 종목 수
      */
     public static Optional<BigDecimal> score(List<BigDecimal> filled, int stockCount) {
         return stockCount < 3 ? Optional.empty() : RelativeStrength.score(filled, filled.size() - 1);
