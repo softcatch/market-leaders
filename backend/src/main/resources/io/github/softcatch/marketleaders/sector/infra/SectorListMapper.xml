@@ -6,23 +6,22 @@
         SELECT category_id AS id, name FROM sector_category ORDER BY category_id
     </select>
 
-    <!-- 열 순서는 ListedSector의 생성자와 같아야 한다.
-         직전 지수는 산업군마다 기본 키를 최근 날짜부터 거꾸로 읽어 처음 나온 값에서 멈춘다.
-         과거 날짜는 공개 여부나 산업군 값과 관계없이 거래일로 센다.
-         이름에 ko-x-icu를 지정하는 이유는 StockListMapper와 같다. -->
-    <select id="find" resultType="io.github.softcatch.marketleaders.sector.domain.ListedSector">
-        SELECT sector.sector_id AS id, sector.name, daily.stock_count,
+    <!-- 목록과 상세가 함께 쓰는 값. 종목이 없는 날의 신고가 수는 NULL로 저장돼 있어 0으로 바꾼다. -->
+    <sql id="commonColumns">
+        sector.sector_id AS id, sector.name, daily.stock_count,
             CASE WHEN daily.market_scope = 'KOSDAQ' THEN 0 ELSE kospi.stock_count END AS kospi_count,
             round((daily.index_value - previous.index_value) * 100 / previous.index_value, 2) AS change_rate,
             daily.rs_rating AS rs, daily.rs_rank AS rank, past.rs_rank - daily.rs_rank AS rank_change,
-            daily.new_high_count, stock.stock_code AS top_stock_code, stock.name AS top_stock_name,
-            price.market AS top_stock_market
-        FROM sector_daily daily
+            coalesce(daily.new_high_count, 0) AS new_high_count
+    </sql>
+
+    <!-- 직전 지수는 산업군마다 기본 키를 최근 날짜부터 거꾸로 읽어 처음 나온 값에서 멈춘다.
+         과거 날짜는 공개 여부나 산업군 값과 관계없이 거래일로 센다. -->
+    <sql id="commonTables">
+        sector_daily daily
         JOIN sector USING (sector_id)
         JOIN sector_daily kospi ON kospi.sector_id = daily.sector_id AND kospi.market_scope = 'KOSPI'
             AND kospi.trade_date = daily.trade_date
-        JOIN stock ON stock.stock_code = daily.top_stock_code
-        JOIN daily_price price ON price.stock_code = daily.top_stock_code AND price.trade_date = daily.trade_date
         LEFT JOIN LATERAL (
             SELECT index_value FROM sector_daily
             WHERE sector_id = daily.sector_id AND market_scope = daily.market_scope
@@ -31,8 +30,45 @@
         LEFT JOIN sector_daily past ON past.sector_id = daily.sector_id AND past.market_scope = daily.market_scope
             AND past.trade_date = (SELECT DISTINCT trade_date FROM market_index_daily WHERE trade_date &lt;= #{date}
                                    ORDER BY trade_date DESC LIMIT 1 OFFSET #{rankChangeDays})
+    </sql>
+
+    <!-- 열 순서는 ListedSector의 생성자와 같아야 한다. 이름에 ko-x-icu를 지정하는 이유는 StockListMapper와 같다. -->
+    <select id="find" resultType="io.github.softcatch.marketleaders.sector.domain.ListedSector">
+        SELECT <include refid="commonColumns"/>,
+            stock.stock_code AS top_stock_code, stock.name AS top_stock_name, price.market AS top_stock_market
+        FROM <include refid="commonTables"/>
+        JOIN stock ON stock.stock_code = daily.top_stock_code
+        JOIN daily_price price ON price.stock_code = daily.top_stock_code AND price.trade_date = daily.trade_date
         WHERE daily.trade_date = #{date} AND daily.market_scope = #{market} AND daily.stock_count > 0
         <if test="categoryId != null">AND sector.category_id = #{categoryId}</if>
         ORDER BY daily.rs_rank NULLS LAST, sector.name COLLATE "ko-x-icu"
+    </select>
+
+    <!-- 번호를 문자로 비교해 숫자가 아니거나 너무 큰 번호도 없는 산업군과 같게 답한다. -->
+    <select id="findId" resultType="long">
+        SELECT sector_id FROM sector WHERE sector_id::text = #{id}
+    </select>
+
+    <!-- 열 순서는 SectorDetail의 생성자와 같아야 한다. -->
+    <select id="findDetail" resultType="io.github.softcatch.marketleaders.sector.domain.SectorDetail">
+        SELECT <include refid="commonColumns"/>,
+            category.name AS category_name,
+            (SELECT count(rs_rank) FROM sector_daily
+             WHERE trade_date = #{date} AND market_scope = #{market}) AS ranked_count,
+            round(daily.volume_ratio, 2) AS volume_ratio, coalesce(daily.above_ma50_count, 0) AS above_ma50_count
+        FROM <include refid="commonTables"/>
+        JOIN sector_category category ON category.category_id = sector.category_id
+        WHERE daily.sector_id = #{id} AND daily.trade_date = #{date} AND daily.market_scope = #{market}
+    </select>
+
+    <!-- 열 순서는 Point의 생성자와 같아야 한다. -->
+    <select id="findPoints" resultType="io.github.softcatch.marketleaders.sector.domain.SectorListStore$Point">
+        SELECT trade_date AS date, round(daily.index_value, 2) AS index_value, benchmark.close_value AS benchmark_value
+        FROM sector_daily daily
+        JOIN batch_run USING (trade_date)
+        JOIN market_index_daily benchmark USING (trade_date)
+        WHERE daily.sector_id = #{id} AND daily.market_scope = #{market} AND benchmark.index_code = #{benchmark}
+            AND batch_run.status = 'COMPLETED' AND trade_date BETWEEN #{from} AND #{to}
+        ORDER BY trade_date
     </select>
 </mapper>
