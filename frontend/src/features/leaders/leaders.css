@@ -24,7 +24,6 @@
 }
 @media (max-width:720px){
   .leaders .c-gap,.leaders .mark,.leaders .st{display:none}
-  .leaders td.l{white-space:normal;overflow-wrap:anywhere}
   .leaders .nm .badge{margin-top:1px}
   .leaders .near{width:100%}
   .leaders .near input[type=range]{flex:1;width:auto;min-width:0}

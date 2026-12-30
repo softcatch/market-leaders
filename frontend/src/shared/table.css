@@ -15,6 +15,7 @@ td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-sp
 tbody tr:nth-child(5n) td{border-bottom-color:#9aa1a6}
 tbody tr:hover td{background:var(--wash)}
 .l{text-align:left}
+td.l{white-space:normal;overflow-wrap:anywhere}
 td.st,th.st{width:36px;padding:0}
 .nm{display:flex;align-items:center;gap:10px}
 .nm a{font-weight:500}td a:hover{text-decoration:underline;text-underline-offset:3px}
