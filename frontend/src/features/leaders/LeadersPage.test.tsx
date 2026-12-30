@@ -13,13 +13,16 @@ const mock = async (url: URL) => {
   return Response.json(body, { status })
 }
 let requests: Record<string, string>[] = []
+let dateListRequests = 0
 let respond = mock
 
 beforeEach(() => {
   requests = []
+  dateListRequests = 0
   respond = mock
   vi.stubGlobal('fetch', (input: unknown) => {
     const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/api/trading-dates') dateListRequests++
     if (url.pathname !== '/api/leaders') return mock(url)
     requests.push(Object.fromEntries(url.searchParams))
     return respond(url)
@@ -185,4 +188,25 @@ test('날짜나 시장을 바꾼 뒤 실패하면 이전 결과가 사라지고,
     await screen.findByRole('link', { name: '달빛중공업' })
     expect(document.activeElement).toBe(screen.getByRole('main'))
   }
+  // 이미 받은 거래일 목록은 다시 받지 않는다
+  expect(dateListRequests).toBe(1)
+})
+
+// 세 화면이 같은 LoadError를 쓰므로 이 화면에서만 확인한다
+test('거래일 목록과 주도주가 모두 실패한 뒤 복구되고 "다시 시도"를 누르면 표와 날짜 칸이 살아나 다른 날짜를 고를 수 있다', async () => {
+  const recovered = fetch
+  vi.stubGlobal('fetch', () => Promise.reject(new TypeError('연결 실패')))
+  renderPage()
+  await screen.findByRole('alert')
+
+  vi.stubGlobal('fetch', recovered)
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }))
+  await screen.findByRole('link', { name: '달빛중공업' })
+  const dateInput = screen.getByRole<HTMLInputElement>('textbox', { name: /^기준 날짜/ })
+  await waitFor(() => expect([dateInput.disabled, dateInput.value]).toEqual([false, '2026.12.24']))
+
+  await previousDay()
+  await lastRequest({ date: '2026-12-23' })
+  await screen.findByRole('link', { name: '달빛중공업' })
+  expect(dateInput.value).toBe('2026.12.23')
 })

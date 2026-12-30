@@ -1,5 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Loading, LoadError, SearchError, StockUnavailable } from './RequestStatus.tsx'
 
@@ -7,6 +8,12 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
 })
+
+// LoadError는 요청 캐시를 쓴다
+const client = new QueryClient()
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={client}>{children}</QueryClientProvider>
+)
 
 test('불러오는 중과 볼 수 없는 종목은 문구만 보여주고 "다시 시도"가 없다', () => {
   const { container, rerender } = render(<Loading />)
@@ -25,7 +32,7 @@ test.each([
   ['검색 실패', SearchError, '검색하지 못했습니다.'],
 ])('%s는 문구를 알리고, 키보드로 갈 수 있는 "다시 시도"를 누르면 화면에 알린다', (_, Component, message) => {
   const onRetry = vi.fn()
-  render(<Component onRetry={onRetry} />)
+  render(<Component onRetry={onRetry} />, { wrapper })
 
   expect(screen.getByRole('alert').textContent).toContain(message)
   expect(screen.getByText(message, { exact: false })).toBeTruthy()
@@ -63,7 +70,7 @@ const refetch = () => fireEvent.click(screen.getByText('자동으로 다시 받�
 
 // 개발 화면은 StrictMode라 effect가 두 번 실행된다
 test('초점이 있는 "다시 시도"가 사라지면 스크롤 없이 main으로 옮긴다', () => {
-  render(<Page />, { reactStrictMode: true })
+  render(<Page />, { wrapper, reactStrictMode: true })
   act(() => retryButton().focus())
   const focus = vi.spyOn(HTMLElement.prototype, 'focus')
 
@@ -81,7 +88,7 @@ test('사라지지 않고 다시 그려지면 버튼의 초점이 그대로다',
       <LoadError onRetry={() => {}} />
     </main>
   )
-  const { rerender } = render(error(), { reactStrictMode: true })
+  const { rerender } = render(error(), { wrapper, reactStrictMode: true })
   const button = retryButton()
   act(() => button.focus())
   const focus = vi.spyOn(HTMLElement.prototype, 'focus')
