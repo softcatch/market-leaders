@@ -6,6 +6,11 @@ spring:
     url: jdbc:postgresql://127.0.0.1:15433/market_leaders
     username: market_leaders
     password: ${POSTGRES_PASSWORD}
+    hikari:
+      # DB가 멈췄을 때 기본값 30초를 기다리지 않고 바로 오류로 답한다. 실행 중인 쿼리는 끊지 않는다.
+      connection-timeout: 3000
+      # 기본값 5초면 응답 없는 연결을 검사하느라 위의 3초를 넘긴다.
+      validation-timeout: 1000
 
 # 상태 확인만 공개한다. 다른 Actuator 주소는 설정값이나 키를 노출할 수 있다.
 management:
