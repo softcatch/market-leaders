@@ -60,42 +60,53 @@ class PublishDailyIndicatorsTest {
         type(GONE, 1, "COMMON");
         type(GONE, 4, "UNKNOWN"); // 4일에 빠진 종목은 5일에 세지 않는다.
         quote(GONE, 1, 3);
+
+        // 산업군 값은 공개된 최근 날짜까지 있다.
+        jdbc.update("INSERT INTO sector_category (name) VALUES ('전기')");
+        jdbc.update("INSERT INTO sector (category_id, name) SELECT category_id, '반도체' FROM sector_category");
+        jdbc.update("INSERT INTO stock_sector SELECT stock_code, sector_id FROM stock, sector");
+        jdbc.update("INSERT INTO sector_daily (sector_id, market_scope, trade_date, index_value, stock_count)"
+                + " SELECT sector_id, scope, ?::date + n, CASE WHEN scope <> 'KOSPI' THEN 100 END,"
+                + " CASE WHEN scope <> 'KOSPI' THEN 3 ELSE 0 END"
+                + " FROM sector, unnest(ARRAY['ALL', 'KOSPI', 'KOSDAQ']) scope, generate_series(0, 1) n", day(1));
     }
 
     @AfterEach
     void 비운다() {
-        for (String table : List.of("daily_indicator", "data_quality_check", "batch_run")) {
+        for (String table : List.of("daily_indicator", "data_quality_check", "batch_run", "sector_daily")) {
             jdbc.execute("ALTER TABLE " + table + " DROP CONSTRAINT IF EXISTS fake_failure");
         }
-        jdbc.execute("TRUNCATE batch_run, data_quality_check, daily_indicator, price_adjustment, market_index_daily,"
+        jdbc.execute("TRUNCATE sector_daily, stock_sector, sector, sector_category, batch_run, data_quality_check,"
+                + " daily_indicator, price_adjustment, market_index_daily,"
                 + " collection_log, stock CASCADE");
     }
 
     @Test
-    void 검사를_통과한_밀린_날짜를_지표와_검사_결과와_함께_오래된_순서로_공개한다() {
+    void 검사를_통과한_밀린_날짜를_지표와_검사_결과와_산업군_값과_함께_오래된_순서로_공개한다() {
         assertThat(publish.run()).isEqualTo(new Result(List.of(day(3), day(4), day(5)), null));
 
-        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4", "4 COMPLETED 지표 2 검사 4",
-                "5 COMPLETED 지표 2 검사 4");
+        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4 산업군 3",
+                "4 COMPLETED 지표 2 검사 4 산업군 3", "5 COMPLETED 지표 2 검사 4 산업군 3");
     }
 
-    /** 셋 가운데 하나라도 따로 커밋하면 4일에 무언가 남는다. */
+    /** 넷 가운데 하나라도 따로 커밋하면 4일에 무언가 남는다. */
     @ParameterizedTest
-    @ValueSource(strings = {"daily_indicator", "data_quality_check", "batch_run"})
+    @ValueSource(strings = {"daily_indicator", "data_quality_check", "batch_run", "sector_daily"})
     void 저장_중_실패한_날짜는_아무것도_남지_않고_멈추며_다시_실행하면_그_날짜부터_이어서_한다(String table) {
         jdbc.execute("ALTER TABLE " + table + " ADD CONSTRAINT fake_failure CHECK (trade_date <> '" + day(4)
                 + "') NOT VALID");
 
         assertThatThrownBy(() -> publish.run()).hasStackTraceContaining("fake_failure");
 
-        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4", "4 - 지표 0 검사 0", "5 - 지표 0 검사 0");
+        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4 산업군 3", "4 - 지표 0 검사 0 산업군 0",
+                "5 - 지표 0 검사 0 산업군 0");
 
         jdbc.execute("ALTER TABLE " + table + " DROP CONSTRAINT fake_failure");
         assertThat(publish.run()).isEqualTo(new Result(List.of(day(4), day(5)), null));
     }
 
     @Test
-    void 보류된_날짜는_결과가_남고_풀릴_때까지_그_날짜도_뒤_날짜도_처리하지_않는다() {
+    void 보류된_날짜는_산업군_값까지_남고_SQL로_풀_때까지_멈추며_풀면_다음_거래일부터_이어서_한다() {
         jdbc.update("UPDATE daily_price SET low_price = 101 WHERE stock_code = ? AND trade_date = ?", TRADED, day(4));
 
         assertThat(publish.run()).isEqualTo(new Result(List.of(day(3)), day(4)));
@@ -103,7 +114,14 @@ class PublishDailyIndicatorsTest {
         // 다시 계산하면 통과할 시세로 고쳐도 보류가 그대로다.
         jdbc.update("UPDATE daily_price SET low_price = 100 WHERE stock_code = ? AND trade_date = ?", TRADED, day(4));
         assertThat(publish.run()).isEqualTo(new Result(List.of(), day(4)));
-        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4", "4 HELD 지표 2 검사 4", "5 - 지표 0 검사 0");
+        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4 산업군 3", "4 HELD 지표 2 검사 4 산업군 3",
+                "5 - 지표 0 검사 0 산업군 0");
+
+        assertThat(jdbc.update("UPDATE batch_run SET status = 'COMPLETED', release_reason = '원본 확인, 정상',"
+                + " released_at = now() WHERE trade_date = ? AND status = 'HELD'", day(4))).isEqualTo(1);
+        assertThat(publish.run()).isEqualTo(new Result(List.of(day(5)), null));
+        assertThat(saved()).containsExactly("3 COMPLETED 지표 3 검사 4 산업군 3", "4 COMPLETED 지표 2 검사 4 산업군 3",
+                "5 COMPLETED 지표 2 검사 4 산업군 3");
     }
 
     @Test
@@ -201,12 +219,13 @@ class PublishDailyIndicatorsTest {
                 type.equals("UNKNOWN") ? null : "가짜 법인");
     }
 
-    /** 밀린 날짜마다 공개 표시와 저장된 지표, 검사 결과의 수. */
+    /** 밀린 날짜마다 공개 표시와 저장된 지표, 검사 결과, 산업군 값의 수. */
     private List<String> saved() {
         return List.of(3, 4, 5).stream().map(n -> n + " " + jdbc.queryForObject("""
                 SELECT coalesce((SELECT status FROM batch_run WHERE trade_date = day), '-')
                     || ' 지표 ' || (SELECT count(*) FROM daily_indicator WHERE trade_date = day)
                     || ' 검사 ' || (SELECT count(*) FROM data_quality_check WHERE trade_date = day)
+                    || ' 산업군 ' || (SELECT count(*) FROM sector_daily WHERE trade_date = day)
                 FROM (SELECT ?::date AS day) d
                 """, String.class, day(n))).toList();
     }

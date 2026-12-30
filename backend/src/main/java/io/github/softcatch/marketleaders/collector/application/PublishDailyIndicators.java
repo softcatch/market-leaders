@@ -5,6 +5,7 @@ import io.github.softcatch.marketleaders.collector.domain.CollectionAlreadyRunni
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.indicator.application.SaveDailyIndicators;
 import io.github.softcatch.marketleaders.quality.application.CheckDailyQuality;
+import io.github.softcatch.marketleaders.sector.application.SaveDailySectors;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,13 +19,15 @@ public class PublishDailyIndicators {
     private final MarketIndexStore indexes;
     private final SaveDailyIndicators indicators;
     private final CheckDailyQuality quality;
+    private final SaveDailySectors sectors;
 
     PublishDailyIndicators(BatchRunStore runs, MarketIndexStore indexes, SaveDailyIndicators indicators,
-            CheckDailyQuality quality) {
+            CheckDailyQuality quality, SaveDailySectors sectors) {
         this.runs = runs;
         this.indexes = indexes;
         this.indicators = indicators;
         this.quality = quality;
+        this.sectors = sectors;
     }
 
     /**
@@ -46,13 +49,15 @@ public class PublishDailyIndicators {
         return new Result(finished, held);
     }
 
-    /** 지표, 검사 결과, 공개 여부를 한 트랜잭션으로 저장한다. */
+    /** 지표, 산업군 값, 검사 결과, 공개 여부를 한 트랜잭션으로 저장한다. */
     private void finish(LocalDate date) {
         indicators.run(date, () -> {
             // 날짜를 고른 뒤 잠금을 잡기 전에 다른 실행이 끝냈을 수 있다. 예외를 던지면 지표도 되돌려진다.
             if (!date.equals(nextDate())) {
                 throw new CollectionAlreadyRunningException("다른 실행이 " + date + "를 먼저 처리해 저장하지 않는다");
             }
+            // 방금 저장한 종목 지표를 DB에서 읽으므로 산업군은 저장뿐 아니라 계산도 이 트랜잭션 안에서 한다.
+            sectors.run(date);
             runs.finish(date, quality.run(date));
         });
     }

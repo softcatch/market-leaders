@@ -13,6 +13,7 @@ import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.QualityCheck;
 import io.github.softcatch.marketleaders.notification.application.NotifyOperator;
+import io.github.softcatch.marketleaders.sector.application.SaveDailySectors;
 import java.time.Clock;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -21,6 +22,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
+import java.util.NavigableSet;
 import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,17 +51,20 @@ public class RunDailyBatch {
     private final CollectionLock lock;
     private final CollectMarketData collect;
     private final PublishDailyIndicators publish;
+    private final SaveDailySectors sectors;
     private final NotifyOperator operator;
     private final Clock clock;
 
     RunDailyBatch(BatchAttemptStore attempts, BatchRunStore runs, CollectionLog completed, CollectionLock lock,
-            CollectMarketData collect, PublishDailyIndicators publish, NotifyOperator operator, Clock clock) {
+            CollectMarketData collect, PublishDailyIndicators publish, SaveDailySectors sectors,
+            NotifyOperator operator, Clock clock) {
         this.attempts = attempts;
         this.runs = runs;
         this.completed = completed;
         this.lock = lock;
         this.collect = collect;
         this.publish = publish;
+        this.sectors = sectors;
         this.operator = operator;
         this.clock = clock;
     }
@@ -187,13 +192,13 @@ public class RunDailyBatch {
         return today.minusDays(today.getDayOfWeek() == DayOfWeek.MONDAY ? 3 : 1);
     }
 
-    private static Outcome failed(LocalDate date, String stage, RuntimeException e, List<QualityCheck> checks) {
+    private Outcome failed(LocalDate date, String stage, RuntimeException e, List<QualityCheck> checks) {
         String failure = date + ", " + stage + ", " + e.getClass().getSimpleName();
         log.error("매일 배치 실패: {}", failure);
         return new Outcome(failure, TITLE + "실패: " + failure + (checks.isEmpty() ? "" : "\n" + describe(checks)));
     }
 
-    private static String describe(List<QualityCheck> checks) {
+    private String describe(List<QualityCheck> checks) {
         var published = checks.stream().filter(QualityCheck::published)
                 .collect(groupingBy(QualityCheck::tradeDate, TreeMap::new, toList()));
         StringBuilder text = new StringBuilder();
@@ -205,12 +210,27 @@ public class RunDailyBatch {
             text.append(", 정확성 검사 통과");
             published.forEach((date, results) ->
                     text.append("\n- ").append(date).append(": ").append(counts(results)));
+            text.append(describeSectors(published.navigableKeySet()));
         }
         checks.stream().filter(check -> !check.published() && !check.passed())
                 .collect(groupingBy(QualityCheck::tradeDate, TreeMap::new, toList()))
                 .forEach((date, reasons) -> text.append(text.isEmpty() ? "" : "\n").append("보류: ").append(date)
                         .append(", ").append(counts(reasons)).append(". 풀릴 때까지 다음 날짜를 공개하지 않습니다."));
         return text.toString();
+    }
+
+    /** 공개는 이미 끝났으므로 읽지 못해도 예외를 던지지 않고 확인하지 못했다고 알린다. */
+    private String describeSectors(NavigableSet<LocalDate> published) {
+        try {
+            List<LocalDate> missing = sectors.findMissing(published);
+            List<String> unclassified = sectors.findUnclassified(published.last());
+            return (missing.isEmpty() ? "" : "\n- 산업군 값 없음, 전체 계산 필요: "
+                    + missing.stream().map(LocalDate::toString).collect(joining(", ")))
+                    + (unclassified.isEmpty() ? "" : "\n- 분류표에 없는 새 종목: " + String.join(", ", unclassified));
+        } catch (RuntimeException e) {
+            log.error("매일 배치에서 산업군 값과 새 종목을 확인하지 못했다: {}", e.getClass().getSimpleName());
+            return "\n- 산업군 값과 분류표에 없는 새 종목을 확인하지 못했습니다.";
+        }
     }
 
     /** 검사 이름을 우리말로 바꾼 걸린 수. */

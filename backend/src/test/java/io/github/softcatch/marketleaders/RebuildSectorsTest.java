@@ -3,6 +3,7 @@ package io.github.softcatch.marketleaders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.softcatch.marketleaders.collector.application.PublishDailyIndicators;
 import io.github.softcatch.marketleaders.collector.domain.CollectionAlreadyRunningException;
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
@@ -90,6 +91,8 @@ class RebuildSectorsTest {
     @Autowired
     private RebuildSectors sectors;
     @Autowired
+    private PublishDailyIndicators publish;
+    @Autowired
     private RefreshPriceAdjustments adjustments;
     @Autowired
     private CollectionLock lock;
@@ -167,6 +170,7 @@ class RebuildSectorsTest {
     void 비운다() {
         jdbc.execute("DROP TRIGGER IF EXISTS fake_delay ON sector_daily");
         jdbc.execute("TRUNCATE sector_daily, stock_sector, sector, sector_category, daily_indicator, batch_run,"
+                + " data_quality_check,"
                 + " price_adjustment, market_index_daily, collection_log, stock CASCADE");
     }
 
@@ -201,6 +205,67 @@ class RebuildSectorsTest {
         assertThat(daily()).hasSize(before.size() + 9).containsAll(before);
         // 분할한 날의 등락률은 직전 종가가 아니라 기준가로 구해 0%다.
         assertThat(rows(LAST + 1)).contains("반도체 ALL 114 2 - - 000010 2 7 2");
+    }
+
+    /** 254일은 252거래일 전에 종목이 없어, RS에 그보다 앞의 지수를 써야 한다. */
+    @Test
+    void 매일_배치로_하루씩_더한_값은_전체_계산과_모든_열에서_같다() {
+        int last = 259;
+        String csv = CSV + "000100,의약,바이오\n";
+        jdbc.update("INSERT INTO market_index_daily SELECT code, ?::date + n, 100"
+                + " FROM unnest(ARRAY['KOSPI', 'KOSDAQ']) code, generate_series(0, ?) n", day(256), last - 256);
+        jdbc.update("INSERT INTO collection_log SELECT dataset, ?::date + n, 1, 1, now()"
+                + " FROM unnest(ARRAY['STOCK_QUOTE', 'STOCK_TYPE_HISTORY']) dataset, generate_series(0, ?) n",
+                day(256), last - 256);
+
+        save("000010", "KOSPI", 255, 255, 113, 3, 7, 10);
+        save("000010", "KOSPI", 256, last, 113, 0, 3, 10);
+        save("000020", "KOSPI", 255, 256, 117, 0, 1, 100);
+        save("000020", "KOSPI", 257, 257, 40, 1, 5, 300); // 액면분할. 기준가 39, 직전 종가 117
+        save("000020", "KOSPI", 258, last, 40, 0, 5, 300);
+        save("000030", "KOSDAQ", 255, last, 100, 0, 0, 10);
+        // 바이오는 256일에 모두 거래가 없고, 257일에 000100이 상장한다.
+        save("000050", "KOSDAQ", 255, 255, 103, 3, 1, 10);
+        save("000050", "KOSDAQ", 256, 256, 103, 0, 0, 10);
+        save("000050", "KOSDAQ", 257, last, 103, 0, 2, 10);
+        save("000060", "KOSDAQ", 255, 255, 5600, 100, 1, 10);
+        save("000060", "KOSDAQ", 256, 256, 5600, 0, 0, 10);
+        save("000060", "KOSDAQ", 257, last, 5600, 0, 1, 10);
+        type("000100", 257, "COMMON");
+        save("000100", "KOSDAQ", 257, 257, 400, 300, 9, 10);
+        save("000100", "KOSDAQ", 258, 258, 410, 10, 9, 10);
+        save("000100", "KOSDAQ", 259, 259, 400, -10, 9, 10);
+        // 게임은 256일과 257일에 종목이 없다.
+        save("000070", "KOSPI", 255, 255, 150, 7, 1, 10);
+        save("000070", "KOSPI", 258, 258, 160, 10, 1, 10);
+        save("000070", "KOSPI", 259, 259, 170, 10, 1, 10);
+        for (String code : List.of("000071", "000072")) {
+            save(code, "KOSPI", 255, 255, 1, 0, 0, 10);
+            save(code, "KOSPI", 258, last, 1, 0, 0, 10);
+        }
+        refresh();
+        // 253일까지 공개하고 전체 계산을 한 상태에서 254일부터 하루씩 더한다.
+        jdbc.update("DELETE FROM daily_indicator WHERE trade_date > ?", day(253));
+        jdbc.update("UPDATE batch_run SET trade_date = ?, status = 'COMPLETED'", day(253));
+        sectors.run(csv, LIMIT);
+
+        assertThat(publish.run().published()).hasSize(last - 253).endsWith(day(last));
+
+        List<String> added = daily();
+        // 비교할 값이 실제로 있다. 게임은 (143 → 150), 종목 없음 이틀, 이어지지 않은 첫날, (160 → 170)이다.
+        assertThat(jdbc.queryForList("SELECT coalesce(trim_scale(index_value)::text, '-') FROM sector_daily"
+                + " JOIN sector USING (sector_id) WHERE name = '게임' AND market_scope = 'ALL' AND trade_date > ?"
+                + " ORDER BY trade_date", String.class, day(254)))
+                .containsExactly("138.4615384615", "-", "-", "138.4615384615", "147.1153846153");
+        assertThat(jdbc.queryForList("SELECT DISTINCT trade_date FROM sector_daily d WHERE trade_date > ?"
+                + " AND num_nulls(VARIADIC ARRAY(SELECT jsonb_each_text.value FROM jsonb_each_text(to_jsonb(d)))) = 0"
+                + " ORDER BY trade_date", LocalDate.class, day(253))).hasSize(last - 253);
+        assertThat(jdbc.queryForObject("SELECT max(new_high_count) > 0 AND max(above_ma50_count) > 0"
+                + " AND max(rs_rank) > 1 AND max(volume_ratio) > 0 FROM sector_daily WHERE trade_date > ?",
+                boolean.class, day(253))).isTrue();
+
+        sectors.run(csv, LIMIT);
+        assertThat(daily()).isEqualTo(added);
     }
 
     @Test

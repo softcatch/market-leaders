@@ -74,6 +74,40 @@
         SELECT name, sector_id FROM sector
     </select>
 
+    <select id="findPreviousTradingDay" resultType="java.time.LocalDate">
+        SELECT max(trade_date) FROM market_index_daily WHERE trade_date &lt; #{date}
+    </select>
+
+    <select id="hasDays" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM sector_daily WHERE trade_date = #{date})
+    </select>
+
+    <!-- 열 순서는 StockSector의 생성자와 같아야 한다. -->
+    <select id="findStockSectors" resultType="io.github.softcatch.marketleaders.sector.domain.SectorStore$StockSector">
+        SELECT stock_code, sector_id FROM stock_sector
+    </select>
+
+    <!-- 전체 기간을 읽지 않고, 첫 날짜가 비었을 때만 그 앞에서 마지막 지수를 찾는다.
+         열 순서는 PastIndex의 생성자와 같아야 한다. -->
+    <select id="findPastIndexes" resultType="io.github.softcatch.marketleaders.sector.domain.SectorStore$PastIndex">
+        WITH day AS (SELECT DISTINCT trade_date FROM market_index_daily
+                     WHERE trade_date &lt;= #{to} ORDER BY trade_date DESC LIMIT #{days})
+        SELECT last.sector_id, last.market_scope,
+            CASE WHEN daily.index_value IS NULL AND day.trade_date = (SELECT min(trade_date) FROM day)
+                THEN (SELECT past.index_value FROM sector_daily past
+                      WHERE past.sector_id = last.sector_id AND past.market_scope = last.market_scope
+                        AND past.trade_date &lt; day.trade_date AND past.index_value IS NOT NULL
+                      ORDER BY past.trade_date DESC LIMIT 1)
+                ELSE daily.index_value END AS index_value
+        FROM sector_daily last
+        CROSS JOIN day
+        LEFT JOIN sector_daily daily
+            ON daily.sector_id = last.sector_id AND daily.market_scope = last.market_scope
+                AND daily.trade_date = day.trade_date
+        WHERE last.trade_date = #{to}
+        ORDER BY last.sector_id, last.market_scope, day.trade_date
+    </select>
+
     <insert id="saveDays">
         INSERT INTO sector_daily (sector_id, market_scope, trade_date, index_value, stock_count, rs_rating, rs_rank,
             top_stock_code, new_high_count, volume_ratio, above_ma50_count)
