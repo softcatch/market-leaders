@@ -62,9 +62,9 @@ class SectorListTest {
     @Test
     void 휴장일이면_바로_앞_거래일의_결과이고_산업군_값이_저장된_보류_날짜는_DATE_002다() {
         long sector = sector("조선", "산업재");
-        daily(sector, "ALL", FRI, "100", 3, 1);
-        daily(sector, "ALL", MON, "100", 4, 1);
-        daily(sector, "ALL", TUE, "100", 5, 1);
+        kosdaqOnly(sector, FRI, "100", 3, 1);
+        kosdaqOnly(sector, MON, "100", 4, 1);
+        kosdaqOnly(sector, TUE, "100", 5, 1);
         run(TUE, "HELD");
 
         String saturday = get("date=2025-03-08");
@@ -76,7 +76,7 @@ class SectorListTest {
 
     @Test
     void 공개됐지만_산업군_값이_없는_날짜는_목록만_DATE_002고_대분류_목록은_정상이다() {
-        daily(sector("조선", "산업재"), "ALL", FRI, "100", 3, 1);
+        kosdaqOnly(sector("조선", "산업재"), FRI, "100", 3, 1);
 
         assertFailure("DATE-002", "date=2025-03-10");
         assertFailure("DATE-002", "");
@@ -153,10 +153,10 @@ class SectorListTest {
         run(thursday, "COMPLETED");
         run(TUE, "COMPLETED");
         long sector = sector("조선", "산업재");
-        daily(sector, "ALL", thursday, "50", 3, null);
-        daily(sector, "ALL", FRI, "100", 3, null);
-        daily(sector, "ALL", MON, null, 0, null);
-        daily(sector, "ALL", TUE, "102.345", 3, null);
+        kosdaqOnly(sector, thursday, "50", 3, null);
+        kosdaqOnly(sector, FRI, "100", 3, null);
+        kosdaqOnly(sector, MON, null, 0, null);
+        kosdaqOnly(sector, TUE, "102.345", 3, null);
 
         assertThat(JsonPath.<Number>read(get(""), "$.data.sectors[0].changeRate").doubleValue()).isEqualTo(2.35);
     }
@@ -171,9 +171,10 @@ class SectorListTest {
         history("000010", FRI, "COMMON");
         history("000010", TUE, "UNKNOWN");
         long delisted = sector("조선", "산업재");
-        daily(delisted, "ALL", FRI, "100", 3, 1);
-        jdbc.update("UPDATE sector_daily SET top_stock_code = '000020' WHERE sector_id = ?", delisted);
-        daily(sector("방산", "산업재"), "ALL", FRI, "100", 3, 2);
+        kosdaqOnly(delisted, FRI, "100", 3, 1);
+        jdbc.update("UPDATE sector_daily SET top_stock_code = '000020'"
+                + " WHERE sector_id = ? AND stock_count > 0", delisted);
+        kosdaqOnly(sector("방산", "산업재"), FRI, "100", 3, 2);
 
         String body = get("date=2025-03-07");
 
@@ -194,8 +195,8 @@ class SectorListTest {
     void 읽는_도중에_다시_계산한_결과가_커밋돼도_응답은_모두_이전_결과다() {
         try {
             long sector = sector("조선", "산업재");
-            daily(sector, "ALL", FRI, "100", 3, 2);
-            daily(sector, "ALL", MON, "110", 3, 1);
+            kosdaqOnly(sector, FRI, "100", 3, 2);
+            kosdaqOnly(sector, MON, "110", 3, 1);
             String before = get("");
 
             CompletableFuture<String> reading = transaction.execute(status -> {
@@ -204,8 +205,8 @@ class SectorListTest {
                 sector_daily를_기다릴_때까지_둔다(request);
                 jdbc.update("DELETE FROM sector_daily");
                 jdbc.update("UPDATE sector SET name = '새조선'");
-                daily(sector, "ALL", FRI, "200", 5, 9);
-                daily(sector, "ALL", MON, "100", 6, 4);
+                kosdaqOnly(sector, FRI, "200", 5, 9);
+                kosdaqOnly(sector, MON, "100", 6, 4);
                 return request;
             });
 
@@ -222,7 +223,7 @@ class SectorListTest {
     @ValueSource(strings = {"change=1y", "change=1M", "change=", "categoryId=abc", "categoryId=0", "categoryId=-1",
             "categoryId="})
     void 허용하지_않은_값과_빈_값은_COMMON_001이다(String query) {
-        daily(sector("조선", "산업재"), "ALL", MON, "100", 3, 1);
+        kosdaqOnly(sector("조선", "산업재"), MON, "100", 3, 1);
 
         assertFailure("COMMON-001", query);
     }
@@ -302,6 +303,13 @@ class SectorListTest {
             daily(sector, "ALL", day, kospi + kosdaq == 0 ? null : "100", kospi + kosdaq, ranked ? allRank : null);
         }
         return sector;
+    }
+
+    /** 실제 저장처럼 세 시장 범위의 행을 모두 둔다. 코스피에는 종목이 없다. */
+    private void kosdaqOnly(long sector, LocalDate day, String index, int count, Integer rank) {
+        daily(sector, "ALL", day, index, count, rank);
+        daily(sector, "KOSDAQ", day, index, count, rank);
+        daily(sector, "KOSPI", day, null, 0, null);
     }
 
     /** 대표 종목은 000010, 신고가는 1개, RS는 99 - 순위다. */
