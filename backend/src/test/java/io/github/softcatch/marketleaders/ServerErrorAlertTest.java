@@ -78,16 +78,17 @@ class ServerErrorAlertTest {
     @Test
     void 동시에_몰려도_10분에_1건만_가고_다음_알림에_보내지_않은_건수가_나온다() throws InterruptedException {
         int count = 20;
-        CountDownLatch start = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(count)) {
-            var requests = IntStream.range(0, count).mapToObj(i -> CompletableFuture.runAsync(() -> {
-                await(start);
-                fail500();
-            }, executor)).toArray(CompletableFuture[]::new);
-            start.countDown();
-            CompletableFuture.allOf(requests).join();
+            for (int round = 0; round < 30; round++) { // 한 번만 몰면 동시에 두 건이 가는 잘못이 드러나지 않을 때가 많다.
+                CLOCK.now = CLOCK.now.plus(INTERVAL);
+                CLOCK.readers = new CountDownLatch(count);
+                CompletableFuture.allOf(IntStream.range(0, count)
+                        .mapToObj(i -> CompletableFuture.runAsync(this::fail500, executor))
+                        .toArray(CompletableFuture[]::new)).join();
+                nextAlert();
+            }
         }
-        nextAlert();
+        CLOCK.readers = new CountDownLatch(0);
 
         CLOCK.now = CLOCK.now.plus(INTERVAL).minusMillis(1);
         fail500();
@@ -109,7 +110,7 @@ class ServerErrorAlertTest {
         CountDownLatch finished = new CountDownLatch(1);
         slack = text -> {
             called.countDown();
-            await(release);
+            await(release, 5_000);
             finished.countDown();
             throw new IllegalStateException("가짜 전송 실패");
         };
@@ -141,9 +142,9 @@ class ServerErrorAlertTest {
         return alert;
     }
 
-    private static void await(CountDownLatch latch) {
+    private static void await(CountDownLatch latch, long millis) {
         try {
-            latch.await(5, TimeUnit.SECONDS);
+            latch.await(millis, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             throw new IllegalStateException(e);
         }
@@ -200,10 +201,15 @@ class ServerErrorAlertTest {
     private static class FakeClock extends Clock {
 
         volatile Instant now = Instant.parse("2026-01-05T00:00:00Z");
+        /** 이 수만큼 시각을 읽을 때까지 서로 기다려 요청을 겹치게 한다. 잠근 채 읽는 구현도 있으므로 20ms만 기다린다. */
+        volatile CountDownLatch readers = new CountDownLatch(0);
 
         @Override
         public Instant instant() {
-            return now;
+            Instant read = now;
+            readers.countDown();
+            await(readers, 20);
+            return read;
         }
 
         @Override
