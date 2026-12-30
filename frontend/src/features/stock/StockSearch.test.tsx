@@ -92,7 +92,7 @@ const expectClosed = () => {
   expect(screen.queryByRole('listbox')).toBeNull()
 }
 
-test('검색 결과를 8개까지 시장, 코드와 함께 보여준다', async () => {
+test('검색 결과를 8개까지 시장, 코드와 함께 보여주고 산업군은 보여주지 않는다', async () => {
   renderSearch()
   expectClosed()
 
@@ -100,6 +100,7 @@ test('검색 결과를 8개까지 시장, 코드와 함께 보여준다', async 
 
   expect(options).toHaveLength(8)
   for (const text of ['달빛0호', 'T0', '코스닥']) expect(options[0].textContent).toContain(text)
+  expect(options[0].textContent).not.toContain('조선')
   expect(input().getAttribute('aria-expanded')).toBe('true')
   expect(input().getAttribute('aria-controls')).toBe(screen.getByRole('listbox').id)
 })

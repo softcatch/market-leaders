@@ -7,11 +7,11 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
-/** 매일 배치 예약. 설정으로 켠 서버에서만 동작하고 수집 명령에서는 켜지 않는다. */
+/** 매일 배치 예약. 설정으로 켠 서버에서만 동작하고 수집과 채우기 명령에서는 켜지 않는다. */
 @Configuration
 @EnableScheduling
 @ConditionalOnBooleanProperty("market-leaders.batch.enabled")
-@Profile("!collect")
+@Profile("!collect & !backfill")
 class DailyBatchSchedule {
 
     private final RunDailyBatch batch;

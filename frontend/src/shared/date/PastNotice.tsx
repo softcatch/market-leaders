@@ -27,7 +27,7 @@ export function PastNotice({ asOf }: { asOf: string | undefined }) {
             {asOf && (
               <>
                 {asOf !== date && `${korean(date)}은 휴장일이라 `}
-                <b>{korean(asOf)}</b> 결과를 보고 있습니다. 산업군은 지금의 분류를 썼습니다.
+                <b>{korean(asOf)}</b> 결과를 보고 있습니다.
               </>
             )}
           </span>

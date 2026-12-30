@@ -47,6 +47,12 @@ const renderPage = () =>
 
 const button = (name: string) => screen.findByRole<HTMLButtonElement>('button', { name })
 
+test('산업군은 열, 보조 줄, 정렬 메뉴 어디에도 없다', async () => {
+  renderPage()
+  await screen.findByRole('link', { name: '달빛중공업' })
+  expect(screen.getByRole('main').textContent).not.toMatch(/산업군|조선/)
+})
+
 test('정렬, 신고가만 보기, 시장, 날짜는 함께 요청되고, 하나를 바꿀 때마다 1쪽으로 돌아간다', async () => {
   renderPage()
   expect(await screen.findByText('120종목')).toBeTruthy()

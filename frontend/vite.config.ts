@@ -3,7 +3,7 @@ import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 import { mockResponse } from './src/shared/api/mock.ts'
 
-// 개발 서버에서만 /api/ 요청에 가짜 응답으로 답한다. 운영 빌드에는 들어가지 않는다
+// 백엔드 없이 개발할 때 쓰는 가짜 응답. `VITE_MOCK=1 npm run dev`로 켠다. 운영 빌드에는 들어가지 않는다
 const mockApi: Plugin = {
   name: 'mock-api',
   apply: 'serve',
@@ -19,7 +19,10 @@ const mockApi: Plugin = {
 }
 
 export default defineConfig({
-  plugins: [react(), mockApi],
+  plugins: [react(), process.env.VITE_MOCK === '1' && mockApi],
+  server: {
+    proxy: { '/api/': 'http://localhost:8080' },
+  },
   test: {
     environment: 'jsdom',
   },

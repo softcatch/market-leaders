@@ -18,7 +18,7 @@ export class ApiError extends Error {
 
 // 서버가 오류로 답한 요청은 다시 보내도 결과가 같으므로 재시도하지 않는다
 export function shouldRetry(failureCount: number, error: Error): boolean {
-  return failureCount < 3 && error instanceof ApiError && ['NETWORK', 'INVALID_RESPONSE'].includes(error.code)
+  return failureCount < 1 && error instanceof ApiError && ['NETWORK', 'INVALID_RESPONSE'].includes(error.code)
 }
 
 export async function get<T>(path: string, params: Params = {}, signal?: AbortSignal): Promise<ApiResult<T>> {

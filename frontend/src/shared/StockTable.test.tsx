@@ -52,11 +52,11 @@ test('산업군 열을 빼면 보조 줄에도 산업군이 없다', () => {
   expect(container.textContent).not.toMatch(/산업군|조선/)
 })
 
-test('신규 상장, 신고가, 상장폐지를 표시하고, 상장폐지된 줄에는 링크와 별이 없다', () => {
+test('신규 상장, 신고가, 상장폐지와 없는 값의 "-"를 표시하고, 상장폐지된 줄에는 링크와 별이 없다', () => {
   const stocks = [
     { ...stock, code: 'A', rs: 1 },
     { ...stock, code: 'B', isNewHigh: true },
-    { ...stock, code: 'C', rs: null, volumeRatio: null, isNewHigh: null, isDelisted: true },
+    { ...stock, code: 'C', changeRate: null, rs: null, volumeRatio: null, isNewHigh: null, isDelisted: true },
   ]
   render(table({ stocks }))
   const rows = screen.getAllByRole('row').slice(1)
@@ -64,8 +64,8 @@ test('신규 상장, 신고가, 상장폐지를 표시하고, 상장폐지된 �
     [], ['신고가'], ['신규 상장', '상장폐지'],
   ])
   expect(rows.map((row) => row.querySelectorAll('a, button, [tabindex]').length > 0)).toEqual([true, true, false])
-  // RS와 거래량 배율
-  expect(within(rows[2]).getAllByText('-')).toHaveLength(2)
+  // 등락률(열과 휴대폰 보조 줄), RS, 거래량 배율
+  expect(within(rows[2]).getAllByText('-')).toHaveLength(4)
 })
 
 test('별로 빼면 뺀 종목을 화면에 전달하고, 담을 때는 전달하지 않는다', () => {

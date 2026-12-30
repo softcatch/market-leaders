@@ -213,7 +213,8 @@ public class RunDailyBatch {
         return text.toString();
     }
 
-    private static String counts(List<QualityCheck> checks) {
+    /** 검사 이름을 우리말로 바꾼 걸린 수. */
+    static String counts(List<QualityCheck> checks) {
         return checks.stream()
                 .collect(groupingBy(QualityCheck::name, TreeMap::new, summingInt(QualityCheck::failedCount)))
                 .entrySet().stream().map(count -> switch (count.getKey()) {

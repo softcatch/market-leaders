@@ -61,16 +61,16 @@ test('검색 결과가 열린 채 메뉴로 다른 화면에 가면 목록이 �
     volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
   }
   vi.stubGlobal('fetch', async () =>
-    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found], sectors: [], categories: [], dates: ['2026-12-24'] } }),
+    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found], dates: ['2026-12-24'] } }),
   )
   renderApp()
   const input = await screen.findByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
   fireEvent.change(input, { target: { value: '달빛' } })
   await screen.findByRole('option')
 
-  fireEvent.click(screen.getByRole('link', { name: '산업군' }))
+  fireEvent.click(screen.getByRole('link', { name: '관심' }))
 
-  expect(await screen.findByRole('heading', { level: 1, name: '산업군' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: '관심 종목' })).toBeTruthy()
   // 화면이 바뀌며 검색창을 새로 그려도 되므로 다시 찾는다
   const after = screen.getByRole<HTMLInputElement>('combobox', { name: '종목 검색' })
   expect(after.value).toBe('')
@@ -83,11 +83,10 @@ test('메뉴로 옮겨도 주소의 date만 이어진다', async () => {
   await screen.findByRole('banner')
 
   for (const [name, path] of [
-    ['산업군', '/sectors'],
     ['관심', '/watchlist'],
     ['종목', '/stocks'],
     ['주도주', '/'],
-    ['산업군', '/sectors'],
+    ['관심', '/watchlist'],
     ['마켓리더스', '/'],
   ]) {
     fireEvent.click(screen.getByRole('link', { name }))
@@ -106,7 +105,6 @@ test('주소의 date가 없는 날짜이면 메뉴로 잇지 않는다', async (
     ['마켓리더스', '/'],
     ['주도주', '/'],
     ['종목', '/stocks'],
-    ['산업군', '/sectors'],
     ['관심', '/watchlist'],
   ]) {
     expect(screen.getByRole('link', { name }).getAttribute('href')).toBe(path)
@@ -130,7 +128,7 @@ test('날짜를 치고 바로 메뉴를 누르면 친 날짜를 가지고 간다
   fireEvent.input(input, { target: { value: '20250314' } })
 
   // 휴대폰처럼 칸을 떠나자마자 클릭이 온다. 하나의 act로 묶어 그 사이에 화면이 다시 그려지지 않게 한다
-  const link = screen.getByRole('link', { name: '산업군' })
+  const link = screen.getByRole('link', { name: '관심' })
   act(() => {
     if (fireEvent.mouseDown(link)) input.blur()
     fireEvent.mouseUp(link)
@@ -139,7 +137,7 @@ test('날짜를 치고 바로 메뉴를 누르면 친 날짜를 가지고 간다
   await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)))
 
   const { pathname, search } = router.state.location
-  expect(pathname + search).toBe('/sectors?date=2025-03-14')
+  expect(pathname + search).toBe('/watchlist?date=2025-03-14')
   await waitFor(() =>
     expect(screen.getByLabelText<HTMLInputElement>('기준 날짜, 연월일 순서').value).toBe('2025.03.14'),
   )
@@ -179,7 +177,7 @@ test('실패한 화면을 처음 그리거나 메뉴로 떠나도 초점을 뺏�
   await renderFailing()
   expect(document.activeElement).toBe(document.body)
 
-  const link = screen.getByRole('link', { name: '산업군' })
+  const link = screen.getByRole('link', { name: '관심' })
   act(() => link.focus())
   fireEvent.click(link)
   expect(await screen.findByText('다른 화면')).toBeTruthy()

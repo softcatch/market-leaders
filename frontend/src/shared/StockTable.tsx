@@ -46,7 +46,7 @@ const isText = (key: StockSort) => ['name', 'market', 'sector'].includes(key)
 const firstDir = (key: StockSort): Sort['dir'] => (isText(key) ? 'asc' : 'desc')
 const reverse = ({ key, dir }: Sort): Sort => ({ key, dir: dir === 'asc' ? 'desc' : 'asc' })
 
-function Rate({ value }: { value: number }) {
+function Rate({ value }: { value: number | null }) {
   const text = rate(value)
   return <span className={text[0] === '+' ? 'up' : text[0] === '−' ? 'down' : 'dim'}>{text}</span>
 }

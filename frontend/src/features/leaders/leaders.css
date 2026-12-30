@@ -24,8 +24,13 @@
 }
 @media (max-width:720px){
   .leaders .c-gap,.leaders .mark,.leaders .st{display:none}
+  .leaders td.l{white-space:normal;overflow-wrap:anywhere}
   .leaders .nm .badge{margin-top:1px}
   .leaders .near{width:100%}
   .leaders .near input[type=range]{flex:1;width:auto;min-width:0}
   .leaders .c-vol .sub{display:block}
+}
+/* 아주 좁은 화면에서는 보조 문구도 두 줄로 내려 종목명 자리를 넓힌다 */
+@media (max-width:359px){
+  .leaders .c-vol .sub{width:min-content;margin-left:auto;white-space:normal}
 }
