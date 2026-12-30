@@ -18,7 +18,24 @@
         <if test="condition.codes != null">
             AND stock_code = ANY (#{condition.codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
         </if>
+        <if test="condition.screen != null">
+            <if test="condition.screen.bullish != null">
+                AND price.close_price
+                <choose><when test="condition.screen.bullish">></when><otherwise>&lt;</otherwise></choose>
+                price.open_price
+            </if>
+            <if test="condition.screen.minVolumeRatio != null">
+                AND indicator.volume_ratio >= #{condition.screen.minVolumeRatio}
+            </if>
+            <if test="condition.screen.minChangeRate != null">
+                AND <include refid="changeRate"/> >= #{condition.screen.minChangeRate}
+            </if>
+            <if test="condition.screen.maxGap != null">AND indicator.high_gap_pct &lt;= #{condition.screen.maxGap}</if>
+            <if test="condition.screen.aboveMa50">AND indicator.is_above_ma50</if>
+        </if>
     </sql>
+
+    <sql id="changeRate">price.price_change * 100 / NULLIF(price.close_price - price.price_change, 0)</sql>
 
     <select id="count" resultType="int">
         SELECT count(*) <include refid="matched"/>
@@ -30,7 +47,7 @@
     <select id="find" resultType="io.github.softcatch.marketleaders.stock.domain.ListedStockQuote">
         SELECT stock_code AS code, stock.name COLLATE "ko-x-icu" AS name, price.market AS market,
             sector_id, sector.name COLLATE "ko-x-icu" AS sector, price.close_price AS close_price,
-            price.price_change * 100 / NULLIF(price.close_price - price.price_change, 0) AS change_rate,
+            <include refid="changeRate"/> AS change_rate,
             indicator.rs_rating AS rs, indicator.volume_ratio AS volume_ratio, price.volume AS volume,
             price.trading_value AS trading_value, price.close_price * price.listed_shares AS market_cap,
             indicator.is_new_high AS is_new_high,
@@ -40,5 +57,39 @@
         ORDER BY ${condition.sort} <if test="!condition.ascending">DESC</if> NULLS LAST,
             rs DESC NULLS LAST, market_cap DESC, code
         <if test="condition.paged()">LIMIT #{pageSize} OFFSET #{offset}</if>
+    </select>
+
+    <!-- 종목마다 최근 일봉을 필요한 수만큼만 읽는다. nth는 기준일이 1이고 과거로 갈수록 커진다.
+         rose는 직전 일봉의 수정 종가와 비교한다. 기준가가 바뀐 날은 그 값이 base_price이고, 직전 일봉이 없으면 NULL이다.
+         12는 투자심리도에 쓰는 일봉 수다. -->
+    <select id="findCodesByBars" resultType="string">
+        <bind name="barCount" value="screen.barCount()"/>
+        SELECT stock_code
+        FROM daily_indicator indicator
+        LEFT JOIN unnest(#{mergedCodes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                         #{mergedDates,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::date[])
+                  AS merger (stock_code, merged_on) USING (stock_code)
+        CROSS JOIN LATERAL (
+            SELECT count(*) FILTER (WHERE nth = 1 AND open_price IS NOT NULL) AS traded,
+                count(rose) FILTER (WHERE nth &lt;= 12) AS compared,
+                count(*) FILTER (WHERE nth &lt;= 12 AND rose) AS risen,
+                count(*) FILTER (WHERE nth &lt;= #{screen.minBullishDays,jdbcType=INTEGER} AND close_price > open_price) AS bullish_days,
+                count(*) FILTER (WHERE nth &lt;= #{screen.minRisingDays,jdbcType=INTEGER} AND rose) AS rising_days
+            FROM (SELECT nth, open_price, close_price,
+                      close_price > CASE WHEN previous_close IS NOT NULL THEN coalesce(base_price, previous_close) END AS rose
+                  FROM (SELECT stock_code, trade_date, open_price, close_price,
+                            row_number() OVER recent AS nth, lead(close_price) OVER recent AS previous_close
+                        FROM daily_price
+                        WHERE stock_code = indicator.stock_code AND trade_date &lt;= #{date}
+                          AND trade_date >= coalesce(merged_on, '-infinity')
+                        WINDOW recent AS (ORDER BY trade_date DESC)
+                        LIMIT #{barCount}) bar
+                  LEFT JOIN price_adjustment USING (stock_code, trade_date)) compared_bar) bars
+        WHERE indicator.trade_date = #{date}
+        <if test="screen.hasPsychology()">AND traded = 1 AND compared = 12</if>
+        <if test="screen.minPsychology != null">AND risen * 100 >= #{screen.minPsychology} * 12</if>
+        <if test="screen.maxPsychology != null">AND risen * 100 &lt;= #{screen.maxPsychology} * 12</if>
+        <if test="screen.minBullishDays != null">AND bullish_days = #{screen.minBullishDays}</if>
+        <if test="screen.minRisingDays != null">AND rising_days = #{screen.minRisingDays}</if>
     </select>
 </mapper>

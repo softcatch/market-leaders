@@ -57,8 +57,12 @@ class StockListController {
                 bySearchRank ? StockSort.MARKET_CAP : stockSort,
                 !bySearchRank && ascending,
                 page == null || codes != null || sectorId != null ? 1
-                        : RequestValues.integer(page, 1, Integer.MAX_VALUE));
-        StockList found = stockList.find(date, condition, search, bySearchRank);
+                        : RequestValues.integer(page, 1, Integer.MAX_VALUE),
+                null);
+        return response(stockList.find(date, condition, search, bySearchRank));
+    }
+
+    static ApiResponse<Stocks> response(StockList found) {
         List<StockItem> items = found.stocks().stream()
                 .map(stock -> StockItem.of(stock, found.delistedCodes().contains(stock.code()))).toList();
         return new ApiResponse<>(found.asOf(), new Stocks(found.totalCount(), found.totalPages(), items));
