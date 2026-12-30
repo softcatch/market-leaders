@@ -58,5 +58,8 @@ interface SectorMapper extends SectorStore {
     List<SectorId> findSectorIds();
 
     @Override
+    List<PastIndex> findPastIndexes(@Param("to") LocalDate to, @Param("days") int days);
+
+    @Override
     void saveDays(@Param("date") LocalDate date, @Param("days") List<SectorDay> days);
 }

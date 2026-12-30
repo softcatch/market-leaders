@@ -26,9 +26,9 @@ import org.springframework.stereotype.Service;
 public class RebuildSectors {
 
     /** 종목 지표는 253번째 거래일부터 있다. */
-    private static final int DAYS_WITHOUT_INDICATORS = 252;
-    /** 거래일 하루의 예상 시간. 가짜 시세 432만 행, 산업군 81개로 재서 정했다. 실제로 잰 뒤 고친다. */
-    private static final Duration ESTIMATED_PER_DAY = Duration.ofMillis(20);
+    static final int DAYS_WITHOUT_INDICATORS = 252;
+    /** 거래일 하루의 예상 시간. 실제 시세로 1,715일, 산업군 81개를 계산하는 데 49초가 걸렸다. */
+    private static final Duration ESTIMATED_PER_DAY = Duration.ofMillis(30);
 
     private final CalculateCollectedDate collectedDate;
     private final CalculateGroupDay groupDay;
@@ -132,7 +132,7 @@ public class RebuildSectors {
                 .toList()));
     }
 
-    private static SectorDay toDay(long sectorId, String scope, Value value) {
+    static SectorDay toDay(long sectorId, String scope, Value value) {
         return new SectorDay(sectorId, scope, value.index(), value.stockCount(), value.rsRating(), value.rsRank(),
                 value.topStockCode(), value.newHighCount(), value.volumeRatio(), value.aboveMa50Count());
     }
