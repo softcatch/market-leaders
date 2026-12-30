@@ -39,7 +39,7 @@ public class FindLeaders {
     public Leaders find(String date, String market, int maxGap) {
         LocalDate asOf = tradingDates.resolve(date);
         StockListCondition condition =
-                new StockListCondition(market, MIN_RS, false, null, StockSort.RS, false, 1);
+                new StockListCondition(market, null, MIN_RS, false, null, StockSort.RS, false, 1);
         // 신고가를 판정하지 않은 종목은 돌파도 근접도 아니다.
         List<ListedStockQuote> judged = stocks.find(asOf, condition, Integer.MAX_VALUE, 0).stream()
                 .filter(stock -> stock.isNewHigh() != null && stock.highGapPct() != null).toList();

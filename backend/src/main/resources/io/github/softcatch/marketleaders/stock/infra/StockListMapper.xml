@@ -2,13 +2,17 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="io.github.softcatch.marketleaders.stock.infra.StockListMapper">
 
-    <!-- daily_indicator에는 그날의 서비스 대상이고 시세가 있는 종목만 있다. 시장은 stock이 아니라 그날의 시세에서 읽는다. -->
+    <!-- daily_indicator에는 그날의 서비스 대상이고 시세가 있는 종목만 있다. 시장은 stock이 아니라 그날의 시세에서 읽는다.
+         산업군은 지금의 분류를 지난 날짜에도 쓰고, 미정이거나 분류표에 없는 종목은 NULL이다. -->
     <sql id="matched">
         FROM daily_indicator indicator
         JOIN daily_price price USING (stock_code, trade_date)
         JOIN stock USING (stock_code)
+        LEFT JOIN stock_sector USING (stock_code)
+        LEFT JOIN sector USING (sector_id)
         WHERE trade_date = #{date}
         <if test="condition.market != 'ALL'">AND price.market = #{condition.market}</if>
+        <if test="condition.sectorId != null">AND sector_id = #{condition.sectorId}</if>
         <if test="condition.minRs != null">AND indicator.rs_rating >= #{condition.minRs}</if>
         <if test="condition.newHighOnly">AND indicator.is_new_high</if>
         <if test="condition.codes != null">
@@ -24,7 +28,8 @@
          condition.sort는 StockSort의 상수라 받은 값이 SQL에 들어가지 않는다. 별칭으로 정렬한다.
          DB 기본 정렬 규칙은 한글을 글자 수가 짧은 것부터 놓으므로, 이름에는 가나다순인 ko-x-icu를 지정한다. -->
     <select id="find" resultType="io.github.softcatch.marketleaders.stock.domain.ListedStockQuote">
-        SELECT stock_code AS code, stock.name COLLATE "ko-x-icu" AS name, price.market AS market, price.close_price AS close_price,
+        SELECT stock_code AS code, stock.name COLLATE "ko-x-icu" AS name, price.market AS market,
+            sector_id, sector.name COLLATE "ko-x-icu" AS sector, price.close_price AS close_price,
             price.price_change * 100 / NULLIF(price.close_price - price.price_change, 0) AS change_rate,
             indicator.rs_rating AS rs, indicator.volume_ratio AS volume_ratio, price.volume AS volume,
             price.trading_value AS trading_value, price.close_price * price.listed_shares AS market_cap,
@@ -34,6 +39,6 @@
         <include refid="matched"/>
         ORDER BY ${condition.sort} <if test="!condition.ascending">DESC</if> NULLS LAST,
             rs DESC NULLS LAST, market_cap DESC, code
-        <if test="condition.codes == null">LIMIT #{pageSize} OFFSET #{offset}</if>
+        <if test="condition.paged()">LIMIT #{pageSize} OFFSET #{offset}</if>
     </select>
 </mapper>
