@@ -137,7 +137,7 @@ const expectPast = async (shown: string, asked?: string) => {
   expect(button('최근 날짜로')).toBeTruthy()
   const holiday = asked ? `${korean(asked)}은 휴장일이라 ` : ''
   expect(notice().replace(/\s+/g, ' ').replace('최근 날짜로', '').trim()).toBe(
-    `${holiday}${korean(shown)} 결과를 보고 있습니다.`,
+    `${holiday}${korean(shown)} 결과를 보고 있습니다. 산업군은 지금의 분류를 썼습니다.`,
   )
 }
 

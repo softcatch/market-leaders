@@ -120,7 +120,7 @@ test('막대를 빠르게 움직이면 앞 값의 응답이 늦게 와도 마지
   expect(screen.getByRole('link', { name: '서강디펜스' })).toBeTruthy()
 })
 
-test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜가 남으며, 상장폐지된 줄에는 링크와 별이 없고, 산업군은 보이지 않는다', async () => {
+test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜가 남으며, 상장폐지된 줄에는 링크와 별이 없다', async () => {
   renderPage()
   await openNear()
   change(number(), '10')
@@ -130,22 +130,24 @@ test('날짜를 바꿔도 탭과 근접 기준이 유지되고 링크에 날짜�
   const delisted = (await screen.findByText('옛샘정수')).closest('tr')!
   expect(within(delisted).getByText('상장폐지')).toBeTruthy()
   expect(within(delisted).getByText('82')).toBeTruthy()
+  // 산업군 열과 휴대폰 보조 줄
+  expect(within(delisted).getAllByText('수처리')).toHaveLength(2)
   expect(delisted.querySelectorAll('a, button, [tabindex]')).toHaveLength(0)
 
   const row = screen.getByRole('link', { name: '서강디펜스' }).closest('tr')!
   expect(within(row).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
     '/stocks/T00013?date=2026-12-23',
+    '/sectors/2?date=2026-12-23',
   ])
   expect(within(row).getByRole('button', { name: '서강디펜스 관심 종목' })).toBeTruthy()
-  expect(screen.getByRole('table').textContent).not.toMatch(/산업군|방산|수처리/)
 })
 
-test('등락률이 없으면 "-"가 보이고, 근접 탭에서 52주 최저가가 없으면 그 종목의 막대만 없다', async () => {
+test('등락률이 없으면 "-", 산업군이 없으면 링크 없는 "미정"이 보이고 산업군으로 정렬하면 늘 맨 뒤다. 52주 최저가가 없으면 그 종목의 막대만 없다', async () => {
   respond = async (url) => {
     const body = mockResponse(url).body as { data: Leaders }
     const stocks = body.data.stocks.flatMap((s) => [
       s,
-      { ...s, code: 'T00999', name: '멈춘상사', highGapPct: 4.5, changeRate: null, low52w: null },
+      { ...s, code: 'T00999', name: '멈춘상사', sector: null, highGapPct: 4.5, changeRate: null, low52w: null },
     ])
     return Response.json({ ...body, data: { ...body.data, stocks } })
   }
@@ -158,6 +160,17 @@ test('등락률이 없으면 "-"가 보이고, 근접 탭에서 52주 최저가�
   expect(within(stopped).getByText('-')).toBeTruthy()
   expect(within(stopped).getByText('4.5%')).toBeTruthy()
   expect(stopped.querySelector('.track')).toBeNull()
+  expect(within(stopped).getAllByText('미정')).toHaveLength(2)
+  expect(within(stopped).getAllByRole('link')).toHaveLength(1)
+
+  const header = screen.getByRole('columnheader', { name: '산업군' })
+  for (const direction of ['ascending', 'descending']) {
+    fireEvent.click(within(header).getByRole('button'))
+    expect(header.getAttribute('aria-sort')).toBe(direction)
+    expect(screen.getAllByRole('link', { name: /서강디펜스|멈춘상사/ }).map((a) => a.textContent)).toEqual([
+      '서강디펜스', '멈춘상사',
+    ])
+  }
 })
 
 test('공개된 날짜가 없어 거래일 목록과 주도주가 모두 DATE-002로 실패하면 "다시 시도"가 보인다', async () => {

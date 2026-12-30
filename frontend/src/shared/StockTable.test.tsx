@@ -64,6 +64,7 @@ test('신규 상장, 신고가, 상장폐지와 없는 값의 "-"를 표시하�
     [], ['신고가'], ['신규 상장', '상장폐지'],
   ])
   expect(rows.map((row) => row.querySelectorAll('a, button, [tabindex]').length > 0)).toEqual([true, true, false])
+  expect(within(rows[2]).getAllByText('조선')).toHaveLength(2)
   // 등락률(열과 휴대폰 보조 줄), RS, 거래량 배율
   expect(within(rows[2]).getAllByText('-')).toHaveLength(4)
 })
@@ -78,9 +79,14 @@ test('별로 빼면 뺀 종목을 화면에 전달하고, 담을 때는 전달�
   expect(onRemoved.mock.calls).toEqual([['T00001']])
 })
 
-test('종목 링크는 주소의 date만 잇는다', () => {
-  render(table({}, '/stocks?date=2026-03-13&page=2'))
-  expect(screen.getByRole('link', { name: '달빛중공업' }).getAttribute('href')).toBe('/stocks/T00001?date=2026-03-13')
+test('종목과 산업군 링크는 주소의 date만 잇고, 산업군이 없으면 링크 없는 "미정"이다', () => {
+  const stocks = [stock, { ...stock, code: 'T00002', sector: null }]
+  render(table({ stocks }, '/stocks?date=2026-03-13&page=2'))
+  expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+    '/stocks/T00001?date=2026-03-13', '/sectors/7?date=2026-03-13', '/stocks/T00002?date=2026-03-13',
+  ])
+  // 산업군 열과 휴대폰 보조 줄
+  expect(screen.getAllByText('미정')).toHaveLength(2)
 })
 
 test('0건이면 화면이 정한 문구가 보인다', () => {
