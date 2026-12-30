@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.sector.infra.SectorMapper">
+
+    <select id="findIndicatorDates" resultType="java.time.LocalDate">
+        SELECT DISTINCT trade_date FROM daily_indicator ORDER BY trade_date
+    </select>
+
+    <select id="countTradingDays" resultType="int">
+        SELECT count(DISTINCT trade_date) FROM market_index_daily WHERE trade_date &lt;= #{to}
+    </select>
+
+    <select id="findStockCodes" resultType="string">
+        SELECT stock_code FROM stock
+    </select>
+
+    <select id="findTypeChangeDates" resultType="java.time.LocalDate">
+        SELECT DISTINCT valid_from FROM stock_type_history ORDER BY valid_from
+    </select>
+
+    <!-- 문장 하나가 아니라 트랜잭션 전체의 제한이다. 커밋이나 롤백 뒤에는 원래 값으로 돌아간다. -->
+    <select id="setTransactionTimeout" resultType="string">
+        SELECT set_config('transaction_timeout', #{millis}::text, true)
+    </select>
+
+    <!-- TRUNCATE는 커밋할 때까지 조회를 막으므로 쓰지 않는다. -->
+    <delete id="deleteDays">
+        DELETE FROM sector_daily
+    </delete>
+
+    <delete id="deleteStocks">
+        DELETE FROM stock_sector
+    </delete>
+
+    <insert id="saveCategories">
+        INSERT INTO sector_category (name)
+        SELECT DISTINCT name FROM unnest(#{categories,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[]) name
+        ON CONFLICT (name) DO NOTHING
+    </insert>
+
+    <!-- 이름이 같으면 sector_id를 그대로 두고 대분류만 바꾼다. 두 배열은 같은 순서다. -->
+    <insert id="saveSectors">
+        INSERT INTO sector (category_id, name)
+        SELECT category_id, listed.sector
+        FROM unnest(#{sectors,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                    #{categories,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[])
+                 AS listed (sector, category)
+        JOIN sector_category ON sector_category.name = listed.category
+        ON CONFLICT (name) DO UPDATE SET category_id = EXCLUDED.category_id
+    </insert>
+
+    <delete id="deleteOtherSectors">
+        DELETE FROM sector WHERE name &lt;> ALL (#{sectors,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
+    </delete>
+
+    <delete id="deleteEmptyCategories">
+        DELETE FROM sector_category
+        WHERE NOT EXISTS (SELECT 1 FROM sector WHERE sector.category_id = sector_category.category_id)
+    </delete>
+
+    <!-- 두 배열은 같은 순서다. 산업군이 NULL인 종목은 sector_id가 NULL인 줄이 된다. -->
+    <insert id="saveStocks">
+        INSERT INTO stock_sector (stock_code, sector_id)
+        SELECT stock.stock_code, sector.sector_id
+        FROM unnest(#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                    #{sectors,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[])
+                 AS listed (stock_code, sector)
+        JOIN stock ON stock.stock_code = listed.stock_code
+        LEFT JOIN sector ON sector.name = listed.sector
+    </insert>
+
+    <!-- 열 순서는 SectorId의 생성자와 같아야 한다. -->
+    <select id="findSectorIds" resultType="io.github.softcatch.marketleaders.sector.infra.SectorMapper$SectorId">
+        SELECT name, sector_id FROM sector
+    </select>
+
+    <insert id="saveDays">
+        INSERT INTO sector_daily (sector_id, market_scope, trade_date, index_value, stock_count, rs_rating, rs_rank,
+            top_stock_code, new_high_count, volume_ratio, above_ma50_count)
+        VALUES
+        <foreach collection="days" item="day" separator=",">
+            (#{day.sectorId}, #{day.marketScope}, #{date}, #{day.indexValue,jdbcType=NUMERIC}, #{day.stockCount},
+            #{day.rsRating,jdbcType=SMALLINT}, #{day.rsRank,jdbcType=SMALLINT}, #{day.topStockCode,jdbcType=VARCHAR},
+            #{day.newHighCount,jdbcType=SMALLINT}, #{day.volumeRatio,jdbcType=NUMERIC},
+            #{day.aboveMa50Count,jdbcType=SMALLINT})
+        </foreach>
+    </insert>
+</mapper>

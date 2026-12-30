@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.indicator.infra.GroupStockMapper">
+
+    <!-- 시가총액은 저장된 값이 종가와 맞지 않는 날이 있어 계산한다. 열 순서는 GroupStock의 생성자와 같아야 한다.
+         한 번에 수십 ms라 30초가 넘으면 막힌 것으로 보고 끊는다. -->
+    <select id="findOn" resultType="io.github.softcatch.marketleaders.indicator.domain.GroupStock" timeout="30">
+        SELECT price.stock_code, price.market, price.close_price, price.close_price - price.price_change AS base_price,
+            price.volume, price.close_price * price.listed_shares AS market_cap,
+            previous.stock_code IS NOT NULL AS continued,
+            indicator.rs_rating, indicator.is_new_high, indicator.volume_ratio, indicator.is_above_ma50
+        FROM daily_price price
+        LEFT JOIN daily_price previous
+            ON previous.stock_code = price.stock_code AND previous.trade_date = #{previousDate,jdbcType=DATE}
+        LEFT JOIN daily_indicator indicator
+            ON indicator.stock_code = price.stock_code AND indicator.trade_date = #{date}
+        WHERE price.trade_date = #{date}
+    </select>
+</mapper>

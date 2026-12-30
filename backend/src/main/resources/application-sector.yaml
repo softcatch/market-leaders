@@ -1,0 +1,9 @@
+# 산업군 전체 계산 명령. 웹 서버 없이 뜨고 끝나면 종료한다.
+# 환경 변수로 매일 배치를 켠 곳에서는 아래 값이 밀린다. 명령에 --market-leaders.batch.enabled=false를 함께 넣는다.
+spring:
+  main:
+    web-application-type: none
+
+market-leaders:
+  batch:
+    enabled: false

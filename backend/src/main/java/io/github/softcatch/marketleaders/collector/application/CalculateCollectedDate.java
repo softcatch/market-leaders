@@ -7,6 +7,7 @@ import io.github.softcatch.marketleaders.collector.domain.IncompleteDataExceptio
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -57,6 +58,15 @@ public class CalculateCollectedDate {
                 held.verify();
                 save.accept(result);
             });
+        }
+    }
+
+    /** 시세를 다 받지 않은 거래일이 있으면 그 날짜를 알리는 예외를 던진다. run의 calculate 안에서 부른다. */
+    public void requireQuotes(List<LocalDate> tradingDays) {
+        Set<LocalDate> received = completed.findCompletedDates(Dataset.STOCK_QUOTE);
+        List<LocalDate> missing = tradingDays.stream().filter(date -> !received.contains(date)).toList();
+        if (!missing.isEmpty()) {
+            throw new IncompleteDataException("시세를 다 받지 않은 거래일이 있어 계산하지 않는다: " + missing);
         }
     }
 }
