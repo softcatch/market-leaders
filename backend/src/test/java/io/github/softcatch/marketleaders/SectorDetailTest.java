@@ -62,7 +62,7 @@ class SectorDetailTest {
     }
 
     @Test
-    void 상세는_휴장일이면_바로_앞_거래일의_결과이고_산업군_값이_저장된_보류_날짜는_DATE_002다() {
+    void 상세와_series는_휴장일이면_바로_앞_거래일의_결과이고_산업군_값이_저장된_보류_날짜는_DATE_002다() {
         long sector = sector("조선");
         kosdaqOnly(sector, FRI, "100", 3, 1);
         kosdaqOnly(sector, MON, "100", 4, 1);
@@ -74,6 +74,9 @@ class SectorDetailTest {
         assertThat(JsonPath.<String>read(saturday, "$.asOf")).isEqualTo("2025-03-07");
         assertThat(JsonPath.<Integer>read(saturday, "$.data.stockCount")).isEqualTo(3);
         assertFailure(400, "DATE-002", sector + "?date=2025-03-11");
+        assertThat(JsonPath.<String>read(get(sector + "/series?to=2025-03-08"), "$.asOf")).isEqualTo("2025-03-07");
+        assertThat(points(sector, "to=2025-03-08")).containsExactly("2025-03-07 100.0 2507.0");
+        assertFailure(400, "DATE-002", sector + "/series?to=2025-03-11");
     }
 
     /** 네 날짜 모두 공개됐다. 월요일과 최근 날짜인 수요일은 산업군 값이 없고, 화요일은 값은 있지만 종목이 없다. */
@@ -167,13 +170,15 @@ class SectorDetailTest {
                         """.formatted(ship), JsonCompareMode.STRICT);
     }
 
-    /** 가장 큰 수는 bigint도 넘는다. */
+    /** 가장 큰 수는 bigint도 넘는다. 화요일은 공개 전이고, 금요일은 공개됐지만 산업군 값이 없다. */
     @ParameterizedTest
     @ValueSource(strings = {"2000000000", "abc", "0", "-1", "99999999999999999999"})
-    void 없는_산업군과_형식이_틀린_번호는_상세와_series_모두_SECTOR_001이다(String id) {
+    void 없는_산업군과_형식이_틀린_번호는_날짜_오류가_겹쳐도_상세와_series_모두_SECTOR_001이다(String id) {
         kosdaqOnly(sector("조선"), MON, "100", 3, 1);
 
-        for (String path : List.of(id, id + "/series")) {
+        for (String path : List.of(id, id + "?date=2025-3-7", id + "?date=2025-03-11", id + "?date=2025-03-07",
+                id + "/series", id + "/series?from=2025-3-7", id + "/series?to=2025-3-7",
+                id + "/series?to=2025-03-11", id + "/series?to=2025-03-07")) {
             assertFailure(404, "SECTOR-001", path)
                     .jsonPath("$.error.message").isEqualTo("볼 수 없는 산업군입니다.");
         }
@@ -204,6 +209,7 @@ class SectorDetailTest {
         String wed = "2025-03-12 100.35 2512.0";
         assertThat(points(sector, "from=2025-03-01")).containsExactly(fri, mon, wed);
         assertThat(points(sector, "from=2025-03-10")).containsExactly(mon, wed);
+        assertThat(points(sector, "from=2025-03-13")).isEmpty();
         assertThat(points(sector, "to=2025-03-10")).containsExactly(fri, mon);
 
         // 비교 지수를 생략하면 코스닥 범위만 코스닥 지수다.
@@ -247,11 +253,12 @@ class SectorDetailTest {
         }
     }
 
-    /** 이름만 있고 값이 빈 요청은 생략이 아니다. */
+    /** 이름만 있고 값이 빈 요청은 생략이 아니다. 공개된 날짜는 3월 7일부터 10일까지고 13일은 거래일이 아니다. */
     @ParameterizedTest
     @CsvSource({"benchmark=ALL, COMMON-001", "benchmark=kospi, COMMON-001", "benchmark=, COMMON-001",
-            "from=2025-3-7, DATE-001", "from=, DATE-001", "to=2025-02-30, DATE-001", "to=, DATE-001"})
-    void series의_허용하지_않은_비교_지수는_COMMON_001이고_형식이_틀린_날짜는_DATE_001이다(String query, String code) {
+            "from=2025-3-7, DATE-001", "from=, DATE-001", "to=2025-02-30, DATE-001", "to=, DATE-001",
+            "to=2025-03-06, DATE-001", "to=2025-03-13, DATE-001"})
+    void series의_허용하지_않은_비교_지수는_COMMON_001이고_고를_수_없는_날짜는_DATE_001이다(String query, String code) {
         long sector = sector("조선");
         kosdaqOnly(sector, MON, "100", 3, 1);
 
