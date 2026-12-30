@@ -118,12 +118,12 @@ class SectorDetailTest {
         price(last);
         long ship = sector("조선");
         jdbc.update("INSERT INTO sector_daily SELECT ?, scope, ?::date - 2 * n,"
-                + " CASE n WHEN 0 THEN last_index WHEN 1 THEN 100 ELSE 50 END, stocks, rs, rank + step * n, '000010',"
-                + " new_high, volume, above FROM generate_series(0, 30) n, (VALUES"
-                + " ('ALL', 102.345, 12, 99, 10, 1, 4, 2.345, 9),"
-                + " ('KOSPI', 98.5, 8, 88, 20, 2, 3, 1.204, 7),"
-                + " ('KOSDAQ', 100.5, 4, 77, 40, -1, 1, 0.75, 2))"
-                + " v (scope, last_index, stocks, rs, rank, step, new_high, volume, above)", ship, last);
+                + " CASE n WHEN 0 THEN last_index WHEN 1 THEN previous_index ELSE 50 END, stocks, rs, rank + step * n,"
+                + " '000010', new_high, volume, above FROM generate_series(0, 30) n, (VALUES"
+                + " ('ALL', 102.345, 100, 12, 99, 10, 1, 4, 2.345, 9),"
+                + " ('KOSPI', 197, 200, 8, 88, 20, 2, 3, 1.204, 7),"
+                + " ('KOSDAQ', 402, 400, 4, 77, 40, -1, 1, 0.75, 2))"
+                + " v (scope, last_index, previous_index, stocks, rs, rank, step, new_high, volume, above)", ship, last);
         long defense = sector("방산");
         daily(defense, "ALL", last, "100", 5, 1);
         daily(defense, "KOSPI", last, "100", 5, 1);
