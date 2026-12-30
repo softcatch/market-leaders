@@ -59,7 +59,7 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<Object> handleIllegalArgument(IllegalArgumentException e, WebRequest request) {
         String contentType = request.getHeader(HttpHeaders.CONTENT_TYPE);
         // "*"는 boundary 같은 파라미터 값에는 쓸 수 있으므로 ";" 앞에서만 찾는다.
-        boolean wildcard = contentType != null && contentType.matches("[^;]*\\*.*");
+        boolean wildcard = contentType != null && contentType.split(";", 2)[0].contains("*");
         return failure(e, wildcard ? ErrorCode.COMMON_001 : ErrorCode.COMMON_002, request);
     }
 
