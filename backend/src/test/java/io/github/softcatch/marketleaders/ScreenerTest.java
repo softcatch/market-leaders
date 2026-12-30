@@ -223,6 +223,14 @@ class ScreenerTest {
         postBody(body).expectStatus().isBadRequest().expectBody().jsonPath("$.error.code").isEqualTo("COMMON-001");
     }
 
+    /** ISO-2022-CN은 Java가 쓰지 못하는 문자 집합이라, 폼 본문을 읽으려 하면 500이 된다. */
+    @Test
+    void JSON이_아닌_Content_Type은_415다() {
+        client.post().uri("/api/screener")
+                .header("Content-Type", "application/x-www-form-urlencoded;charset=ISO-2022-CN").exchange()
+                .expectStatus().isEqualTo(415);
+    }
+
     /** 범위의 양 끝과, 생략과 같은 null은 받는다. */
     @ParameterizedTest
     @ValueSource(strings = {
