@@ -124,8 +124,8 @@ const failBody = (code: string) => JSON.stringify({ success: false, error: { cod
 
 test.each<[string, number, () => Promise<Response>]>([
   ['404 실패 응답', 1, async () => new Response(failBody('STOCK-001'), { status: 404 })],
-  ['네트워크 실패', 4, () => Promise.reject(new TypeError('Failed to fetch'))],
-  ['502 HTML', 4, async () => new Response('<html></html>', { status: 502 })],
+  ['네트워크 실패', 2, () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['502 HTML', 2, async () => new Response('<html></html>', { status: 502 })],
 ])('%s이면 모두 %i번 요청한다', async (_, times, impl) => {
   const fetchMock = vi.fn<typeof fetch>(impl)
   vi.stubGlobal('fetch', fetchMock)
