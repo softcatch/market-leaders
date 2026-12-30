@@ -1,3 +1,6 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { tradingDatesQuery } from './api/queries.ts'
+
 type RetryProps = { onRetry: () => void }
 
 const Retry = ({ onRetry }: RetryProps) => (
@@ -17,12 +20,24 @@ const moveFocusToMain = (box: HTMLDivElement) => () => {
   if (box.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true })
 }
 
-export const LoadError = ({ onRetry }: RetryProps) => (
-  <div className="none" role="alert" ref={moveFocusToMain}>
-    데이터를 불러오지 못했습니다.
-    <Retry onRetry={onRetry} />
-  </div>
-)
+export const LoadError = ({ onRetry }: RetryProps) => {
+  const client = useQueryClient()
+  const retry = () => {
+    onRetry()
+    // 날짜 칸이 쓰는 거래일 목록도 실패했으면 함께 다시 받는다. active는 지금 화면에서 쓰는 요청만 고른다
+    void client.refetchQueries({
+      queryKey: tradingDatesQuery().queryKey,
+      type: 'active',
+      predicate: ({ state }) => state.status === 'error',
+    })
+  }
+  return (
+    <div className="none" role="alert" ref={moveFocusToMain}>
+      데이터를 불러오지 못했습니다.
+      <Retry onRetry={retry} />
+    </div>
+  )
+}
 
 export const StockUnavailable = () => (
   <div className="none" role="status">
