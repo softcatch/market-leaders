@@ -31,11 +31,11 @@ test('열 제목과 정렬 메뉴는 고른 기준과 방향을 알리고, aria-
   expect(header('RS').getAttribute('aria-sort')).toBe('descending')
   fireEvent.click(within(header('RS')).getByRole('button'))
   fireEvent.click(within(header('종목')).getByRole('button'))
-  const { value } = screen.getByRole<HTMLOptionElement>('option', { name: '시가총액' })
+  const { value } = screen.getByRole<HTMLOptionElement>('option', { name: '평균 대비 거래량' })
   fireEvent.change(screen.getByRole('combobox', { name: '정렬' }), { target: { value } })
   fireEvent.click(screen.getByRole('button', { name: '높은 순' }))
   expect(onSort.mock.calls.map(([sort]) => sort)).toEqual([
-    { key: 'rs', dir: 'asc' }, { key: 'name', dir: 'asc' }, { key: 'marketCap', dir: 'desc' }, { key: 'rs', dir: 'asc' },
+    { key: 'rs', dir: 'asc' }, { key: 'name', dir: 'asc' }, { key: 'volumeRatio', dir: 'desc' }, { key: 'rs', dir: 'asc' },
   ])
   rerender(table({ sort: { key: 'name', dir: 'asc' } }))
   expect(header('종목').getAttribute('aria-sort')).toBe('ascending')
@@ -65,7 +65,7 @@ test('신규 상장, 신고가, 상장폐지와 없는 값의 "-"를 표시하�
   ])
   expect(rows.map((row) => row.querySelectorAll('a, button, [tabindex]').length > 0)).toEqual([true, true, false])
   expect(within(rows[2]).getAllByText('조선')).toHaveLength(2)
-  // 등락률(열과 휴대폰 보조 줄), RS, 거래량 배율
+  // 등락률(열과 휴대폰 보조 줄), RS, 평균 대비 거래량
   expect(within(rows[2]).getAllByText('-')).toHaveLength(4)
 })
 

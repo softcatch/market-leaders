@@ -25,7 +25,7 @@ const METRICS: [StockSort, string, (stock: StockListItem) => ReactNode][] = [
   ['rs', 'RS', (s) => s.rs ?? '-'],
   ['tradingValue', '거래대금', (s) => won(s.tradingValue)],
   ['volume', '거래량', (s) => count(s.volume)],
-  ['volumeRatio', '거래량 배율', (s) => (s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`)],
+  ['volumeRatio', '평균 대비 거래량', (s) => (s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`)],
   ['marketCap', '시가총액', (s) => won(s.marketCap)],
 ]
 const [RS, ...REST] = METRICS.map(([key, label]) => [key, label] as const)

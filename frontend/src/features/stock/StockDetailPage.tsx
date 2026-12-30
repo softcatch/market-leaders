@@ -100,7 +100,7 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
           <Range low={s.low52w} high={s.high52w} close={s.closePrice} />
         </Fact>
         <Fact name="RS">{s.rs ?? '-'}</Fact>
-        <Fact name="거래량 배율">{s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`}</Fact>
+        <Fact name="평균 대비 거래량">{s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`}</Fact>
         <Fact name="거래대금">{won(s.tradingValue)}원</Fact>
         <Fact name="시가총액">{won(s.marketCap)}원</Fact>
       </dl>

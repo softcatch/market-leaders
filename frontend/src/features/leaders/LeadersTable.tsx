@@ -17,7 +17,7 @@ const COLUMNS: [SortKey, string, string?][] = [
   ['changeRate', '등락률'],
   ['rs', 'RS'],
   ['highGapPct', '신고가까지', 'c-gap'],
-  ['volumeRatio', '거래량 배율', 'c-vol'],
+  ['volumeRatio', '평균 대비 거래량', 'c-vol'],
 ]
 const firstDir = (key: SortKey) => (['name', 'sector', 'highGapPct'].includes(key) ? 'asc' : 'desc')
 

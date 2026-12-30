@@ -63,7 +63,7 @@ const stocks: Stock[] = [
     lowPrice: 4690, highPrice: 4780, low52w: 3900, high52w: 6200, highGapPct: 23.71,
     volume: 58000, tradingValue: 274000000, marketCap: 61500000000, isNewHigh: false,
   },
-  // 거래정지일: 저가, 고가가 없고 거래량 배율은 0이다
+  // 거래정지일: 저가, 고가가 없고 평균 대비 거래량은 0이다
   {
     code: 'T00415', name: '고요상사', market: 'KOSPI', sector: null,
     closePrice: 12000, changeRate: 0, priceChange: 0, rs: 23, isDelisted: false, volumeRatio: 0,
@@ -78,7 +78,7 @@ const stocks: Stock[] = [
     volume: 96000, tradingValue: 785280000, marketCap: 97800000000, isNewHigh: null,
     listedOn: '2026-03-03',
   },
-  // 앞선 거래일이 20일보다 적어 거래량 배율도 없다. 달빛중공업보다 시가총액이 커서 '달빛' 검색 순서를 확인할 수 있다
+  // 앞선 거래일이 20일보다 적어 평균 대비 거래량도 없다. 달빛중공업보다 시가총액이 커서 '달빛' 검색 순서를 확인할 수 있다
   {
     code: 'T00500', name: '새달빛에너지', market: 'KOSPI', sector: null,
     closePrice: 40000, changeRate: 0.76, priceChange: 300, rs: null, isDelisted: false, volumeRatio: null,

@@ -191,7 +191,7 @@ function Facts({ sector: s }: { sector: SectorDetail }) {
         {percent(s.newHighCount)}
         <small>{s.newHighCount}종목</small>
       </Fact>
-      <Fact name="거래량 배율">
+      <Fact name="평균 대비 거래량">
         {s.volumeRatio === null ? (
           '-'
         ) : (
