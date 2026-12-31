@@ -20,6 +20,7 @@ let searches: Body[]
 let answer: ((body: Body) => Response | Promise<Response>) | undefined
 let sectorsFail: boolean
 const scrollTo = vi.fn()
+const SCREENS = 'ml.screens'
 
 // 3쪽까지 있고 어느 쪽이든 같은 종목이다. 마지막 쪽을 넘으면 docs/04처럼 종목만 비어 있다
 const found = ({ date, page = 1 }: Body, totalCount = 120) => {
@@ -62,7 +63,9 @@ afterEach(() => {
   close()
   window.history.replaceState(null, '', '/')
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
   save('ml.market', 'ALL')
+  save(SCREENS, [])
   localStorage.clear()
   sessionStorage.clear()
 })
@@ -127,8 +130,6 @@ test('검색을 눌러야 찾고, 고른 조건의 개수와 구분이 보이며
   await open()
   screen.getByText(/조건을 고르고 검색을 눌러 주세요/)
   screen.getByRole('heading', { name: '고른 조건 없음' })
-  // 저장은 #151에서 한다
-  expect(screen.queryByText(/내 조건|지금 조건 저장/)).toBeNull()
 
   add('이동평균선 위')
   await addRs()
@@ -510,4 +511,117 @@ test('JSON이 아닌 429가 오면 자동으로 다시 보내지 않고 잠시 �
   answer = undefined
   search()
   await screen.findByRole('link', { name: '달빛중공업' })
+})
+
+const saveAs = (name: string) => {
+  click('지금 조건 저장')
+  fireEvent.change(screen.getByLabelText('이름'), { target: { value: name } })
+  click('저장')
+}
+// "내 조건"에 보이는 이름. 이름마다 불러오기 버튼과 삭제 버튼이 있다
+const myNames = () => {
+  screen.getByText('내 조건')
+  const names = screen.queryAllByRole('button', { name: / 삭제$/ }).map((x) => x.getAttribute('aria-label')!.replace(/ 삭제$/, ''))
+  names.forEach((name) => screen.getByRole('button', { name }))
+  return names
+}
+const stored = () => JSON.parse(localStorage.getItem(SCREENS)!) as unknown
+const note = () => document.querySelector('.note > span')!.textContent
+
+// 안내가 6초 뒤 사라지는 것은 toast.test.tsx에서 본다
+test('이름을 붙여 저장한 조건은 새로고침한 뒤에도 불러올 수 있고, 삭제를 취소하면 제자리로 돌아온다', async () => {
+  await open()
+  await addRs()
+  saveAs('강한 종목')
+  expect(note()).toBe('지금 조건을 저장했습니다.')
+  add('이동평균선 위')
+  saveAs('추세')
+  const both = [
+    { name: '강한 종목', conds: [['rs', { min: '87' }]] },
+    { name: '추세', conds: [['rs', { min: '87' }], ['aboveMa50', { interval: 'day' }]] },
+  ]
+  expect(stored()).toEqual(both)
+
+  close()
+  await open()
+  expect(myNames()).toEqual(['강한 종목', '추세'])
+  expect(picked()).toEqual([])
+  click('강한 종목')
+  expect(picked()).toEqual(['RS'])
+  expect(field('RS', 'RS').value).toBe('87')
+
+  click('강한 종목 삭제')
+  expect(myNames()).toEqual(['추세'])
+  expect(stored()).toEqual([both[1]])
+  expect(note()).toBe('내 조건을 삭제했습니다.')
+  click('취소')
+  expect(myNames()).toEqual(['강한 종목', '추세'])
+  expect(stored()).toEqual(both)
+})
+
+const RS = ['rs', { min: '87' }]
+test.each<[string, unknown, string[]]>([
+  [
+    '일부 묶음',
+    [
+      { name: '앞', conds: [RS] },
+      null,
+      { conds: [RS] },
+      { name: 3, conds: [RS] },
+      { name: ' ', conds: [RS] },
+      { name: '가'.repeat(21), conds: [RS] },
+      { name: '조건 없음' },
+      { name: '빈 조건', conds: [] },
+      { name: '모르는 조건', conds: [RS, ['constructor', {}]] },
+      { name: '범위 밖', conds: [['rs', { min: '100' }]] },
+      { name: '값 없음', conds: [['rs', null]] },
+      { name: '같은 조건 두 번', conds: [RS, RS] },
+      { name: '뒤', conds: [RS] },
+    ],
+    ['앞', '뒤'],
+  ],
+  ['목록 전체', { name: '앞' }, []],
+])('저장된 값 중 %s이(가) 손상되면 그것만 보이지 않고 나머지와 화면은 정상이다', async (_, value, names) => {
+  localStorage.setItem(SCREENS, JSON.stringify(value))
+  await open()
+  expect(myNames()).toEqual(names)
+
+  await addRs('90')
+  saveAs('새 조건')
+  expect(myNames()).toEqual([...names, '새 조건'])
+  click(names.at(-1) ?? '새 조건')
+  expect(field('RS', 'RS').value).toBe(names.length > 0 ? '87' : '90')
+})
+
+test('브라우저에 저장하지 못하면 새 저장, 덮어쓰기, 삭제 취소 모두 성공 문구 대신 실패를 알리고, 조건은 화면에 남는다', async () => {
+  const FAILED = '브라우저에 저장하지 못했습니다. 이 화면을 닫으면 사라집니다.'
+  await open()
+  await addRs()
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('지어낸 오류', 'QuotaExceededError')
+  })
+
+  saveAs('첫째')
+  expect(note()).toBe(FAILED)
+  expect(myNames()).toEqual(['첫째'])
+  // 성공했을 때처럼 저장 칸을 닫는다
+  expect(screen.queryByRole('textbox', { name: '이름' })).toBeNull()
+  expect(localStorage.getItem(SCREENS)).toBeNull()
+
+  click('첫째 삭제')
+  expect(note()).not.toBe(FAILED)
+  click('취소')
+  expect(note()).toBe(FAILED)
+  expect(myNames()).toEqual(['첫째'])
+
+  // 앞의 실패 문구가 남아 통과하지 않게 다른 안내로 바꾼 뒤 덮어쓴다
+  click('조건 모두 풀기')
+  expect(note()).not.toBe(FAILED)
+  await addRs('90')
+  saveAs('첫째')
+  click('덮어쓰기')
+  expect(note()).toBe(FAILED)
+  click('조건 모두 풀기')
+  click('첫째')
+  expect(field('RS', 'RS').value).toBe('90')
 })
