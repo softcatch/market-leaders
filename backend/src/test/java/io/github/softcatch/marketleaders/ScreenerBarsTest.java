@@ -171,6 +171,96 @@ class ScreenerBarsTest {
         check("'candle': {'within': 1, 'type': 'bearish'}, 'bullishStreak': {'interval': 'week', 'min': 2}", "1");
     }
 
+    /**
+     * 1, 2, 3은 발생한 지 1, 5, 10봉째다. 4는 4봉째에 내려왔다가 다시 발생해 2봉째다. 5는 두 선이 다시 같고 8은 단기선이 아래다.
+     * 6은 두 선을 계산할 수 있는 첫 봉부터 위라 발생일을 모른다. 9도 그렇지만 내려왔다가 다시 발생했다. 7은 봉이 19개다.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"day", "week", "month"})
+    void 골든크로스는_가장_최근에_발생한_봉부터_센다(String interval) {
+        past(interval, "20#= ^", "20#= 5#^", "20#= 10#^", "20#= 3#^ 980>500 500>2000 ^", "20#= ^ 20#=", "19#= 3#^",
+                "18#= ^", "20#= 3#^ 980>500", "19#= ^ 960>500 500>2000");
+
+        check("'goldenCross': {$, 'short': 5, 'long': 20}", "12349");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'max': 1}", "19");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'max': 4}", "149");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'max': 5}", "1249");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'min': 5}", "23");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'min': 6}", "3");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'min': 2, 'max': 5}", "24");
+    }
+
+    /** 1은 봉이 61개, 2는 121개다. 3은 내리다가 조금 올라 5봉 평균만 20봉 평균보다 위고, 60봉 평균보다는 아래다. */
+    @ParameterizedTest
+    @CsvSource({"day, 5, 20, 123", "day, 20, 60, 12", "day, 60, 120, 2", "week, 60, 120, 2", "month, 20, 60, 12"})
+    void 골든크로스는_고른_두_기간으로_계산한다(String interval, int shorter, int longer, String expected) {
+        past(interval, "60#= ^", "120#= ^", "100#= 20#v 8#^");
+
+        check("'goldenCross': {$, 'short': " + shorter + ", 'long': " + longer + ", 'max': 5}", expected);
+    }
+
+    /**
+     * 보류와 지난 날짜에는 DAY 뒤에 폭락이 있어, 섞이면 모두 단기선이 아래로 내려간다.
+     *
+     * <p>1은 DAY가 든 봉, 2는 그 직전 봉에 발생했다. 3은 발생한 뒤 액면분할해 고치지 않으면 끝난 것이 되고, 4는 내린 뒤 액면병합해
+     * 고치지 않으면 발생한 것이 된다. 5는 수정 종가의 평균 차이가 소수 6자리로 반올림하면 없어진다.
+     * 6은 합병한 날부터 20봉이라 발생일을 모르지만, 비쌌던 스팩 시세가 섞이면 발생한 것이 된다.
+     */
+    @ParameterizedTest
+    @CsvSource({"day, 보류", "day, 지난 날짜", "week, 정상", "week, 보류", "week, 지난 날짜", "month, 정상", "month, 보류",
+            "month, 지난 날짜"})
+    void 골든크로스는_기준일까지의_수정_종가로_계산하고_합병_전_시세를_쓰지_않는다(String interval, String state) {
+        data(interval, state, "20#= ^", "20#= ^ ^", "20#= 3#^ @490:490>500", "20#= v @1880:1880>1870",
+                "20#1000000>1000000 1000000>1000001 @1:1>1", "5#2000>2000 1000>1000 M:950>950 18#= ^");
+
+        check("'goldenCross': {$, 'short': 5, 'long': 20}", "1235");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'max': 1}", "1");
+        check("'goldenCross': {$, 'short': 5, 'long': 20, 'min': 2, 'max': 2}", "25");
+    }
+
+    /**
+     * 주말만 쉬는 달력이다. 1은 2024-05-31(금요일이고 그 달의 마지막 날), 2는 다음 거래일에 발생해 계속 위에 있다. 일봉, 주봉, 월봉 모두
+     * 그날이 든 봉에서 발생한다. 2025-05-15가 1의 발생일부터 250일째, 다음 날이 251일째다.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', quoteCharacter = '"', textBlock = """
+            'short': 60, 'long': 120                                | 12 | 2
+            'short': 60, 'long': 120, 'min': 249                    | 12 | 2
+            'interval': 'week', 'short': 60, 'long': 120            | 12 | 2
+            'interval': 'week', 'short': 60, 'long': 120, 'min': 50 | 12 | 2
+            'interval': 'month', 'short': 20, 'long': 60            | 12 | 2
+            'interval': 'month', 'short': 20, 'long': 60, 'min': 12 | 12 | 2
+            'interval': 'month', 'short': 20, 'long': 60, 'max': 12 | 2  | 2
+            """)
+    void 골든크로스는_발생한_봉의_마지막_거래일이_최근_250거래일_안이어야_한다(String fields, String on250, String on251) {
+        LocalDate day250 = LocalDate.of(2025, 5, 15);
+        LocalDate day251 = day250.plusDays(1);
+        jdbc.update("INSERT INTO market_index_daily SELECT code, day, 100 FROM unnest(ARRAY['KOSPI', 'KOSDAQ']) code,"
+                + " generate_series('2019-03-01'::date, ?, '1 day') day WHERE extract(isodow FROM day) < 6", day251);
+        jdbc.update("INSERT INTO batch_run (trade_date, status, finished_at)"
+                + " VALUES (?, 'COMPLETED', now()), (?, 'COMPLETED', now())", day250, day251);
+        List<LocalDate> crossed = List.of(LocalDate.of(2024, 5, 31), LocalDate.of(2024, 6, 3));
+        for (int n = 1; n <= 2; n++) {
+            String code = "0000" + n + "0";
+            save(code, "COMMON", List.of(), null, null);
+            jdbc.update("""
+                    INSERT INTO daily_price
+                    SELECT ?, day, 'KOSPI', price, price, price, price, change, 100, 1, 1, 1
+                    FROM (SELECT day, change, 1000 + sum(change) OVER (ORDER BY day) AS price
+                          FROM (SELECT trade_date AS day, CASE WHEN trade_date >= ? THEN 10 ELSE 0 END AS change
+                                FROM market_index_daily WHERE index_code = 'KOSPI') daily) quote
+                    """, code, crossed.get(n - 1));
+            jdbc.update("INSERT INTO daily_indicator (stock_code, trade_date) VALUES (?, ?), (?, ?)", code, day250, code,
+                    day251);
+        }
+        priceBars.saveFinished(day251);
+
+        date = ", 'date': '" + day250 + "'";
+        check("'goldenCross': {" + fields + "}", on250);
+        date = ", 'date': '" + day251 + "'";
+        check("'goldenCross': {" + fields + "}", on251);
+    }
+
     // ---- 도구
 
     /** $는 봉 단위, expected는 나와야 하는 종목의 번호다. 우선주나 스팩이 나오면 종목코드가 그대로 붙는다. */
@@ -212,7 +302,7 @@ class ScreenerBarsTest {
             default -> LocalDate.of(2025, 8, 1);
         };
         List<List<LocalDate>> calendar = new ArrayList<>();
-        for (int n = 0; n < 50; n++) {
+        for (int n = 0; n < 130; n++) {
             calendar.add(switch (interval) {
                 case "day" -> List.of(DAY.minusDays(n));
                 case "week" -> List.of(DAY.minusWeeks(n).minusDays(1), DAY.minusWeeks(n));

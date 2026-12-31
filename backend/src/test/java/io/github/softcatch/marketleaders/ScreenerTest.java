@@ -47,7 +47,7 @@ class ScreenerTest {
     @BeforeEach
     void 거래일과_공개된_날짜를_둔다() {
         jdbc.update("INSERT INTO market_index_daily SELECT code, ?::date + n, 100"
-                + " FROM unnest(ARRAY['KOSPI', 'KOSDAQ']) code, generate_series(-30, 2) n", DAY);
+                + " FROM unnest(ARRAY['KOSPI', 'KOSDAQ']) code, generate_series(-40, 2) n", DAY);
         jdbc.update("INSERT INTO batch_run (trade_date, status, finished_at)"
                 + " VALUES (?, 'COMPLETED', now()), (?, 'COMPLETED', now())", DAY, DAY.plusDays(1));
     }
@@ -57,9 +57,9 @@ class ScreenerTest {
     void 여러_조건을_보내면_모두_만족하는_종목만_나온다() {
         long sector = sector("가짜반도체");
         // 12일 중 9일 올라 75%이고 이틀 넘게 양봉으로 올랐다. 4는 마지막 날이 음봉, 5는 8일, 10은 전날 하락, 13은 10일,
-        // 16은 음봉이 없다. 마지막 날의 등락률은 1% 안팎이다.
-        for (int n = 1; n <= 16; n++) {
-            bars(code(n), switch (n) {
+        // 16은 음봉이 없다. 마지막 날의 등락률은 1% 안팎이다. 앞에 보합 20일이 있어 모두 골든크로스이고, 17만 일봉이 모자란다.
+        for (int n = 1; n <= 17; n++) {
+            bars(code(n), (n == 17 ? "" : "=".repeat(20)) + switch (n) {
                 case 4 -> "=vvv^^^^^^^^g";
                 case 5 -> "=vvvv^^^^^^^^";
                 case 10 -> "=^^^^^^^^vvd^";
@@ -96,6 +96,7 @@ class ScreenerTest {
         failing.put("\"candle\": {\"within\": 12, \"type\": \"bearish\"}", List.of(16));
         failing.put("\"volume\": {\"within\": 1, \"average\": 5, \"minRatio\": 1}", List.of(14));
         failing.put("\"change\": {\"within\": 1, \"minRate\": 0.9}", List.of(15));
+        failing.put("\"goldenCross\": {\"short\": 5, \"long\": 20}", List.of(17));
 
         assertThat(codes(search(String.join(", ", failing.keySet())))).containsExactly(code(1));
         failing.forEach((removed, numbers) -> {
@@ -204,12 +205,11 @@ class ScreenerTest {
         assertCounts(search("\"sectorId\": " + (sector + 1000)), 0, 0);
     }
 
-    /** 처음 다섯 개는 더 받지 않는 조건이고, 골든크로스는 아직 받지 않는다. 조건마다 틀린 곳은 하나씩이다. */
+    /** 처음 다섯 개는 더 받지 않는 조건이다. 조건마다 틀린 곳은 하나씩이다. */
     @ParameterizedTest
     @ValueSource(strings = {
             "'minBullishDays': 2", "'minRisingDays': 2", "'minPsychology': 75", "'maxPsychology': 75",
             "'aboveMa50': true",
-            "'goldenCross': {'interval': 'day', 'short': 20, 'long': 60}",
             "'unknownField': 1", "'market': 'NYSE'", "'sectorId': 0", "'sectorId': '1'",
             "'minRs': 0", "'minRs': 100", "'minRs': '80'", "'minRs': ''", "'minRs': 80.5", "'minRs': 80.0",
             "'maxGap': -1", "'maxGap': 101", "'sort': 'isin_code'", "'dir': 'up'", "'page': 0", "'page': '1'",
@@ -253,6 +253,24 @@ class ScreenerTest {
             "'change': {'within': 5, 'minRate': -1000000.0001}",
             "'change': {'within': 5, 'minRate': 0.00001}",
             "'change': {'within': 5, 'minRate': -1e999999999}",
+            "'goldenCross': {'long': 60}",
+            "'goldenCross': {'short': 20}",
+            "'goldenCross': {'short': 10, 'long': 60}",
+            "'goldenCross': {'short': 20, 'long': 50}",
+            "'goldenCross': {'short': '20', 'long': 60}",
+            "'goldenCross': {'short': 60, 'long': 60}",
+            "'goldenCross': {'short': 60, 'long': 20}",
+            "'goldenCross': {'interval': 'month', 'short': 20, 'long': 120}",
+            "'goldenCross': {'interval': 'year', 'short': 20, 'long': 60}",
+            "'goldenCross': {'short': 20, 'long': 60, 'min': 0}",
+            "'goldenCross': {'short': 20, 'long': 60, 'max': 0}",
+            "'goldenCross': {'short': 20, 'long': 60, 'min': 251}",
+            "'goldenCross': {'short': 20, 'long': 60, 'max': 251}",
+            "'goldenCross': {'interval': 'week', 'short': 20, 'long': 60, 'max': 53}",
+            "'goldenCross': {'interval': 'month', 'short': 20, 'long': 60, 'max': 13}",
+            "'goldenCross': {'short': 20, 'long': 60, 'min': 6, 'max': 5}",
+            "'goldenCross': {'short': 20, 'long': 60, 'max': 5.5}",
+            "'goldenCross': {'short': 20, 'long': 60, 'unknownField': 1}",
             "'bullishStreak': {}", "'bullishStreak': {'min': 1}", "'bullishStreak': {'min': 21}",
             "'bullishStreak': {'min': 2.5}",
             "'risingStreak': {}", "'risingStreak': {'min': 1}", "'risingStreak': {'min': 21}",
@@ -289,18 +307,22 @@ class ScreenerTest {
             "'candle': {'interval': 'day', 'within': 250, 'type': 'bullish', 'minCount': 250},"
                     + " 'volume': {'interval': 'day', 'within': 1, 'average': 120, 'minRatio': 0.01, 'minCount': 1},"
                     + " 'bullishStreak': {'min': 20}, 'risingStreak': {'min': 20},"
+                    + " 'goldenCross': {'interval': 'day', 'short': 5, 'long': 20, 'min': 1, 'max': 250},"
                     + " 'psychology': {'min': 0, 'max': 0}, 'minRs': 1, 'maxGap': 0",
             "'candle': {'interval': 'week', 'within': 52, 'type': 'bearish', 'minCount': 52},"
                     + " 'volume': {'interval': 'week', 'within': 52, 'average': 120, 'minRatio': 2, 'candle': 'bearish'},"
+                    + " 'goldenCross': {'interval': 'week', 'short': 60, 'long': 120, 'min': 52, 'max': 52},"
                     + " 'psychology': {'interval': 'week', 'min': 100, 'max': 100}, 'minRs': 99, 'maxGap': 100",
             "'candle': {'interval': 'month', 'within': 12, 'type': 'bullish', 'minCount': 12},"
                     + " 'volume': {'interval': 'month', 'within': 12, 'average': 60, 'minRatio': 2.5},"
+                    + " 'goldenCross': {'interval': 'month', 'short': 20, 'long': 60, 'min': 12, 'max': 12},"
                     + " 'change': {'interval': 'month', 'within': 12, 'minRate': -0.5, 'minCount': 12}",
             "'market': null, 'sectorId': null, 'sort': null, 'page': null, 'candle': null, 'volume': null,"
                     + " 'change': null, 'bullishStreak': null, 'risingStreak': null, 'psychology': null,"
-                    + " 'aboveMa50': null",
+                    + " 'aboveMa50': null, 'goldenCross': null",
             "'candle': {'interval': null, 'within': 1, 'type': 'bullish', 'minCount': null},"
                     + " 'volume': {'within': 1, 'average': 5, 'minRatio': 1, 'candle': null},"
+                    + " 'goldenCross': {'interval': null, 'short': 5, 'long': 20, 'min': null, 'max': null},"
                     + " 'psychology': {'min': null, 'max': 0}, 'aboveMa50': {'interval': null}",
             "'volume': {'within': 1, 'average': 5, 'minRatio': 0.0001}, 'change': {'within': 1, 'minRate': 1000000}",
             "'volume': {'within': 1, 'average': 5, 'minRatio': 1000000}, 'change': {'within': 1, 'minRate': -1000000}"})
