@@ -593,6 +593,22 @@ test.each<[string, unknown, string[]]>([
   expect(field('RS', 'RS').value).toBe(names.length > 0 ? '87' : '90')
 })
 
+test('저장한 산업군이 목록에서 없어졌으면 검색하지 않고 다시 고르라고 알리며, 고르면 그 산업군으로 검색한다', async () => {
+  localStorage.setItem(SCREENS, JSON.stringify([{ name: '옛 산업군', conds: [RS, ['sector', { id: '999' }]] }]))
+  await open()
+  click('옛 산업군')
+  await within(field('산업군', '산업군')).findByRole('option', { name: '수처리' })
+  search()
+  await screen.findByText('산업군을 하나 골라 주세요.')
+  await settle()
+  expect(searches).toEqual([])
+
+  await fill('산업군', '산업군', '수처리')
+  search()
+  await waitFor(() => expect(searches).toHaveLength(1))
+  expect(conditionsOf(searches[0])).toEqual({ minRs: 87, sectorId: 27 })
+})
+
 test('브라우저에 저장하지 못하면 새 저장, 덮어쓰기, 삭제 취소 모두 성공 문구 대신 실패를 알리고, 조건은 화면에 남는다', async () => {
   const FAILED = '브라우저에 저장하지 못했습니다. 이 화면을 닫으면 사라집니다.'
   await open()
