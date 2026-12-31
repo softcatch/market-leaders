@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.price.infra.PriceBarMapper">
+
+    <!-- 합병한 날을 찾는 조건은 StockMapper.xml의 findMergerDates와 같아야 한다. -->
+    <sql id="merger">
+        merger AS (
+            SELECT stock_code, max(valid_from) AS merged_on
+            FROM (SELECT stock_code, valid_from, stock_type,
+                         lag(stock_type) OVER (PARTITION BY stock_code ORDER BY valid_from) AS previous_type
+                  FROM stock_type_history
+                  WHERE stock_type &lt;> 'UNKNOWN' AND valid_from &lt;= #{asOf}) known
+            WHERE previous_type = 'SPAC' AND stock_type &lt;> 'SPAC'
+            GROUP BY stock_code)
+    </sql>
+
+    <!-- quotes와 quoteScope로 고른 시세로 봉을 만든다.
+         factor는 봉 안의 기준가 변경마다 한 행이고, earlier부터 trade_date 전날까지의 시세에 곱할 값이다.
+         계산은 AdjustedPrice.adjust와 같다. 모두 곱한 뒤 한 번만 나누고 소수 여섯째 자리로 반올림한다.
+         round(..., 20)은 나눗셈의 자릿수를 늘린다. 없으면 PostgreSQL이 나눌 때 한 번 더 반올림해 마지막 자리가 달라질 수 있다. -->
+    <sql id="made">
+        WITH RECURSIVE <include refid="merger"/>,
+        event AS (
+            SELECT stock_code, period_start, trade_date, base_price, prev_close,
+                lead(trade_date, 1, '-infinity') OVER latest AS earlier, row_number() OVER latest AS nth
+            FROM (SELECT *, date_trunc(#{interval}, trade_date::timestamp)::date AS period_start
+                  FROM price_adjustment) adjustment
+            WINDOW latest AS (PARTITION BY stock_code, period_start ORDER BY trade_date DESC)),
+        factor AS (
+            SELECT stock_code, period_start, earlier, trade_date, nth, base_price AS base, prev_close AS prev
+            FROM event WHERE nth = 1
+            UNION ALL
+            SELECT stock_code, period_start, event.earlier, event.trade_date, event.nth,
+                factor.base * event.base_price, factor.prev * event.prev_close
+            FROM factor JOIN event USING (stock_code, period_start)
+            WHERE event.nth = factor.nth + 1),
+        quote AS (
+            SELECT stock_code, date_trunc(#{interval}, trade_date::timestamp)::date AS period_start, trade_date,
+                open_price, close_price, volume
+            FROM ${quotes} LEFT JOIN merger USING (stock_code)
+            WHERE trade_date &lt; date_trunc(#{interval}, #{asOf}::timestamp)::date
+              AND trade_date >= coalesce(merged_on, '-infinity') AND ${quoteScope}),
+        made AS MATERIALIZED (
+            SELECT quote.stock_code, quote.period_start, max(quote.trade_date) AS last_trade_date,
+                (array_agg(CASE WHEN base IS NULL THEN open_price
+                                ELSE round(round(open_price * base, 20) / prev, 6) END ORDER BY quote.trade_date)
+                 FILTER (WHERE open_price IS NOT NULL))[1] AS open_price,
+                (array_agg(close_price ORDER BY quote.trade_date DESC))[1] AS close_price,
+                sum(CASE WHEN base IS NULL THEN volume
+                         ELSE round(round(volume * prev, 20) / base, 6) END) AS volume
+            FROM quote
+            LEFT JOIN factor ON factor.stock_code = quote.stock_code AND factor.period_start = quote.period_start
+                AND quote.trade_date >= factor.earlier AND quote.trade_date &lt; factor.trade_date
+            GROUP BY quote.stock_code, quote.period_start)
+    </sql>
+
+    <!-- 만든 봉과 다른 행만 쓰고, barScope 안에서 만든 결과에 없는 봉을 지운다. -->
+    <sql id="rebuild">
+        <include refid="made"/>,
+        gone AS (
+            DELETE FROM price_bar
+            WHERE bar_interval = #{interval} AND ${barScope}
+              AND NOT EXISTS (SELECT 1 FROM made
+                              WHERE made.stock_code = price_bar.stock_code
+                                AND made.period_start = price_bar.period_start)
+            RETURNING 1),
+        saved AS (
+            INSERT INTO price_bar (bar_interval, stock_code, period_start, last_trade_date, open_price, close_price, volume)
+            SELECT #{interval}, stock_code, period_start, last_trade_date, open_price, close_price, volume FROM made
+            ON CONFLICT (bar_interval, stock_code, period_start) DO UPDATE
+            SET last_trade_date = EXCLUDED.last_trade_date,
+                open_price = EXCLUDED.open_price,
+                close_price = EXCLUDED.close_price,
+                volume = EXCLUDED.volume
+            WHERE (price_bar.last_trade_date, price_bar.open_price, price_bar.close_price, price_bar.volume)
+                  IS DISTINCT FROM (EXCLUDED.last_trade_date, EXCLUDED.open_price, EXCLUDED.close_price, EXCLUDED.volume)
+            RETURNING 1)
+        SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM saved)
+    </sql>
+
+    <select id="isEmpty" resultType="boolean">
+        SELECT NOT EXISTS (SELECT 1 FROM price_bar)
+    </select>
+
+    <insert id="fill">
+        INSERT INTO price_bar (bar_interval, stock_code, period_start, last_trade_date, open_price, close_price, volume)
+        <include refid="made">
+            <property name="quotes" value="daily_price"/>
+            <property name="quoteScope" value="true"/>
+        </include>
+        SELECT #{interval}, stock_code, period_start, last_trade_date, open_price, close_price, volume FROM made
+        ORDER BY stock_code, period_start
+    </insert>
+
+    <select id="rebuildPeriod" resultType="int" affectData="true">
+        <include refid="rebuild">
+            <property name="quotes" value="daily_price"/>
+            <property name="quoteScope" value="trade_date >= date_trunc(#{interval}, #{date}::timestamp)::date
+              AND trade_date &lt; (date_trunc(#{interval}, #{date}::timestamp) + ('1 ' || #{interval})::interval)::date"/>
+            <property name="barScope" value="period_start = date_trunc(#{interval}, #{date}::timestamp)::date"/>
+        </include>
+    </select>
+
+    <select id="rebuildDays" resultType="int" affectData="true">
+        <include refid="rebuild">
+            <property name="quotes" value="(
+                SELECT DISTINCT stock_code, date_trunc(#{interval}, day::timestamp)::date AS target_start
+                FROM unnest(#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                            #{dates,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::date[]) AS changed (stock_code, day)
+                ) target JOIN daily_price USING (stock_code)"/>
+            <property name="quoteScope" value="trade_date >= target_start
+              AND trade_date &lt; (target_start + ('1 ' || #{interval})::interval)::date"/>
+            <property name="barScope" value="(stock_code, period_start) IN (
+                SELECT stock_code, date_trunc(#{interval}, day::timestamp)::date
+                FROM unnest(#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                            #{dates,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::date[]) AS changed (stock_code, day))"/>
+        </include>
+    </select>
+
+    <select id="rebuildStocks" resultType="int" affectData="true">
+        <include refid="rebuild">
+            <property name="quotes" value="daily_price"/>
+            <property name="quoteScope" value="stock_code = ANY (#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})"/>
+            <property name="barScope" value="stock_code = ANY (#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})"/>
+        </include>
+    </select>
+
+    <select id="findSpacCodes" resultType="string">
+        SELECT DISTINCT stock_code FROM stock_type_history WHERE stock_type = 'SPAC'
+    </select>
+
+    <!-- 열 순서는 Difference의 생성자와 같아야 한다. -->
+    <select id="countDifference" resultType="io.github.softcatch.marketleaders.price.infra.PriceBarMapper$Difference">
+        WITH <include refid="merger"/>
+        SELECT count(*) FILTER (WHERE saved.stock_code IS NULL) AS missing,
+            count(*) FILTER (WHERE expected.stock_code IS NULL) AS extra
+        FROM (SELECT DISTINCT stock_code, date_trunc(#{interval}, trade_date::timestamp)::date AS period_start
+              FROM daily_price LEFT JOIN merger USING (stock_code)
+              WHERE trade_date &lt; date_trunc(#{interval}, #{asOf}::timestamp)::date
+                AND trade_date >= coalesce(merged_on, '-infinity')) expected
+        FULL JOIN (SELECT stock_code, period_start FROM price_bar WHERE bar_interval = #{interval}) saved
+            USING (stock_code, period_start)
+    </select>
+</mapper>
