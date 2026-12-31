@@ -11,9 +11,12 @@
 .chart-tool label.row{cursor:pointer}
 .chart-tool .row label{width:64px}
 .chart-tool .row input[type=number]{width:70px;height:32px;border:1px solid var(--line);border-radius:2px;text-align:right;padding:0 6px}
+.chart-tool .row input[type=color]{width:36px;height:32px;border:1px solid var(--line);border-radius:2px;background:none;padding:3px}
+.chart-tool .row button{margin-left:auto;height:32px;padding:0 8px;color:var(--ink-2)}
 .chart-tool .err{color:var(--up);font-size:var(--fs-s);min-height:18px;margin:4px 0 0}
 .chart-tool .act{display:flex;justify-content:flex-end;border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
 .chart-tool .act button{padding:0 6px;font-weight:500}
+.chart-tool .act button:not(:last-child){margin-right:auto}
 @media (max-width:720px){
   .chart-tool{flex-wrap:wrap}
   .chart-tool .menus button{padding:0 8px}
