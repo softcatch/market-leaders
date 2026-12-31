@@ -3,12 +3,13 @@ import type { LeaderStock } from '../../shared/api/types.ts'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { Delisted } from '../../shared/Delisted.tsx'
 import { count, rate } from '../../shared/format.ts'
+import { useListParams } from '../../shared/listParams.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { StarButton } from '../../shared/StarButton.tsx'
 import { StockMark } from '../../shared/StockMark.tsx'
 
 type SortKey = 'name' | 'sector' | 'closePrice' | 'changeRate' | 'rs' | 'highGapPct' | 'volumeRatio'
-export type LeaderSort = { key: SortKey; dir: 'asc' | 'desc' }
+type LeaderSort = { key: SortKey; dir: 'asc' | 'desc' }
 
 const COLUMNS: [SortKey, string, string?][] = [
   ['name', '종목', 'l'],
@@ -19,6 +20,7 @@ const COLUMNS: [SortKey, string, string?][] = [
   ['highGapPct', '신고가까지', 'c-gap'],
   ['volumeRatio', '평균 대비 거래량', 'c-vol'],
 ]
+const SORT_KEYS = COLUMNS.map(([key]) => key)
 const firstDir = (key: SortKey) => (['name', 'sector', 'highGapPct'].includes(key) ? 'asc' : 'desc')
 
 const valueOf = (stock: LeaderStock, key: SortKey) => (key === 'sector' ? (stock.sector?.name ?? null) : stock[key])
@@ -39,9 +41,11 @@ function position({ closePrice, highGapPct }: LeaderStock, low52w: number) {
   return high > low52w ? Math.max(6, ((closePrice - low52w) / (high - low52w)) * 100) : 100
 }
 
-type Props = { stocks: LeaderStock[]; near: boolean; sort: LeaderSort; onSort: (sort: LeaderSort) => void }
+type Props = { stocks: LeaderStock[]; near: boolean }
 
-export function LeadersTable({ stocks, near, sort, onSort }: Props) {
+export function LeadersTable({ stocks, near }: Props) {
+  const { sortOf, setSort } = useListParams()
+  const sort = sortOf(SORT_KEYS)
   const withDate = useDateLink()
   if (stocks.length === 0)
     return <div className="none">조건에 맞는 종목이 없습니다. 거리를 늘리거나 시장을 전체로 바꿔 보세요.</div>
@@ -62,7 +66,7 @@ export function LeadersTable({ stocks, near, sort, onSort }: Props) {
                 className={className}
                 aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
               >
-                <button type="button" onClick={() => onSort({ key, dir: next })}>
+                <button type="button" onClick={() => setSort({ key, dir: next })}>
                   {label}
                   <span className="a" aria-hidden="true">
                     {active && (sort.dir === 'asc' ? '▴' : '▾')}

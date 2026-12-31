@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { type MouseEvent, useState } from 'react'
+import type { MouseEvent } from 'react'
 import { Link } from 'react-router'
 import { stocksQuery } from '../../shared/api/queries.ts'
 import { DatePicker } from '../../shared/date/DatePicker.tsx'
 import { PastNotice } from '../../shared/date/PastNotice.tsx'
 import { useAsOf, useDateLink } from '../../shared/date/useAsOf.ts'
 import { addFavorite, FAV_MAX, removeFavorite, useFavorites } from '../../shared/favorites.ts'
+import { useListParams } from '../../shared/listParams.ts'
 import { useMarket } from '../../shared/market.ts'
 import { MarketFilter } from '../../shared/MarketFilter.tsx'
 import { LoadError, Loading } from '../../shared/RequestStatus.tsx'
-import { type Sort, sortStocks } from '../../shared/sortStocks.ts'
+import { sortStocks, STOCK_SORTS } from '../../shared/sortStocks.ts'
 import { StockTable } from '../../shared/StockTable.tsx'
 import { showToast } from '../../shared/toast.ts'
 import './watchlist.css'
@@ -26,7 +27,8 @@ export function WatchlistPage() {
   const { date, ready } = useAsOf()
   const withDate = useDateLink()
   const [market] = useMarket()
-  const [sort, setSort] = useState<Sort>({ key: 'rs', dir: 'desc' })
+  const { sortOf, setSort } = useListParams()
+  const sort = sortOf(STOCK_SORTS)
   const favorites = useFavorites()
   const codes = favorites.slice(0, FAV_MAX)
 

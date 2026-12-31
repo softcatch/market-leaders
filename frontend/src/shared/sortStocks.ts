@@ -2,6 +2,10 @@ import type { StockListItem, StockSort } from './api/types.ts'
 
 export type Sort = { key: StockSort; dir: 'asc' | 'desc' }
 
+export const STOCK_SORTS: readonly StockSort[] = [
+  'name', 'sector', 'market', 'closePrice', 'changeRate', 'rs', 'volumeRatio', 'volume', 'tradingValue', 'marketCap',
+]
+
 const valueOf = (stock: StockListItem, key: StockSort) => (key === 'sector' ? (stock.sector?.name ?? null) : stock[key])
 
 // 값이 없으면 방향과 관계없이 맨 뒤다

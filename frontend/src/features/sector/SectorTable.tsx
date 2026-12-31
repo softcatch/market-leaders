@@ -2,12 +2,14 @@ import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { MarketFilter, SectorListItem } from '../../shared/api/types.ts'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
+import { useListParams } from '../../shared/listParams.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
 import { marketName } from './marketName.ts'
 import { RankChange, Rate } from './parts.tsx'
 
-type SortKey = 'rank' | 'name' | 'topStock' | 'changeRate' | 'rs' | 'rankChange' | 'newHigh'
-export type SectorSort = { key: SortKey; dir: 'asc' | 'desc' }
+const SORT_KEYS = ['rank', 'name', 'topStock', 'changeRate', 'rs', 'rankChange', 'newHigh'] as const
+type SortKey = (typeof SORT_KEYS)[number]
+type SectorSort = { key: SortKey; dir: 'asc' | 'desc' }
 
 const firstDir = (key: SortKey) => (['rank', 'name', 'topStock'].includes(key) ? 'asc' : 'desc')
 
@@ -34,11 +36,11 @@ type Props = {
   sectors: SectorListItem[]
   market: MarketFilter
   period: string
-  sort: SectorSort
-  onSort: (sort: SectorSort) => void
 }
 
-export function SectorTable({ sectors, market, period, sort, onSort }: Props) {
+export function SectorTable({ sectors, market, period }: Props) {
+  const { sortOf, setSort } = useListParams()
+  const sort = sortOf(SORT_KEYS)
   const withDate = useDateLink()
   if (sectors.length === 0)
     return <div className="none">이 시장에는 해당하는 산업군이 없습니다. 시장을 전체로 바꿔 보세요.</div>
@@ -50,7 +52,7 @@ export function SectorTable({ sectors, market, period, sort, onSort }: Props) {
     const next = active ? (sort.dir === 'asc' ? 'desc' : 'asc') : firstDir(key)
     return (
       <th className={className} aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
-        <button type="button" onClick={() => onSort({ key, dir: next })}>
+        <button type="button" onClick={() => setSort({ key, dir: next })}>
           {label}
           <span className="a" aria-hidden="true">
             {active && (sort.dir === 'asc' ? '▴' : '▾')}
