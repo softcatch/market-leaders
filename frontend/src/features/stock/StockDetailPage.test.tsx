@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, Outlet } from 'react-router'
 import { RouterProvider } from 'react-router/dom'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { mockResponse } from '../../shared/api/mock.ts'
+import { mockResponse as shortResponse } from '../../shared/api/mock.ts'
 import type { Candle } from '../../shared/api/types.ts'
 import { Toast } from '../../shared/Toast.tsx'
 import { hideToast } from '../../shared/toast.ts'
@@ -26,6 +26,25 @@ const chartProps = () => {
 
 // 가짜 응답의 기준일은 2026-12-24, 가장 오래된 봉은 2025-02-24다
 const AS_OF = '2026-12-24'
+// 처음 받는 1년 앞에 300봉이 넘게 있도록 일봉을 2024-07-01까지 늘린다. 2024-12-24 앞은 300봉이 안 된다
+const mockResponse: typeof shortResponse = (url) => {
+  const response = shortResponse(url)
+  const { searchParams: p, pathname } = url
+  if (!pathname.endsWith('/candles') || p.get('interval') !== 'day' || response.status !== 200) return response
+  const { body } = shortResponse(new URL(`${pathname}?interval=day`, url))
+  const known = (body as { data: { candles: Candle[] } }).data.candles
+  if (known[0].date !== '2025-02-24') return response // 늦게 상장한 종목
+
+  const older: Candle[] = []
+  for (let time = Date.parse('2024-07-01'); time < Date.parse('2025-02-24'); time += 86_400_000) {
+    const date = new Date(time).toISOString().slice(0, 10)
+    if (new Date(time).getUTCDay() % 6 !== 0) older.push({ ...known[older.length], date, highDate: date, lowDate: date })
+  }
+  const all = [...older, ...known].filter(({ date }) => date <= (p.get('to') ?? AS_OF))
+  const from = p.get('from')
+  const start = from ? all.findIndex(({ date }) => date >= from) - Number(p.get('warmup') ?? 120) : 0
+  return { ...response, body: { ...(body as object), data: { candles: all.slice(Math.max(0, start)) } } }
+}
 let requests: URL[] = []
 let failing: (url: URL) => boolean
 let respond: typeof mockResponse
@@ -133,7 +152,8 @@ const toggle = async () => {
   fireEvent.click(await openMenu())
   await settle()
 }
-const input = (name: keyof typeof LABELS) => screen.getByLabelText(LABELS[name]) as HTMLInputElement
+const input = (name: keyof typeof LABELS) =>
+  within(screen.getByRole('region', { name: '보조지표' })).getByLabelText(LABELS[name]) as HTMLInputElement
 const enter = async (name: keyof typeof LABELS, value: string) => {
   await openMenu()
   fireEvent.change(input(name), { target: { value } })
@@ -150,20 +170,42 @@ const reload = async () => {
   await openChart('/stocks/T00001')
 }
 
+// 이동평균선 메뉴
+const openLines = async () => {
+  const button = await screen.findByRole('button', { name: '이동평균선' })
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button)
+  return within(screen.getByRole('region', { name: '이동평균선 설정' }))
+}
+const valuesOf = (fields: HTMLElement[]) => fields.map((field) => (field as HTMLInputElement).value)
+// 선마다 "기간 색"
+const lines = async () => {
+  const menu = await openLines()
+  const colors = valuesOf(menu.queryAllByLabelText(/일선 색$/))
+  return valuesOf(menu.queryAllByLabelText('기간')).map((period, i) => `${period} ${colors[i]}`)
+}
+const change = async (field: HTMLElement, value: string) => {
+  fireEvent.change(field, { target: { value } })
+  fireEvent.blur(field)
+  await settle()
+}
+const changePeriod = async (index: number, value: string) =>
+  change((await openLines()).getAllByLabelText('기간')[index], value)
+const DEFAULT_LINES = ['5 #2f9e5b', '20 #d6343c', '60 #ee8a2b', '120 #7b3fb0']
+
 const FIRST = 'day 2025-12-24~'
 
-test('주소에 date가 있어도 최근 기준일을 보여주고, 일봉 최근 1년과 앞선 120봉만 요청한다', async () => {
+test('주소에 date가 있어도 최근 기준일을 보여주고, 일봉 최근 1년과 앞선 300봉만 요청한다', async () => {
   await openChart('/stocks/T00001?date=2026-03-13')
 
   expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('달빛중공업')
   expect(main().textContent).toContain('12월 24일 종가')
   expect(ranges()).toEqual([FIRST])
-  expect(candleRequests()[0].searchParams.get('warmup')).toBe('120')
+  expect(candleRequests()[0].searchParams.get('warmup')).toBe('300')
   expect(stockRequests().filter(({ searchParams }) => searchParams.has('date'))).toEqual([])
 
   const { candles, from } = chartProps()
   expect(from).toBe('2025-12-24')
-  expect(candles).toEqual(candlesOf('T00001', 'interval=day&from=2025-12-24&warmup=120'))
+  expect(candles).toEqual(candlesOf('T00001', 'interval=day&from=2025-12-24&warmup=300'))
   expect([pressed('봉 단위'), pressed('조회 기간')]).toEqual([['일'], ['6개월']])
 })
 
@@ -179,7 +221,7 @@ test('끝에 가까워지면 이전 1년을 한 번만 받아 겹치지 않게 �
   await click('5년')
   const both = [FIRST, 'day 2024-12-24~2025-12-23']
   expect(ranges()).toEqual(both)
-  expect(candleRequests()[1].searchParams.get('warmup')).toBe('120')
+  expect(candleRequests()[1].searchParams.get('warmup')).toBe('300')
 
   await release()
   // 한 번에 받은 것과 같으면 중복이 없고 날짜 순서와 이동평균도 같다
@@ -230,7 +272,7 @@ test('봉을 바꾸면 조회 기간이 기본값으로 바뀌고, 주봉, 월�
 
 test.each([
   ['봉', () => click('주'), 'T00001', 'interval=week'],
-  ['종목', (router) => act(() => router.navigate('/stocks/T00021')), 'T00021', 'interval=day&from=2025-12-24&warmup=120'],
+  ['종목', (router) => act(() => router.navigate('/stocks/T00021')), 'T00021', 'interval=day&from=2025-12-24&warmup=300'],
 ] satisfies [string, (router: ReturnType<typeof open>) => Promise<void>, string, string][])(
   '이전 구간을 받는 중에 %s을 바꾸면 늦게 온 응답이 새 차트에 섞이지 않는다',
   async (_, change, code, query) => {
@@ -402,13 +444,14 @@ const SIZE = { 3: [60, 21, 19], 2: [72, 28] }
 const customize = async () => {
   await toggle()
   await enter('period', '20')
+  await changePeriod(0, '299')
   // jsdom에서는 경계선을 끌 수 없어, 끌어서 저장된 값을 넣고 다시 연다
   localStorage.setItem(CHART, JSON.stringify({ ...saved(), size: { 3: [50, 30, 20], 2: [60, 40] } }))
   await reload()
   expect(await settings()).toEqual([true, '20', '75', '25'])
 }
 
-test('초기화하면 투자심리도와 영역 높이만 기본값이 되고 취소하면 돌아온다. 이미 기본값이면 아무 일도 하지 않는다', async () => {
+test('초기화하면 이동평균선, 투자심리도, 영역 높이만 기본값이 되고 취소하면 돌아온다. 이미 기본값이면 아무 일도 하지 않는다', async () => {
   await openChart('/stocks/T00001')
   await click('초기화')
   expect(screen.queryByRole('button', { name: '취소' })).toBeNull()
@@ -422,11 +465,13 @@ test('초기화하면 투자심리도와 영역 높이만 기본값이 되고 �
   await click('초기화')
   expect(screen.getByText('차트 설정을 초기화했습니다.')).toBeTruthy()
   expect(await settings()).toEqual(DEFAULTS)
+  expect(await lines()).toEqual(DEFAULT_LINES)
   expect(saved().size).toEqual(SIZE)
   expect(view()).toEqual([['주'], ['전체']])
 
   await click('취소')
   expect(await settings()).toEqual([true, '20', '75', '25'])
+  expect((await lines())[0]).toBe('299 #2f9e5b')
   expect(saved()).toEqual(before)
   expect(view()).toEqual([['주'], ['전체']])
 })
@@ -445,4 +490,78 @@ test.each([
   await reload()
   expect(await settings()).toEqual(DEFAULTS)
   expect(JSON.stringify(chartProps())).toBe(initial)
+})
+
+test('이동평균선이 없던 저장값에서 시작해도 투자심리도와 영역 높이는 그대로이고, 바꾼 선은 새로고침해도 유지되며 기본값으로 되돌릴 수 있다', async () => {
+  const size = { 3: [50, 30, 20], 2: [60, 40] }
+  localStorage.setItem(CHART, JSON.stringify({ psy: true, pn: 20, ph: 80, pl: 10, size }))
+  const others = async () => [await settings(), (chartProps() as unknown as { settings: { size: unknown } }).settings.size]
+  const kept = [[true, '20', '80', '10'], size]
+  await openChart('/stocks/T00001')
+  expect(await others()).toEqual(kept)
+  expect(await lines()).toEqual(DEFAULT_LINES)
+
+  await changePeriod(0, '1')
+  await change((await openLines()).getByLabelText('20일선 색'), '#123456')
+  await reload()
+  expect(await lines()).toEqual(['1 #2f9e5b', '20 #123456', ...DEFAULT_LINES.slice(2)])
+
+  // 모두 뺀 것은 손상이 아니다
+  for (let left = 4; left > 0; left--) {
+    fireEvent.click((await openLines()).getAllByRole('button', { name: '빼기' })[0])
+    await settle()
+  }
+  await reload()
+  expect(await lines()).toEqual([])
+
+  await click('기본값으로 되돌리기')
+  await reload()
+  expect(await lines()).toEqual(DEFAULT_LINES)
+  expect(await others()).toEqual(kept)
+})
+
+test.each([
+  ['0', '기간은 1에서 300 사이로 넣어 주세요.'],
+  ['301', '기간은 1에서 300 사이로 넣어 주세요.'],
+  ['12.5', '기간은 1에서 300 사이로 넣어 주세요.'],
+  ['', '기간은 1에서 300 사이로 넣어 주세요.'],
+  ['20', '20은 이미 있는 기간입니다.'],
+])('이동평균선의 기간에 "%s"을 넣으면 안내가 나오고, 차트와 저장값은 그대로다', async (value, message) => {
+  await openChart('/stocks/T00001')
+  await changePeriod(0, '300')
+  const before = [JSON.stringify(chartProps()), saved()]
+
+  await changePeriod(0, value)
+  expect(screen.getByRole('alert').textContent).toBe(message)
+  expect([JSON.stringify(chartProps()), saved()]).toEqual(before)
+})
+
+test('이동평균선은 겹치지 않는 기간으로 10개까지 더할 수 있고, 더 넣으려 하면 안내가 나온다', async () => {
+  await openChart('/stocks/T00001')
+  await openLines()
+  for (let count = 5; count <= 10; count++) await click('선 추가')
+  const ten = [
+    ...DEFAULT_LINES,
+    '50 #6b7280', '150 #94a100', '200 #0b7a75', '10 #8a6d3b', '30 #d14b8f', '240 #3d5a80',
+  ]
+  expect(await lines()).toEqual(ten)
+
+  await click('선 추가')
+  expect(screen.getByRole('alert').textContent).toBe('선은 10개까지 넣을 수 있습니다.')
+  expect(await lines()).toEqual(ten)
+})
+
+test.each([
+  ['기간이 범위를 벗어나면', '299', '301'],
+  ['기간이 겹치면', '299', '20'],
+  ['색이 잘못되면', '#2f9e5b', 'x'],
+])('저장된 이동평균선의 %s 선은 기본값으로 보인다', async (_, value, damaged) => {
+  await openChart('/stocks/T00001')
+  await changePeriod(0, '299')
+  const text = localStorage.getItem(CHART)!
+  expect(text).toContain(value)
+  localStorage.setItem(CHART, text.replace(value, damaged))
+
+  await reload()
+  expect(await lines()).toEqual(DEFAULT_LINES)
 })
