@@ -298,7 +298,8 @@ class ScreenerBarsTest {
             if (values[0].equals("-")) {
                 days.forEach(this::halt);
             } else if (mark == 'M') {
-                days.stream().filter(day -> !day.equals(last)).forEach(day -> add(day, close, 9000, 9000, 1_000_000));
+                // 시가와 종가가 같으면 스팩의 시가가 진행 중인 봉에 섞여도 드러나지 않는다.
+                days.stream().filter(day -> !day.equals(last)).forEach(day -> add(day, close, 18000, 9000, 1_000_000));
                 add(last, end - 10, open, end, volume);
             } else if (days.size() == 1) {
                 add(last, base, open, end, volume);
