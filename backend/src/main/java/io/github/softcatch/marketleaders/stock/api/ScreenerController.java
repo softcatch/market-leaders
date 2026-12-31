@@ -6,9 +6,12 @@ import io.github.softcatch.marketleaders.common.ErrorCode;
 import io.github.softcatch.marketleaders.common.RequestValues;
 import io.github.softcatch.marketleaders.stock.api.StockListController.Stocks;
 import io.github.softcatch.marketleaders.stock.application.FindStockList;
+import io.github.softcatch.marketleaders.stock.domain.BarInterval;
 import io.github.softcatch.marketleaders.stock.domain.ScreenCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockListCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockSort;
+import java.math.BigDecimal;
+import java.util.Set;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -16,6 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 class ScreenerController {
+
+    private static final Set<Integer> AVERAGES = Set.of(5, 20, 60, 120);
+    private static final BigDecimal MAX_DECIMAL = BigDecimal.valueOf(1_000_000);
+    private static final int MAX_SCALE = 4;
 
     private final FindStockList stockList;
 
@@ -28,16 +35,15 @@ class ScreenerController {
     ApiResponse<Stocks> screen(@RequestBody Conditions request) {
         StockSort sort = request.sort == null ? StockSort.RS
                 : StockSort.of(request.sort).orElseThrow(() -> new ApiException(ErrorCode.COMMON_001));
-        Integer minPsychology = range(request.minPsychology, 0, 100);
-        Integer maxPsychology = range(request.maxPsychology, 0, 100);
-        require(minPsychology == null || maxPsychology == null || minPsychology <= maxPsychology);
         ScreenCondition screen = new ScreenCondition(
-                range(request.minBullishDays, 2, 20),
-                range(request.minRisingDays, 2, 20),
-                minPsychology,
-                maxPsychology,
-                range(request.maxGap, 0, 100),
-                Boolean.TRUE.equals(request.aboveMa50));
+                candle(request.candle),
+                volume(request.volume),
+                change(request.change),
+                streak(request.bullishStreak),
+                streak(request.risingStreak),
+                psychology(request.psychology),
+                request.aboveMa50 == null ? null : interval(request.aboveMa50.interval),
+                range(request.maxGap, 0, 100));
         StockListCondition condition = new StockListCondition(
                 RequestValues.market(request.market),
                 range(request.sectorId, 1, Integer.MAX_VALUE),
@@ -49,6 +55,93 @@ class ScreenerController {
                 request.page == null ? 1 : range(request.page, 1, Integer.MAX_VALUE),
                 screen);
         return StockListController.response(stockList.find(request.date, condition, null, false));
+    }
+
+    private static ScreenCondition.Candle candle(Candle request) {
+        if (request == null) {
+            return null;
+        }
+        BarInterval interval = interval(request.interval);
+        int within = within(request.within, interval);
+        return new ScreenCondition.Candle(interval, within, isBullish(required(request.type)),
+                minCount(request.minCount, within));
+    }
+
+    private static ScreenCondition.Volume volume(Volume request) {
+        if (request == null) {
+            return null;
+        }
+        BarInterval interval = interval(request.interval);
+        int within = within(request.within, interval);
+        int average = required(request.average);
+        require(AVERAGES.contains(average) && !(interval == BarInterval.MONTH && average == 120));
+        BigDecimal minRatio = decimal(request.minRatio);
+        require(minRatio.signum() > 0);
+        return new ScreenCondition.Volume(interval, within, average, minRatio,
+                request.candle == null ? null : isBullish(request.candle), minCount(request.minCount, within));
+    }
+
+    private static ScreenCondition.Change change(Change request) {
+        if (request == null) {
+            return null;
+        }
+        BarInterval interval = interval(request.interval);
+        int within = within(request.within, interval);
+        return new ScreenCondition.Change(interval, within, decimal(request.minRate),
+                minCount(request.minCount, within));
+    }
+
+    private static ScreenCondition.Streak streak(Streak request) {
+        return request == null ? null
+                : new ScreenCondition.Streak(interval(request.interval), required(range(request.min, 2, 20)));
+    }
+
+    private static ScreenCondition.Psychology psychology(Psychology request) {
+        if (request == null) {
+            return null;
+        }
+        Integer min = range(request.min, 0, 100);
+        Integer max = range(request.max, 0, 100);
+        require(min != null || max != null);
+        require(min == null || max == null || min <= max);
+        return new ScreenCondition.Psychology(interval(request.interval), min, max);
+    }
+
+    private static BarInterval interval(String value) {
+        return switch (value) {
+            case null -> BarInterval.DAY;
+            case "day" -> BarInterval.DAY;
+            case "week" -> BarInterval.WEEK;
+            case "month" -> BarInterval.MONTH;
+            default -> throw new ApiException(ErrorCode.COMMON_001);
+        };
+    }
+
+    private static int within(Integer value, BarInterval interval) {
+        return required(range(value, 1, switch (interval) {
+            case DAY -> 250;
+            case WEEK -> 52;
+            case MONTH -> 12;
+        }));
+    }
+
+    private static int minCount(Integer value, int within) {
+        return value == null ? 1 : range(value, 1, within);
+    }
+
+    private static boolean isBullish(String value) {
+        return RequestValues.oneOf(value, "bullish", "bearish");
+    }
+
+    /** 1e1000000처럼 짧게 써도 자릿수가 아주 긴 수는 DB에 보내면 오류나 큰 부하가 되므로 크기와 소수 자릿수를 막는다. */
+    private static BigDecimal decimal(BigDecimal value) {
+        require(value != null && value.scale() <= MAX_SCALE && value.abs().compareTo(MAX_DECIMAL) <= 0);
+        return value;
+    }
+
+    private static <T> T required(T value) {
+        require(value != null);
+        return value;
     }
 
     /** 생략한 값은 null 그대로다. */
@@ -63,8 +156,27 @@ class ScreenerController {
         }
     }
 
-    record Conditions(String date, String market, Integer sectorId, Integer minBullishDays, Integer minRisingDays,
-            Integer minPsychology, Integer maxPsychology, Integer minRs, Integer maxGap, Boolean aboveMa50,
-            String sort, String dir, Integer page) {
+    record Conditions(String date, String market, Integer sectorId, Candle candle, Volume volume, Change change,
+            Streak bullishStreak, Streak risingStreak, Psychology psychology, AboveMa50 aboveMa50, Integer minRs,
+            Integer maxGap, String sort, String dir, Integer page) {
+    }
+
+    record Candle(String interval, Integer within, String type, Integer minCount) {
+    }
+
+    record Volume(String interval, Integer within, Integer average, BigDecimal minRatio, String candle,
+            Integer minCount) {
+    }
+
+    record Change(String interval, Integer within, BigDecimal minRate, Integer minCount) {
+    }
+
+    record Streak(String interval, Integer min) {
+    }
+
+    record Psychology(String interval, Integer min, Integer max) {
+    }
+
+    record AboveMa50(String interval) {
     }
 }

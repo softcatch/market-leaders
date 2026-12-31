@@ -3,10 +3,12 @@ package io.github.softcatch.marketleaders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.jayway.jsonpath.JsonPath;
 import io.github.softcatch.marketleaders.collector.domain.CollectionAlreadyRunningException;
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
 import io.github.softcatch.marketleaders.indicator.application.SaveDailyIndicators;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -15,13 +17,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.client.RestTestClient;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 하루치 종목 지표의 계산과 저장을 실제 PostgreSQL로 확인한다. 종목과 시세는 모두 지어냈다. */
 @SpringBootTest
+@AutoConfigureRestTestClient
 @Import(PostgresTestConfiguration.class)
 class SaveDailyIndicatorsTest {
 
@@ -59,6 +65,8 @@ class SaveDailyIndicatorsTest {
     private TransactionTemplate transaction;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private RestTestClient client;
 
     @BeforeEach
     void 시세를_둔다() {
@@ -107,7 +115,7 @@ class SaveDailyIndicatorsTest {
     @AfterEach
     void 비운다() {
         jdbc.execute("ALTER TABLE daily_indicator DROP CONSTRAINT IF EXISTS fake_failure");
-        jdbc.execute("TRUNCATE daily_indicator, price_adjustment, market_index_daily, collection_log, stock CASCADE");
+        jdbc.execute("TRUNCATE batch_run, daily_indicator, price_adjustment, market_index_daily, collection_log, stock CASCADE");
     }
 
     @Test
@@ -115,6 +123,22 @@ class SaveDailyIndicatorsTest {
         indicators.run(day(TODAY));
 
         assertThat(rows(TODAY)).isEqualTo(EXPECTED);
+    }
+
+    /** 액면분할, 합병, 봉이 모자란 종목이 섞여 있다. 3, 2, 1, 0.5는 저장된 값과 딱 같다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"3", "2.01", "2", "1", "0.5"})
+    void 조건_검색의_일봉_20일_평균_하루_배율은_저장된_거래량_배율로_거른_결과와_같다(String minRatio) {
+        indicators.run(day(TODAY));
+        jdbc.update("INSERT INTO batch_run (trade_date, status, finished_at) VALUES (?, 'COMPLETED', now())", day(TODAY));
+
+        byte[] body = client.post().uri("/api/screener").contentType(MediaType.APPLICATION_JSON)
+                .body("{\"volume\": {\"interval\": \"day\", \"within\": 1, \"average\": 20, \"minRatio\": " + minRatio + "}}")
+                .exchange().expectStatus().isOk().expectBody().returnResult().getResponseBody();
+
+        assertThat(JsonPath.<List<String>>read(new String(body, StandardCharsets.UTF_8), "$.data.stocks[*].code"))
+                .isNotEmpty().containsExactlyInAnyOrderElementsOf(jdbc.queryForList(
+                        "SELECT stock_code FROM daily_indicator WHERE volume_ratio >= ?::numeric", String.class, minRatio));
     }
 
     @Test

@@ -12,9 +12,9 @@ public interface StockListStore {
     List<ListedStockQuote> find(LocalDate date, StockListCondition condition, int pageSize, long offset);
 
     /**
-     * date의 목록에서 투자심리도, 연속 양봉, 연속 상승 조건에 맞는 종목코드. date 뒤의 시세는 읽지 않는다.
+     * date의 목록에서 봉을 읽는 조건(maxGap과 일봉 aboveMa50을 뺀 전부)에 모두 맞는 종목코드. date 뒤의 시세는 읽지 않는다.
      *
-     * @param mergedCodes 스팩과 합병한 종목. mergedDates와 순서와 길이가 같고, 합병한 날보다 앞선 일봉은 없는 것으로 본다
+     * @param mergedCodes 스팩과 합병한 종목. mergedDates와 순서와 길이가 같고, 합병한 날보다 앞선 봉은 없는 것으로 본다
      */
     List<String> findCodesByBars(LocalDate date, ScreenCondition screen, String[] mergedCodes, String[] mergedDates);
 }

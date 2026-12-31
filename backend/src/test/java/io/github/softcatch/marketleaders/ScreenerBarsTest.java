@@ -1,0 +1,335 @@
+package io.github.softcatch.marketleaders;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.jayway.jsonpath.JsonPath;
+import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
+import io.github.softcatch.marketleaders.price.application.SavePriceBars;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.client.RestTestClient;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 조건 검색의 봉 단위와 기간 조건을 HTTP 응답과 실제 PostgreSQL로 확인한다. 종목과 시세는 모두 지어냈다.
+ *
+ * <p>같은 봉을 일봉, 주봉, 월봉으로 만들어 결과가 같은지 본다. 주봉과 월봉 하나는 이틀이고 DAY는 그 주와 달의 둘째 날이다.
+ * 첫날은 시가와 종가가 같고 둘째 날은 늘 음봉이라, 일봉으로 계산하면 결과가 달라진다.
+ */
+@SpringBootTest
+@AutoConfigureRestTestClient
+@Import(PostgresTestConfiguration.class)
+@Transactional
+class ScreenerBarsTest {
+
+    /** 수요일. 그 주의 월요일은 지난달이다. */
+    private static final LocalDate DAY = LocalDate.of(2025, 7, 2);
+
+    @Autowired
+    private RestTestClient client;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private RefreshPriceAdjustments adjustments;
+    @Autowired
+    private SavePriceBars priceBars;
+
+    private String interval;
+    /** 요청에 붙이는 날짜. 보류일 때는 공개된 최근 날짜가 DAY라 생략한다. */
+    private String date;
+
+    /** 4는 음봉 사이에 거래 없는 봉이 있다. 5는 상장 첫 봉이다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"day", "week", "month"})
+    void 기간_안에_양봉이나_음봉이_정한_횟수_이상인_종목만_나온다(String interval) {
+        past(interval, "^ ^ v", "^ ^ v v", "v ^ = ^", "v - v", "^");
+
+        check("'candle': {$, 'within': 3, 'type': 'bullish', 'minCount': 2}", "13");
+        check("'candle': {$, 'within': 4, 'type': 'bullish', 'minCount': 2}", "123");
+        check("'candle': {$, 'within': 3, 'type': 'bearish', 'minCount': 2}", "24");
+        check("'candle': {$, 'within': 1, 'type': 'bullish'}", "35");
+        check("'candle': {$, 'within': 3, 'type': 'bullish'}", "1235");
+    }
+
+    /**
+     * 직전 5봉 평균은 1, 2가 100이다. 3은 터진 양봉 뒤, 7은 터진 음봉 뒤의 봉이라 평균이 280이다. 4는 평균이 0, 5는 직전 봉이 4개다.
+     * 6은 거래 없는 봉을 0으로 세어 80이다. 8은 액면분할로 200이고, 고치지 않으면 3배가 된다.
+     * 9는 정확히 18이라 딱 2배다. 거래량마다 9/7을 곱해 소수 6자리로 반올림하면 합이 90.000001이 되어 2배에 못 미친다.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"day", "week", "month"})
+    void 거래량이_직전_평균의_정한_배수_이상인_봉을_캔들과_같은_봉에서_센다(String interval) {
+        past(interval, "5#= ^*200", "5#= ^*199", "5#= ^*1000 v", "5#- ^*1000", "4#= ^*1000", "- 4#= ^*160",
+                "5#= v*1000 ^", "5#200>200 @100:100>110*300",
+                "900>900*10 900>900*20 900>900*10 900>900*20 900>900*10 @700:700>710*36");
+
+        check("'volume': {$, 'within': 1, 'average': 5, 'minRatio': 2}", "169");
+        check("'volume': {$, 'within': 1, 'average': 5, 'minRatio': 1.99}", "1269");
+        check("'volume': {$, 'within': 1, 'average': 5, 'minRatio': 1.5}", "12689");
+        check("'volume': {$, 'within': 2, 'average': 5, 'minRatio': 2}", "13679");
+        check("'volume': {$, 'within': 2, 'average': 5, 'minRatio': 2, 'candle': 'bullish'}", "1369");
+        check("'volume': {$, 'within': 2, 'average': 5, 'minRatio': 2, 'candle': 'bearish'}", "7");
+        check("'volume': {$, 'within': 2, 'average': 5, 'minRatio': 0.3, 'minCount': 2}", "37");
+    }
+
+    /**
+     * 2는 2.9%, 8은 -3%다. 3은 1000에서 1030으로 딱 3% 오른 다음 봉에 기준가가 343으로 바뀐다. 1000을 고친 333.0097...을
+     * 소수 6자리로 반올림하면 3%에 못 미친다. 5는 액면분할한 봉에서 3% 오른다. 4는 상장 첫 봉, 6은 합병 첫 봉이라 직전 봉이 없다.
+     * 9는 5% 오른 음봉이다.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"day", "week", "month"})
+    void 직전_봉의_수정_종가보다_정한_비율_이상_오른_봉을_센다(String interval) {
+        past(interval, "100>100 100>103 103>103", "1000>1000 1000>1029", "1000>1000 1000>1030 @343:343>343", "100>150",
+                "200>200 @100:100>103", "3#= M:100>110", "1000>1000 1000>1030 1030>1061", "1000>1000 1000>970",
+                "100>100 110>105");
+
+        check("'change': {$, 'within': 1, 'minRate': 3}", "579");
+        check("'change': {$, 'within': 2, 'minRate': 3}", "13579");
+        check("'change': {$, 'within': 2, 'minRate': 3, 'minCount': 2}", "7");
+        check("'change': {$, 'within': 1, 'minRate': 2.9}", "2579");
+        check("'change': {$, 'within': 1, 'minRate': -3}", "1235789");
+        check("'change': {$, 'within': 1, 'minRate': -2.99}", "123579");
+    }
+
+    /** 2는 음봉으로 오르고 3은 양봉으로 내린다. 4는 끊겼고 5는 상장한 지 두 봉째다. 6은 액면분할한 봉에도 올랐고 7은 합병 첫 봉이다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"week", "month"})
+    void 주봉과_월봉의_연속_양봉과_연속_상승을_센다(String interval) {
+        past(interval, "= ^ ^", "100>100 120>110 130>120", "100>100 90>95 80>85", "^ ^ v ^", "^ ^",
+                "200>200 200>210 @105:105>110", "^ M:110>120");
+
+        check("'bullishStreak': {$, 'min': 2}", "1356");
+        check("'risingStreak': {$, 'min': 2}", "126");
+    }
+
+    /** 1은 9/12, 2는 8/12다. 3은 봉이 12개뿐이고 4는 기준일에만 거래가 없다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"week", "month"})
+    void 주봉과_월봉의_투자심리도는_봉이_모자라거나_기준일에_거래가_없던_종목을_뺀다(String interval) {
+        past(interval, "= 3#v 9#^", "= 4#v 8#^", "3#v 9#^", "= 3#v 8#^ h:^");
+
+        check("'psychology': {$, 'min': 75}", "1");
+        check("'psychology': {$, 'max': 75}", "12");
+    }
+
+    /** 2는 봉이 49개, 3은 종가가 평균과 같다. 4는 액면병합, 5는 액면분할로 고치지 않으면 판정이 반대다. 6은 합병 첫 봉이다. */
+    @ParameterizedTest
+    @ValueSource(strings = {"week", "month"})
+    void 주봉과_월봉의_50봉_평균보다_종가가_위인_종목만_나온다(String interval) {
+        past(interval, "49#100>100 100>101", "48#100>100 100>101", "50#100>100", "49#100>100 @200:200>199",
+                "49#200>200 @100:100>101", "49#100>100 M:100>101");
+
+        check("'aboveMa50': {$}", "15");
+    }
+
+    /**
+     * 정상은 끝난 봉만 저장한 때다. 보류와 지난 날짜는 DAY 뒤에 폭락, 거래량 급증, 기준가 변경이 있고, DAY가 든 봉도 그 값으로 저장돼 있다.
+     *
+     * <p>2는 그 주 둘째 날 액면분할해 시가 50, 종가 52, 거래량 200이고 직전 평균도 200이다. 3은 그 주 첫날 1030으로 3% 오르고 둘째 날
+     * 기준가가 343으로 바뀌어 보합이라, 반올림하면 3%에 못 미친다. 5는 그 주 첫날 거래가 없다. 6은 둘째 날 합병했다.
+     */
+    @ParameterizedTest
+    @CsvSource({"week, 정상", "week, 보류", "week, 지난 날짜", "month, 정상", "month, 보류", "month, 지난 날짜"})
+    void 진행_중인_주와_달은_기준일까지의_값으로_한_번만_들어간다(String interval, String state) {
+        data(interval, state, "5#= ^*200", "5#100>100 ~50:100>52*200", "5#1000>1000 ~343:1030>343", "5#= ^ ^",
+                "5#= d:^", "M:100>110");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM price_bar WHERE bar_interval = upper(?)"
+                + " AND period_start = date_trunc(?, ?::timestamp)", Integer.class, interval, interval, DAY))
+                .as("DAY가 든 저장된 봉").matches(count -> count > 0 != state.equals("정상"));
+
+        check("'candle': {$, 'within': 1, 'type': 'bullish'}", "12456");
+        check("'candle': {$, 'within': 1, 'type': 'bearish'}", "");
+        check("'candle': {$, 'within': 2, 'type': 'bullish', 'minCount': 2}", "4");
+        check("'volume': {$, 'within': 1, 'average': 5, 'minRatio': 2}", "1");
+        check("'volume': {$, 'within': 1, 'average': 5, 'minRatio': 1}", "1245");
+        check("'change': {$, 'within': 1, 'minRate': 3}", "23");
+        check("'change': {$, 'within': 1, 'minRate': 3.01}", "2");
+    }
+
+    /** 기준일의 일봉이 음봉인 것은 1과 3, 두 주 연속 양봉인 것은 1과 2다. */
+    @Test
+    void 조건마다_봉_단위가_다를_수_있고_생략하면_일봉이다() {
+        past("week", "= ^ ^", "= ^ d:^", "= v v");
+
+        check("'candle': {'within': 1, 'type': 'bearish'}", "13");
+        check("'candle': {'within': 1, 'type': 'bearish'}, 'bullishStreak': {'interval': 'week', 'min': 2}", "1");
+    }
+
+    // ---- 도구
+
+    /** $는 봉 단위, expected는 나와야 하는 종목의 번호다. 우선주나 스팩이 나오면 종목코드가 그대로 붙는다. */
+    private void check(String conditions, String expected) {
+        String body = "{" + conditions.replace("$", "'interval': '" + interval + "'") + date + "}";
+        byte[] response = client.post().uri("/api/screener").contentType(MediaType.APPLICATION_JSON)
+                .body(body.replace('\'', '"')).exchange()
+                .expectStatus().isOk().expectBody().returnResult().getResponseBody();
+        List<String> codes = JsonPath.read(new String(response, StandardCharsets.UTF_8), "$.data.stocks[*].code");
+        assertThat(codes.stream().sorted().map(code -> code.matches("0000\\d0") ? code.substring(4, 5) : code)
+                .collect(Collectors.joining())).as(conditions).isEqualTo(expected);
+    }
+
+    private void past(String interval, String... stocks) {
+        data(interval, "지난 날짜", stocks);
+    }
+
+    /**
+     * 첫 종목이 000010이다. 종목마다 시세가 똑같은 우선주와 스팩도 둔다. 이 둘은 daily_indicator에 없다.
+     *
+     * <p>봉은 빈칸으로 나누고 마지막이 DAY가 든 봉이다. 첫 봉의 직전 종가는 950이다.
+     * <pre>
+     * 100>110*200  시가>종가*거래량. 거래량을 생략하면 100
+     * ^ v = -      직전 종가에서 10 오른 양봉, 10 내린 음봉, 보합, 거래 없음
+     * 5#           다섯 번 되풀이
+     * @343:        봉의 첫날 기준가가 343으로 바뀐다
+     * ~343:        봉의 둘째 날 기준가가 343으로 바뀐다. 시가는 바뀌기 전 값이고 거래량은 바뀐 뒤로 고친 값이다. 주봉과 월봉만
+     * M:           봉의 마지막 날 합병한다. 앞은 스팩이다
+     * h: d:        봉의 둘째 날, 첫날에 거래가 없다. 주봉과 월봉만
+     * </pre>
+     */
+    private void data(String interval, String state, String... stocks) {
+        this.interval = interval;
+        boolean later = !state.equals("정상");
+        LocalDate sameBar = DAY.plusDays(1);
+        LocalDate nextBar = switch (interval) {
+            case "day" -> DAY.plusDays(2);
+            case "week" -> DAY.plusDays(6);
+            default -> LocalDate.of(2025, 8, 1);
+        };
+        List<List<LocalDate>> calendar = new ArrayList<>();
+        for (int n = 0; n < 50; n++) {
+            calendar.add(switch (interval) {
+                case "day" -> List.of(DAY.minusDays(n));
+                case "week" -> List.of(DAY.minusWeeks(n).minusDays(1), DAY.minusWeeks(n));
+                default -> List.of(DAY.minusMonths(n).minusDays(1), DAY.minusMonths(n));
+            });
+        }
+        Collections.reverse(calendar);
+        List<LocalDate> days = new ArrayList<>(calendar.stream().flatMap(List::stream).toList());
+        if (later) {
+            days.addAll(List.of(sameBar, nextBar));
+        }
+        jdbc.batchUpdate("INSERT INTO market_index_daily VALUES ('KOSPI', ?, 100), ('KOSDAQ', ?, 100)",
+                days.stream().map(day -> new Object[] {day, day}).toList());
+        jdbc.update("INSERT INTO batch_run (trade_date, status, finished_at) VALUES (?, 'COMPLETED', now())", DAY);
+        if (later) {
+            jdbc.update("INSERT INTO batch_run (trade_date, status, finished_at) VALUES (?, ?, now()), (?, ?, now())",
+                    sameBar, state.equals("보류") ? "HELD" : "COMPLETED",
+                    nextBar, state.equals("보류") ? "HELD" : "COMPLETED");
+        }
+        date = state.equals("보류") ? "" : ", 'date': '" + DAY + "'";
+
+        for (int n = 1; n <= stocks.length; n++) {
+            List<String> bars = new ArrayList<>();
+            for (String bar : stocks[n - 1].split(" ")) {
+                int repeat = bar.contains("#") ? Integer.parseInt(bar.substring(0, bar.indexOf('#'))) : 1;
+                bars.addAll(Collections.nCopies(repeat, bar.substring(bar.indexOf('#') + 1)));
+            }
+            Quotes quotes = new Quotes();
+            LocalDate merger = null;
+            List<List<LocalDate>> periods = calendar.subList(calendar.size() - bars.size(), calendar.size());
+            for (int i = 0; i < bars.size(); i++) {
+                quotes.add(periods.get(i), bars.get(i));
+                merger = bars.get(i).startsWith("M:") ? periods.get(i).getLast() : merger;
+            }
+            if (later) {
+                double close = quotes.close;
+                quotes.add(sameBar, close * 3, close * 3, close * 0.3, 9_999_999);
+                quotes.add(nextBar, close * 0.3, close * 0.3, close * 0.3, 100);
+            }
+            save("0000" + n + "0", "COMMON", quotes.rows, periods.getFirst().getFirst(), merger);
+            save("0000" + n + "5", "PREFERRED", quotes.rows, null, null);
+            save("1000" + n + "0", "SPAC", quotes.rows, null, null);
+            jdbc.update("INSERT INTO daily_indicator (stock_code, trade_date) VALUES (?, ?)", "0000" + n + "0", DAY);
+        }
+        adjustments.refresh();
+        priceBars.saveFinished(later ? nextBar : DAY);
+    }
+
+    private void save(String code, String type, List<Object[]> rows, LocalDate first, LocalDate merger) {
+        jdbc.update("INSERT INTO stock (stock_code, isin_code, name, market, stock_type)"
+                + " VALUES (?, 'KR0000000000', '가짜종목', 'KOSPI', ?)", code, type);
+        jdbc.batchUpdate("INSERT INTO daily_price VALUES ('" + code + "', ?, 'KOSPI', ?, ?, ?, ?, ?, ?, 1, 1, 1)", rows);
+        if (merger != null) {
+            jdbc.update("INSERT INTO stock_type_history VALUES (?, ?, 'SPAC', '가짜 스팩'), (?, ?, 'COMMON', '가짜 회사')",
+                    code, first, code, merger);
+        }
+    }
+
+    /** 봉을 일봉으로 나눈다. */
+    private static class Quotes {
+
+        final List<Object[]> rows = new ArrayList<>();
+        double close = 950;
+
+        void add(List<LocalDate> days, String bar) {
+            int colon = bar.indexOf(':');
+            char mark = colon < 0 ? ' ' : bar.charAt(0);
+            double base = mark == '@' || mark == '~' ? Double.parseDouble(bar.substring(1, colon)) : close;
+            String[] values = bar.substring(colon + 1).split("[>*]");
+            double open = close;
+            double end = switch (values[0]) {
+                case "^" -> close + 10;
+                case "v" -> close - 10;
+                case "=", "-" -> close;
+                default -> {
+                    open = Double.parseDouble(values[0]);
+                    yield Double.parseDouble(values[1]);
+                }
+            };
+            boolean relative = "^v=-".contains(values[0]);
+            long volume = values.length == (relative ? 1 : 2) ? 100 : Long.parseLong(values[values.length - 1]);
+            LocalDate last = days.getLast();
+            if (values[0].equals("-")) {
+                days.forEach(this::halt);
+            } else if (mark == 'M') {
+                // 시가와 종가가 같으면 스팩의 시가가 진행 중인 봉에 섞여도 드러나지 않는다.
+                days.stream().filter(day -> !day.equals(last)).forEach(day -> add(day, close, 18000, 9000, 1_000_000));
+                add(last, end - 10, open, end, volume);
+            } else if (days.size() == 1) {
+                add(last, base, open, end, volume);
+            } else if (mark == 'h') {
+                add(days.getFirst(), base, open, end, volume);
+                halt(last);
+            } else if (mark == 'd') {
+                halt(days.getFirst());
+                add(last, base, open, end, volume);
+            } else {
+                long half = volume / 4;
+                boolean second = mark == '~';
+                add(days.getFirst(), second ? close : base, open, open, second ? (long) (half * base / open) : half);
+                add(last, second ? base : open, end + 5, end, volume - half);
+            }
+        }
+
+        void add(LocalDate day, double base, double open, double end, long volume) {
+            rows.add(new Object[] {day, number(open), number(Math.max(open, end)), number(Math.min(open, end)), number(end),
+                    number(end).subtract(number(base)), volume});
+            close = end;
+        }
+
+        private void halt(LocalDate day) {
+            rows.add(new Object[] {day, null, null, null, number(close), 0, 0});
+        }
+
+        /** 0.3을 곱한 값의 이진 소수 오차를 없앤다. */
+        private static BigDecimal number(double value) {
+            return BigDecimal.valueOf(Math.round(value * 10), 1);
+        }
+    }
+}

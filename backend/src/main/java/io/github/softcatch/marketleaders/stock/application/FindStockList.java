@@ -48,7 +48,7 @@ public class FindStockList {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public StockList find(String date, StockListCondition condition, StockSearch search, boolean bySearchRank) {
         LocalDate asOf = tradingDates.resolve(date);
-        if (condition.screen() != null && condition.screen().barCount() > 0) {
+        if (condition.screen() != null && condition.screen().readsBars()) {
             condition = condition.withCodes(codesByBars(asOf, condition.screen()));
         }
         long offset = (condition.page() - 1L) * PAGE_SIZE;
@@ -66,7 +66,7 @@ public class FindStockList {
         return new StockList(asOf, totalCount, totalPages, page, delistedStocks.on(tradingDates.latest()));
     }
 
-    /** 일봉을 읽는 조건은 느리므로 개수와 목록에서 되풀이하지 않게 종목코드로 먼저 바꾼다. */
+    /** 봉을 읽는 조건은 느리므로 개수와 목록에서 되풀이하지 않게 종목코드로 먼저 바꾼다. */
     private String[] codesByBars(LocalDate asOf, ScreenCondition screen) {
         Map<String, LocalDate> mergers = mergerDates.on(serviceStocks.on(asOf), asOf);
         String[] codes = mergers.keySet().toArray(String[]::new);
