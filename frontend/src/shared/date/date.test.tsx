@@ -198,23 +198,23 @@ test('휴장일을 고르면 앞 거래일 결과와 휴장일 안내가 보이�
   expect([localStorage.length, sessionStorage.length]).toEqual([0, 0])
 })
 
-test('날짜를 골라도 주소의 다른 값은 남고, 최근 날짜를 고르거나 "최근 날짜로"를 누르면 date가 빠진다', async () => {
+test('날짜를 고르면 주소의 page만 빠지고 다른 값은 남으며, 최근 날짜를 고르거나 "최근 날짜로"를 누르면 date가 빠진다', async () => {
   const { params } = renderAt('/stocks?sort=rs&page=2')
   await expectLatest()
 
   pick('2025-03-14')
   await expectPast('2025-03-14')
-  expect(params()).toEqual({ sort: 'rs', page: '2', date: '2025-03-14' })
+  expect(params()).toEqual({ sort: 'rs', date: '2025-03-14' })
 
   pick(LAST)
   await expectLatest()
-  expect(params()).toEqual({ sort: 'rs', page: '2' })
+  expect(params()).toEqual({ sort: 'rs' })
 
   pick('2025-03-14')
   await expectPast('2025-03-14')
   fireEvent.click(button('최근 날짜로'))
   await expectLatest()
-  expect(params()).toEqual({ sort: 'rs', page: '2' })
+  expect(params()).toEqual({ sort: 'rs' })
 })
 
 test('치는 중에는 주소와 요청이 그대로이고 친 값이 남으며, Enter를 누르면 바뀐다', async () => {
