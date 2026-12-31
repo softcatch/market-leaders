@@ -13,6 +13,7 @@ import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
 import io.github.softcatch.marketleaders.collector.domain.QualityCheck;
 import io.github.softcatch.marketleaders.notification.application.NotifyOperator;
+import io.github.softcatch.marketleaders.price.application.SavePriceBars;
 import io.github.softcatch.marketleaders.sector.application.SaveDailySectors;
 import java.time.Clock;
 import java.time.DayOfWeek;
@@ -27,6 +28,7 @@ import java.util.TreeMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * 예약 실행 한 번. 자료를 받고 밀린 날짜를 공개한 뒤 결과를 기록하고 운영자에게 알린다.
@@ -52,12 +54,14 @@ public class RunDailyBatch {
     private final CollectMarketData collect;
     private final PublishDailyIndicators publish;
     private final SaveDailySectors sectors;
+    private final SavePriceBars bars;
+    private final TransactionTemplate transaction;
     private final NotifyOperator operator;
     private final Clock clock;
 
     RunDailyBatch(BatchAttemptStore attempts, BatchRunStore runs, CollectionLog completed, CollectionLock lock,
             CollectMarketData collect, PublishDailyIndicators publish, SaveDailySectors sectors,
-            NotifyOperator operator, Clock clock) {
+            SavePriceBars bars, TransactionTemplate transaction, NotifyOperator operator, Clock clock) {
         this.attempts = attempts;
         this.runs = runs;
         this.completed = completed;
@@ -65,6 +69,8 @@ public class RunDailyBatch {
         this.collect = collect;
         this.publish = publish;
         this.sectors = sectors;
+        this.bars = bars;
+        this.transaction = transaction;
         this.operator = operator;
         this.clock = clock;
     }
@@ -211,6 +217,7 @@ public class RunDailyBatch {
             published.forEach((date, results) ->
                     text.append("\n- ").append(date).append(": ").append(counts(results)));
             text.append(describeSectors(published.navigableKeySet()));
+            text.append(describeBars());
         }
         checks.stream().filter(check -> !check.published() && !check.passed())
                 .collect(groupingBy(QualityCheck::tradeDate, TreeMap::new, toList()))
@@ -231,6 +238,33 @@ public class RunDailyBatch {
             log.error("매일 배치에서 산업군 값과 새 종목을 확인하지 못했다: {}", e.getClass().getSimpleName());
             return "\n- 산업군 값과 분류표에 없는 새 종목을 확인하지 못했습니다.";
         }
+    }
+
+    /** 공개는 이미 끝났으므로 실패해도 예외를 던지지 않고 확인하지 못했다고 알린다. */
+    private String describeBars() {
+        StringBuilder text = new StringBuilder();
+        try {
+            retryWhileLocked(() -> text.append(repairBars()));
+            return text.toString();
+        } catch (RuntimeException e) {
+            log.error("매일 배치에서 빠진 봉을 확인하지 못했다: {}", e.getClass().getSimpleName());
+            return "\n- 빠진 주봉과 월봉을 확인하지 못했습니다.";
+        }
+    }
+
+    /** 수집과 계산이 봉을 바꾸는 동안 비교하지 않도록 같은 잠금을 쥔다. */
+    private String repairBars() {
+        SavePriceBars.Repaired result;
+        try (var held = lock.acquire()) {
+            result = transaction.execute(status -> {
+                held.verify();
+                return bars.repair(runs.findLatest());
+            });
+        }
+        return (result.missing() == 0 ? "" : "\n- 빠진 봉 " + result.missing() + "건을 다시 만들었습니다."
+                        + (result.stillMissing() == 0 ? "" : " 아직 " + result.stillMissing() + "건 빠짐"))
+                + (result.extra() == 0 ? "" : "\n- 없어야 하는 봉 " + result.extra() + "건을 지웠습니다."
+                        + (result.stillExtra() == 0 ? "" : " 아직 " + result.stillExtra() + "건 남음"));
     }
 
     /** 검사 이름을 우리말로 바꾼 걸린 수. */

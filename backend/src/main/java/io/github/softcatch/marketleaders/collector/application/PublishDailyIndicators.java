@@ -4,6 +4,7 @@ import io.github.softcatch.marketleaders.collector.domain.BatchRunStore;
 import io.github.softcatch.marketleaders.collector.domain.CollectionAlreadyRunningException;
 import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.indicator.application.SaveDailyIndicators;
+import io.github.softcatch.marketleaders.price.application.SavePriceBars;
 import io.github.softcatch.marketleaders.quality.application.CheckDailyQuality;
 import io.github.softcatch.marketleaders.sector.application.SaveDailySectors;
 import java.time.LocalDate;
@@ -20,14 +21,16 @@ public class PublishDailyIndicators {
     private final SaveDailyIndicators indicators;
     private final CheckDailyQuality quality;
     private final SaveDailySectors sectors;
+    private final SavePriceBars bars;
 
     PublishDailyIndicators(BatchRunStore runs, MarketIndexStore indexes, SaveDailyIndicators indicators,
-            CheckDailyQuality quality, SaveDailySectors sectors) {
+            CheckDailyQuality quality, SaveDailySectors sectors, SavePriceBars bars) {
         this.runs = runs;
         this.indexes = indexes;
         this.indicators = indicators;
         this.quality = quality;
         this.sectors = sectors;
+        this.bars = bars;
     }
 
     /**
@@ -49,7 +52,7 @@ public class PublishDailyIndicators {
         return new Result(finished, held);
     }
 
-    /** 지표, 산업군 값, 검사 결과, 공개 여부를 한 트랜잭션으로 저장한다. */
+    /** 지표, 산업군 값, 끝난 주봉과 월봉, 검사 결과, 공개 여부를 한 트랜잭션으로 저장한다. */
     private void finish(LocalDate date) {
         indicators.run(date, () -> {
             // 날짜를 고른 뒤 잠금을 잡기 전에 다른 실행이 끝냈을 수 있다. 예외를 던지면 지표도 되돌려진다.
@@ -58,6 +61,7 @@ public class PublishDailyIndicators {
             }
             // 방금 저장한 종목 지표를 DB에서 읽으므로 산업군은 저장뿐 아니라 계산도 이 트랜잭션 안에서 한다.
             sectors.run(date);
+            bars.saveFinished(date);
             runs.finish(date, quality.run(date));
         });
     }

@@ -5,6 +5,7 @@ import static java.util.stream.Collectors.mapping;
 import static java.util.stream.Collectors.partitioningBy;
 import static java.util.stream.Collectors.toSet;
 
+import io.github.softcatch.marketleaders.collector.domain.BatchRunStore;
 import io.github.softcatch.marketleaders.collector.domain.CollectionLock;
 import io.github.softcatch.marketleaders.collector.domain.CollectionLog;
 import io.github.softcatch.marketleaders.collector.domain.Dataset;
@@ -17,6 +18,7 @@ import io.github.softcatch.marketleaders.collector.domain.MarketIndexStore;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
 import io.github.softcatch.marketleaders.price.application.RefreshPriceAdjustments;
 import io.github.softcatch.marketleaders.price.application.SaveDailyPrices;
+import io.github.softcatch.marketleaders.price.application.SavePriceBars;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks;
 import io.github.softcatch.marketleaders.stock.application.SaveListedStocks.Listing;
 import io.github.softcatch.marketleaders.stock.application.SaveQuotedStocks;
@@ -36,7 +38,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** 기간의 시장 자료를 받아 저장하고, 모두 받았으면 기준가 변경을 갱신한다. API 호출은 트랜잭션 밖에서 하고, 그동안 잠금 연결 하나만 쥔다. */
+/**
+ * 기간의 시장 자료를 받아 저장하고, 모두 받았으면 기준가 변경을 갱신한다. 바뀐 날이 든 주봉과 월봉도 같은 트랜잭션에서 고친다.
+ * API 호출은 트랜잭션 밖에서 하고, 그동안 잠금 연결 하나만 쥔다.
+ */
 @Service
 public class CollectMarketData {
 
@@ -53,11 +58,13 @@ public class CollectMarketData {
     private final SaveQuotedStocks quotedStocks;
     private final SaveDailyPrices dailyPrices;
     private final RefreshPriceAdjustments priceAdjustments;
+    private final SavePriceBars bars;
+    private final BatchRunStore runs;
 
     CollectMarketData(MarketDataClient client, MarketIndexStore indexes, CollectionLock lock,
             CollectionLog completed, TransactionTemplate transaction, Clock clock, DateByDateCollector dateByDate,
             SaveListedStocks listedStocks, SaveQuotedStocks quotedStocks, SaveDailyPrices dailyPrices,
-            RefreshPriceAdjustments priceAdjustments) {
+            RefreshPriceAdjustments priceAdjustments, SavePriceBars bars, BatchRunStore runs) {
         this.client = client;
         this.indexes = indexes;
         this.lock = lock;
@@ -69,6 +76,8 @@ public class CollectMarketData {
         this.quotedStocks = quotedStocks;
         this.dailyPrices = dailyPrices;
         this.priceAdjustments = priceAdjustments;
+        this.bars = bars;
+        this.runs = runs;
     }
 
     /** from과 to를 모두 포함한다. 종목 종류 이력은 이 기간과 관계없이 받지 않은 가장 오래된 거래일부터 받는다. */
@@ -89,7 +98,7 @@ public class CollectMarketData {
             verifyNoQuoteGaps();
             transaction.executeWithoutResult(status -> {
                 held.verify();
-                priceAdjustments.refresh();
+                bars.rebuildDays(priceAdjustments.refresh(), runs.findLatest());
             });
         }
     }
@@ -212,6 +221,7 @@ public class CollectMarketData {
                     .map(q -> new SaveDailyPrices.Quote(q.code(), q.market().name(), q.openPrice(), q.highPrice(),
                             q.lowPrice(), q.closePrice(), q.priceChange(), q.volume(), q.tradingValue(),
                             q.listedShares(), q.marketCap())).toList());
+            bars.rebuildDay(date, runs.findLatest());
             return quotes.size();
         });
     }

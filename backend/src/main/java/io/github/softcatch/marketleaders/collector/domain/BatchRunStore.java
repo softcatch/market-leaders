@@ -9,6 +9,9 @@ public interface BatchRunStore {
     /** 공개된 가장 나중 날짜. 없으면 null. */
     LocalDate findLatestPublished();
 
+    /** 공개했거나 보류한 가장 나중 날짜. 없으면 null. */
+    LocalDate findLatest();
+
     /** 공개된 가장 나중 날짜보다 뒤에 보류된 날짜. 매일 처리를 멈추게 한다. 없으면 null. */
     LocalDate findHeld();
 
