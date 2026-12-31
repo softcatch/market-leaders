@@ -381,7 +381,7 @@ test.each<[string, () => Promise<unknown>, (q: string) => string]>([
   screen.getByRole('heading', { name: '고른 조건 없음' })
 })
 
-test('산업군 목록을 받지 못해도 주소의 산업군으로 검색한다', async () => {
+test('산업군 목록을 받지 못해도 주소의 산업군으로 검색하고, 알린 뒤 다시 시도하면 목록을 보여 준다', async () => {
   const params = await searchedParams(async () => {
     add('산업군')
     await fill('산업군', '산업군', '수처리')
@@ -390,6 +390,52 @@ test('산업군 목록을 받지 못해도 주소의 산업군으로 검색한�
   await open(`/screener?${params}`)
 
   await waitFor(() => expect(searches[0]).toMatchObject({ sectorId: 27 }))
+
+  await screen.findByText('산업군 목록을 불러오지 못했습니다.')
+  sectorsFail = false
+  click('다시 시도')
+  await within(field('산업군', '산업군')).findByRole('option', { name: '수처리' })
+  expect(screen.queryByText('산업군 목록을 불러오지 못했습니다.')).toBeNull()
+})
+
+test('조건을 모두 풀거나, 미리 만든 조건이나 봉 단위를 고른 뒤 취소하면 고치기 전 조건으로 돌아간다', async () => {
+  await open()
+  await addRs()
+  add('골든크로스')
+  await fill('골든크로스', '긴 이동평균선', '120일선')
+  await fill('골든크로스', '짧은 이동평균선', '60일선')
+  const cross = () => ['골든크로스 봉 단위', '짧은 이동평균선', '긴 이동평균선'].map((label) => field('골든크로스', label).value)
+
+  const steps: [() => unknown, string][] = [
+    [() => click('조건 모두 풀기'), '조건을 모두 풀었습니다.'],
+    [() => click('거래량이 터진 양봉'), '고른 조건을 바꿨습니다.'],
+    [() => unit('골든크로스', '월봉'), '월봉에는 120개월 평균이 없어 20개월선과 60개월선으로 바꿨습니다.'],
+  ]
+  for (const [change, notice] of steps) {
+    await change()
+    await screen.findByText(notice)
+    click('취소')
+    await waitFor(() => expect(picked()).toEqual(['RS', '골든크로스']))
+    expect(field('RS', 'RS').value).toBe('87')
+    expect(cross()).toEqual(['day', '60', '120'])
+  }
+  expect(searches).toEqual([])
+})
+
+test('만족하는 종목이 없으면 0종목과 안내를 보여 주고, 봉 단위가 주봉이나 월봉이면 시세 기간도 알린다', async () => {
+  answer = () =>
+    Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 0, totalPages: 0, stocks: [] } })
+  await open()
+  await addRs()
+  search()
+  await screen.findByText(/모든 조건을 만족하는 종목이 없습니다. 조건을 빼거나 값을 바꿔 보세요./)
+  screen.getByText('0종목')
+  expect(screen.queryByText(/시세는 2020년 1월부터/)).toBeNull()
+
+  add('이동평균선 위')
+  await unit('이동평균선 위', '주봉')
+  search()
+  await screen.findByText(/시세는 2020년 1월부터 있어, 지난 날짜에서는 주봉이나 월봉이 모자라/)
 })
 
 test.each([
