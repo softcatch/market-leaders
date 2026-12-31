@@ -10,6 +10,7 @@ afterEach(cleanup)
 test.each([
   ['/', '주도주 보드'],
   ['/stocks', '종목'],
+  ['/screener', '조건 검색'],
   ['/watchlist', '관심 종목'],
   ['/stocks/x', '볼 수 없는 종목입니다.'],
   ['/sectors', '산업군'],

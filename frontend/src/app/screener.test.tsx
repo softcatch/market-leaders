@@ -1,0 +1,467 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createBrowserRouter } from 'react-router'
+import { RouterProvider } from 'react-router/dom'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { shouldRetry } from '../shared/api/client.ts'
+import { mockResponse } from '../shared/api/mock.ts'
+import type { StockList } from '../shared/api/types.ts'
+import { save } from '../shared/storage.ts'
+import { routes } from './routes.ts'
+
+// jsdom은 차트를 그리지 못한다
+vi.mock('../shared/chart/StockChart.tsx', () => ({ StockChart: () => null }))
+
+type Body = Record<string, unknown>
+
+let router: ReturnType<typeof createBrowserRouter>
+let searches: Body[]
+// 테스트가 검색의 답을 바꿀 때만 넣는다
+let answer: ((body: Body) => Response | Promise<Response>) | undefined
+let sectorsFail: boolean
+const scrollTo = vi.fn()
+
+// 3쪽까지 있고 어느 쪽이든 같은 종목이다. 마지막 쪽을 넘으면 docs/04처럼 종목만 비어 있다
+const found = ({ date, page = 1 }: Body, totalCount = 120) => {
+  const url = new URL('/api/stocks', 'http://localhost')
+  if (date) url.searchParams.set('date', String(date))
+  const body = mockResponse(url).body as { data: StockList }
+  const stocks = Number(page) <= 3 ? body.data.stocks : []
+  return Response.json({ ...body, data: { totalCount, totalPages: 3, stocks } })
+}
+
+beforeEach(() => {
+  searches = []
+  answer = undefined
+  sectorsFail = false
+  scrollTo.mockReset()
+  vi.stubGlobal('scrollTo', scrollTo)
+  vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/api/screener') {
+      expect(init?.method).toBe('POST')
+      expect(new Headers(init?.headers).get('Content-Type')).toMatch('application/json')
+      const body = JSON.parse(String(init?.body)) as Body
+      searches.push(body)
+      return answer ? answer(body) : found(body)
+    }
+    if (sectorsFail && url.pathname === '/api/sectors') {
+      return Response.json({ success: false, error: { code: 'TEST-500', message: '지어낸 오류' } }, { status: 500 })
+    }
+    const { status, body } = mockResponse(url)
+    return Response.json(body, { status })
+  })
+})
+
+const close = () => {
+  cleanup()
+  router.dispose()
+}
+
+afterEach(() => {
+  close()
+  window.history.replaceState(null, '', '/')
+  vi.unstubAllGlobals()
+  save('ml.market', 'ALL')
+  localStorage.clear()
+  sessionStorage.clear()
+})
+
+// 방문 기록과 재시도까지 보므로 앱과 같은 라우터와 재시도 규칙을 쓴다
+const open = async (path = '/screener') => {
+  window.history.pushState(null, '', path)
+  router = createBrowserRouter(routes)
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: shouldRetry, retryDelay: 0 } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+  await screen.findByRole('heading', { level: 1, name: '조건 검색' })
+}
+
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+// 표의 열 제목과 쪽 버튼은 결과가 온 뒤에 있다
+const sortBy = async (name: string) =>
+  fireEvent.click(within(await screen.findByRole('table')).getByRole('button', { name }))
+const goToPage = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+const chips = () => within(screen.getByRole('group', { name: '조건' }))
+const add = (name: string) => fireEvent.click(chips().getByRole('button', { name }))
+const picked = () => chips().queryAllByRole('button', { pressed: true }).map((chip) => chip.textContent)
+const search = () => click(/^(조건 \d+개로 )?검색$/)
+
+const field = (condition: string, label: string) => {
+  const row = screen.getAllByRole('listitem').find((li) => new RegExp(`^\\d+\\. ${condition}`).test(li.textContent!))!
+  return within(row).getByLabelText<HTMLInputElement | HTMLSelectElement>(label)
+}
+// 목록은 보이는 글자로 고른다
+const fill = async (condition: string, label: string, value: string) => {
+  const target = field(condition, label)
+  if (target instanceof HTMLInputElement) return fireEvent.change(target, { target: { value } })
+  const option = await within(target).findByRole<HTMLOptionElement>('option', { name: value })
+  fireEvent.change(target, { target: { value: option.value } })
+}
+const unit = (condition: string, value: string) => fill(condition, `${condition} 봉 단위`, value)
+const addRs = async (value = '87') => {
+  add('RS')
+  await fill('RS', 'RS', value)
+}
+const COUNT = '횟수, 비우면 1번'
+
+// 생략한 것과 같은 값(null, 일봉, 1번)은 보내든 빼든 같게 본다
+const conditionsOf = (body: Body) => {
+  const { date: _date, market: _market, sort: _sort, dir: _dir, page: _page, ...conditions } = body
+  return JSON.parse(
+    JSON.stringify(conditions, (key, value) =>
+      value === null || (key === 'interval' && value === 'day') || (key === 'minCount' && value === 1) ? undefined : value,
+    ),
+  )
+}
+
+// 표의 정렬(▴ 오름차순, ▾ 내림차순)과 지금 쪽
+const view = () => [...document.querySelectorAll('main :is(th[aria-sort], .pages [aria-current])')].map((e) => e.textContent)
+const expectView = (expected: string[]) => waitFor(() => expect(view()).toEqual(expected))
+// 보내면 안 되는 요청이 뒤늦게 나가는지 볼 만큼 기다린다
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
+
+test('검색을 눌러야 찾고, 고른 조건의 개수와 구분이 보이며, 한 번에 풀 수 있다', async () => {
+  await open()
+  screen.getByText(/조건을 고르고 검색을 눌러 주세요/)
+  screen.getByRole('heading', { name: '고른 조건 없음' })
+  // 저장은 #151에서 한다
+  expect(screen.queryByText(/내 조건|지금 조건 저장/)).toBeNull()
+
+  add('이동평균선 위')
+  await addRs()
+  screen.getByRole('heading', { name: '고른 조건 2개' })
+  expect(picked()).toEqual(['RS', '이동평균선 위'])
+  await settle()
+  expect(searches).toEqual([])
+
+  click('조건 2개로 검색')
+  await screen.findByRole('link', { name: '달빛중공업' })
+  await waitFor(() => expect(document.querySelector('main')!.textContent).toContain('조건 2개를 모두 만족하는 종목 120종목'))
+
+  click('조건 모두 풀기')
+  screen.getByRole('heading', { name: '고른 조건 없음' })
+  expect(picked()).toEqual([])
+  screen.getByText(/조건이 바뀌었습니다. 검색을 눌러 주세요/)
+  await settle()
+  expect(searches).toHaveLength(1)
+})
+
+// 11가지 조건을 모두 한 번 이상 쓰고, 0이나 반대 방향처럼 빠뜨리기 쉬운 값을 넣는다
+test.each<[string, () => Promise<unknown>, Body]>([
+  ['조건 없음', async () => {}, {}],
+  [
+    '11가지 조건',
+    async () => {
+      add('양봉, 음봉')
+      await unit('양봉, 음봉', '주봉')
+      await fill('양봉, 음봉', '기간', '52')
+      await fill('양봉, 음봉', '캔들', '음봉')
+      await fill('양봉, 음봉', COUNT, '3')
+      add('거래량 급증')
+      // 월봉에는 120이 없어 60으로 바뀐다
+      await fill('거래량 급증', '평균 기간', '120일')
+      await unit('거래량 급증', '월봉')
+      await fill('거래량 급증', '기간', '12')
+      await fill('거래량 급증', '평균 대비 거래량', '2.5')
+      await fill('거래량 급증', '캔들', '아무 봉')
+      add('등락률')
+      await fill('등락률', '기간', '250')
+      await fill('등락률', '등락률', '-1.5')
+      add('연속 양봉')
+      await unit('연속 양봉', '주봉')
+      await fill('연속 양봉', '연속 기간', '3')
+      add('연속 상승')
+      await unit('연속 상승', '월봉')
+      await fill('연속 상승', '연속 기간', '2')
+      add('투자심리도')
+      await unit('투자심리도', '주봉')
+      await addRs()
+      add('신고가까지 남은 거리')
+      await fill('신고가까지 남은 거리', '신고가까지 남은 거리', '0')
+      add('이동평균선 위')
+      await unit('이동평균선 위', '월봉')
+      add('골든크로스')
+      await unit('골든크로스', '주봉')
+      await fill('골든크로스', '긴 이동평균선', '120주선')
+      await fill('골든크로스', '짧은 이동평균선', '5주선')
+      await fill('골든크로스', '유지 기간', '52')
+      add('산업군')
+      await fill('산업군', '산업군', '방산')
+    },
+    {
+      candle: { interval: 'week', within: 52, type: 'bearish', minCount: 3 },
+      volume: { interval: 'month', within: 12, average: 60, minRatio: 2.5 },
+      change: { within: 250, minRate: -1.5 },
+      bullishStreak: { interval: 'week', min: 3 },
+      risingStreak: { interval: 'month', min: 2 },
+      psychology: { interval: 'week', min: 75 },
+      minRs: 87,
+      maxGap: 0,
+      aboveMa50: { interval: 'month' },
+      goldenCross: { interval: 'week', short: 5, long: 120, max: 52 },
+      sectorId: 2,
+    },
+  ],
+  [
+    '미리 만든 조건과 반대 방향',
+    async () => {
+      click('거래량이 터진 양봉')
+      add('투자심리도')
+      await fill('투자심리도', '투자심리도', '0')
+      await fill('투자심리도', '이상 또는 이하', '이하')
+      add('골든크로스')
+      await fill('골든크로스', '긴 이동평균선', '120일선')
+      await fill('골든크로스', '짧은 이동평균선', '60일선')
+      await unit('골든크로스', '월봉')
+      await fill('골든크로스', '유지 기간', '12')
+      await fill('골든크로스', '이내 또는 이상', '이상')
+    },
+    {
+      volume: { within: 5, average: 20, minRatio: 2, candle: 'bullish' },
+      psychology: { max: 0 },
+      goldenCross: { interval: 'month', short: 20, long: 60, min: 12 },
+    },
+  ],
+])('%s(으)로 검색하면 API 형식대로 보낸다', async (_, choose, expected) => {
+  await open()
+  await choose()
+  search()
+
+  await waitFor(() => expect(searches).toHaveLength(1))
+  expect(conditionsOf(searches[0])).toEqual(expected)
+})
+
+test.each<[string, string, string, string, string?]>([
+  ['RS', 'RS', '100', '99'],
+  ['양봉, 음봉', '기간', '13', '12', '월봉'],
+  ['양봉, 음봉', COUNT, '2', '1'],
+  ['거래량 급증', '평균 대비 거래량', '0', '0.5'],
+  // API는 소수 4자리까지만 받는다
+  ['등락률', '등락률', '1.23456', '1.2345'],
+])('%s의 %s에 %s을 넣으면 검색하지 않고 틀린 칸을 알리며, %s로 고치면 검색한다', async (condition, label, bad, good, bars) => {
+  await open()
+  add(condition)
+  if (bars) await unit(condition, bars)
+  await fill(condition, label, bad)
+  search()
+  await waitFor(() => expect(field(condition, label).getAttribute('aria-invalid')).toBe('true'))
+  await settle()
+  expect(searches).toEqual([])
+
+  await fill(condition, label, good)
+  search()
+  await waitFor(() => expect(searches).toHaveLength(1))
+})
+
+test('종목에 갔다 돌아오면 마지막 검색 조건, 정렬, 쪽, 스크롤이 그대로이고, 그동안 방문 기록이 늘지 않는다', async () => {
+  await open()
+  const visits = window.history.length
+  await addRs('70')
+  search()
+  await screen.findByRole('link', { name: '달빛중공업' })
+  await fill('RS', 'RS', '87')
+  scrollTo.mockClear()
+  search()
+  await waitFor(() => expect(searches.at(-1)).toMatchObject({ minRs: 87 }))
+  await sortBy('시가총액')
+  await expectView(['시가총액▾', '1'])
+  await sortBy('시가총액')
+  await expectView(['시가총액▴', '1'])
+  expect(scrollTo).not.toHaveBeenCalled()
+  await goToPage('2')
+  await expectView(['시가총액▴', '2'])
+  expect(window.history.length).toBe(visits)
+  // 검색하지 않은 조건은 돌아오면 사라진다
+  add('등락률')
+
+  vi.stubGlobal('scrollY', 700)
+  fireEvent.click(screen.getByRole('link', { name: '달빛중공업' }))
+  await screen.findByRole('heading', { level: 1, name: '달빛중공업' })
+  vi.stubGlobal('scrollY', 0)
+  // 표가 아직 없으면 화면이 짧아 브라우저가 그 위치로 내려가지 못한다
+  const restored: [number, boolean][] = []
+  scrollTo.mockImplementation((_: number, y: number) => restored.push([y, document.querySelector('main table') !== null]))
+  fireEvent.click(screen.getByRole('button', { name: '뒤로' }))
+  await screen.findByRole('heading', { level: 1, name: '조건 검색' })
+
+  await expectView(['시가총액▴', '2'])
+  expect(picked()).toEqual(['RS'])
+  expect(field('RS', 'RS').value).toBe('87')
+  expect(restored).toEqual([[700, true]])
+})
+
+test('정렬, 시장, 날짜, 조건을 바꾸면 1쪽부터 보이고, 검색하지 않은 조건은 쓰지 않는다', async () => {
+  await open()
+  await addRs()
+  search()
+  await expectView(['RS▾', '1'])
+  await fill('RS', 'RS', '70')
+
+  const steps: [() => unknown, Body][] = [
+    [() => sortBy('산업군'), { sort: 'sector', dir: 'asc' }],
+    [() => click('코스닥'), { market: 'KOSDAQ' }],
+    [() => click('이전 거래일'), { date: '2026-12-23' }],
+    [search, { minRs: 70 }],
+  ]
+  let expected: Body = { minRs: 87 }
+  for (const [change, added] of steps) {
+    await goToPage('2')
+    await waitFor(() => expect(searches.at(-1)?.page).toBe(2))
+    const before = searches.length
+
+    await change()
+    expected = { ...expected, ...added }
+    await waitFor(() => expect(searches.at(-1)).toMatchObject(expected))
+    // 새 조건의 2쪽을 잠깐이라도 요청하면 안 된다
+    expect(searches.slice(before).map(({ page = 1 }) => page)).toEqual([1])
+    await waitFor(() => expect(view().at(-1)).toBe('1'))
+  }
+})
+
+// 주소의 JSON 모양은 구현이 정하므로, 화면에서 검색해 만든 주소를 쓴다
+const searchedParams = async (choose: () => Promise<unknown>) => {
+  await open()
+  await choose()
+  search()
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBeTruthy())
+  close()
+  const params = new URLSearchParams(window.location.search)
+  searches = []
+  return params
+}
+
+test.each<[string, () => Promise<unknown>, (q: string) => string]>([
+  ['JSON이 아닌 값', () => addRs(), (q) => q.slice(0, -1)],
+  ['null', () => addRs(), () => 'null'],
+  ['없는 조건', () => addRs(), () => '{"constructor":{}}'],
+  [
+    '범위를 벗어난 값 하나',
+    async () => {
+      add('이동평균선 위')
+      await addRs()
+    },
+    (q) => q.replace('87', '870'),
+  ],
+  [
+    '월봉의 최댓값을 넘는 기간',
+    async () => {
+      add('양봉, 음봉')
+      await unit('양봉, 음봉', '월봉')
+      await fill('양봉, 음봉', '기간', '11')
+    },
+    (q) => q.replace('11', '13'),
+  ],
+  ['짧은 쪽과 긴 쪽이 같은 골든크로스', async () => add('골든크로스'), (q) => q.replace('60', '20')],
+  [
+    '목록에 없는 산업군',
+    async () => {
+      add('산업군')
+      await fill('산업군', '산업군', '수처리')
+    },
+    (q) => q.replace('27', '999'),
+  ],
+])('주소의 조건에 %s이(가) 있으면 통째로 무시하고 검색하지 않는다', async (_, choose, spoil) => {
+  const params = await searchedParams(choose)
+  // 고치지 않은 주소는 열자마자 검색해야, 아래에서 검색하지 않은 것이 틀린 값 때문이다
+  await open(`/screener?${params}`)
+  await waitFor(() => expect(searches).toHaveLength(1))
+  close()
+  searches = []
+
+  const q = params.get('q')!
+  expect(spoil(q)).not.toBe(q)
+  params.set('q', spoil(q))
+  await open(`/screener?${params}`)
+  await screen.findByText(/조건을 고르고 검색을 눌러 주세요/)
+  await settle()
+  expect(searches).toEqual([])
+  screen.getByRole('heading', { name: '고른 조건 없음' })
+})
+
+test('산업군 목록을 받지 못해도 주소의 산업군으로 검색한다', async () => {
+  const params = await searchedParams(async () => {
+    add('산업군')
+    await fill('산업군', '산업군', '수처리')
+  })
+  sectorsFail = true
+  await open(`/screener?${params}`)
+
+  await waitFor(() => expect(searches[0]).toMatchObject({ sectorId: 27 }))
+})
+
+test.each([
+  ['맞는 값', { sort: 'marketCap', dir: 'asc', page: '2' }, ['시가총액▴', '2']],
+  ['틀린 정렬', { sort: 'constructor', dir: 'asc', page: '2' }, ['RS▾', '2']],
+  ['틀린 쪽', { sort: 'marketCap', dir: 'asc', page: '1.5' }, ['시가총액▴', '1']],
+  ['마지막을 넘는 쪽', { sort: 'marketCap', dir: 'asc', page: '99' }, ['시가총액▴', '1']],
+])('주소의 정렬과 쪽이 %s(%o)이면 틀린 값만 기본값으로 보고 조건은 그대로 쓴다', async (_, values, expected) => {
+  const params = await searchedParams(() => addRs())
+  for (const [name, value] of Object.entries(values)) params.set(name, value)
+  await open(`/screener?${params}`)
+
+  await expectView(expected)
+  expect(searches.every(({ minRs }) => minRs === 87)).toBe(true)
+  expect(searches.filter(({ sort, page }) => sort === 'constructor' || page === 1.5)).toEqual([])
+})
+
+test('늦게 온 이전 결과가 최신 결과를 덮지 않는다', async () => {
+  const release: Record<string, () => void> = {}
+  answer = (body) =>
+    new Promise((resolve) => {
+      const market = String(body.market ?? 'ALL')
+      release[market] = () => resolve(found(body, market === 'ALL' ? 111 : 222))
+    })
+  await open()
+  await addRs()
+  search()
+  await waitFor(() => expect(release.ALL).toBeTruthy())
+  click('코스닥')
+  await waitFor(() => expect(release.KOSDAQ).toBeTruthy())
+
+  release.KOSDAQ()
+  await screen.findByText('222종목')
+  release.ALL()
+  await settle()
+  screen.getByText('222종목')
+  expect(screen.queryByText('111종목')).toBeNull()
+})
+
+test('답을 기다리는 동안 같은 검색을 다시 보내지 않는다', async () => {
+  let release = () => {}
+  answer = (body) => new Promise((resolve) => (release = () => resolve(found(body))))
+  await open()
+  await addRs()
+  const button = screen.getByRole('button', { name: '조건 1개로 검색' })
+  fireEvent.click(button)
+  await waitFor(() => expect(searches).toHaveLength(1))
+  fireEvent.click(button)
+  await settle()
+  expect(searches).toHaveLength(1)
+
+  release()
+  await screen.findByRole('link', { name: '달빛중공업' })
+
+  // 결과가 있을 때 같은 조건으로 다시 찾는 동안에도 같다. 다시 찾을지, 있는 결과를 그대로 둘지는 정하지 않는다
+  search()
+  await settle()
+  search()
+  await settle()
+  expect(searches.length).toBeLessThanOrEqual(2)
+})
+
+test('JSON이 아닌 429가 오면 자동으로 다시 보내지 않고 잠시 뒤 다시 시도하라고 안내하며, 검색을 누르면 다시 찾는다', async () => {
+  answer = () => new Response('<html>429 Too Many Requests</html>', { status: 429 })
+  await open()
+  await addRs()
+  search()
+  await screen.findByText(/잠시 (뒤|후).*다시/)
+  await settle()
+  expect(searches).toHaveLength(1)
+
+  answer = undefined
+  search()
+  await screen.findByRole('link', { name: '달빛중공업' })
+})
