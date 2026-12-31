@@ -1,5 +1,6 @@
 .stock-detail .none{margin-top:32px}
-.stock-detail .title{display:flex;align-items:center;gap:10px;margin:24px 0 2px;flex-wrap:wrap}
+.stock-detail .title{display:flex;align-items:center;gap:10px;margin:24px 0 2px;min-height:32px;flex-wrap:wrap}
+.stock-detail .title:empty{display:none}
 .stock-detail h1{font-size:var(--fs-l);font-weight:600;line-height:inherit;margin:0}
 .stock-detail .price{display:flex;align-items:baseline;gap:10px;margin-bottom:14px}
 .stock-detail .price b{font-size:var(--fs-xl);font-weight:600;line-height:1.3}

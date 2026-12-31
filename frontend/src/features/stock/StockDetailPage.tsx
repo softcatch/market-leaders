@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 import { ApiError } from '../../shared/api/client.ts'
 import { type candlesQuery, stockQuery } from '../../shared/api/queries.ts'
 import type { StockDetail } from '../../shared/api/types.ts'
+import { BackButton } from '../../shared/BackButton.tsx'
 import { ChartToolbar } from '../../shared/chart/ChartToolbar.tsx'
 import { useDateLink } from '../../shared/date/useAsOf.ts'
 import { count, won } from '../../shared/format.ts'
@@ -25,11 +26,27 @@ const INTERVALS: [Interval, string][] = [
 
 const isUnavailable = (error: Error | null) => error instanceof ApiError && error.code === 'STOCK-001'
 
+// 요약값이 없어 제목을 그리지 못할 때 상자 위에 뒤로 버튼만 둔다
+const WithBack = ({ children }: { children: ReactNode }) => (
+  <>
+    <div className="title">
+      <BackButton />
+    </div>
+    {children}
+  </>
+)
+
+const Unavailable = () => (
+  <WithBack>
+    <StockUnavailable />
+  </WithBack>
+)
+
 export function StockDetailPage() {
   const { code = '' } = useParams()
   return (
     <div className="stock-detail">
-      {/^[0-9A-Za-z]{6}$/.test(code) ? <Detail key={code} code={code} /> : <StockUnavailable />}
+      {/^[0-9A-Za-z]{6}$/.test(code) ? <Detail key={code} code={code} /> : <Unavailable />}
     </div>
   )
 }
@@ -37,9 +54,9 @@ export function StockDetailPage() {
 // 차트의 요청 구간을 기준일로 정하므로 요약값을 먼저 받는다
 function Detail({ code }: { code: string }) {
   const { data, error, refetch } = useQuery(stockQuery(code))
-  if (isUnavailable(error)) return <StockUnavailable />
+  if (isUnavailable(error)) return <Unavailable />
   if (data) return <Stock stock={data.data} asOf={data.asOf} />
-  return error ? <LoadError onRetry={refetch} /> : <Loading />
+  return <WithBack>{error ? <LoadError onRetry={refetch} /> : <Loading />}</WithBack>
 }
 
 // 기준일이 다르면 수정주가의 기준도 다르므로, 화면의 기준일과 다른 봉은 받지 않은 것으로 한다.
@@ -60,27 +77,32 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
   const [interval, setInterval] = useState<Interval>('day')
   const client = useQueryClient()
   const { data, error, refetch } = useQuery(candlesAt(s.code, asOf, firstCandles(s.code, interval, asOf)))
-  if (isUnavailable(error)) return <StockUnavailable />
+  if (isUnavailable(error)) return <Unavailable />
 
   const [, month, day] = asOf.split('-').map(Number)
   const sign = s.priceChange > 0 ? '+' : s.priceChange < 0 ? '−' : ''
   return (
     <>
       <div className="title">
-        <StockMark name={s.name} />
-        <h1>{s.name}</h1>
+        <div className="who">
+          <BackButton />
+          <StockMark name={s.name} />
+          <h1>{s.name}</h1>
+        </div>
         <span className="dim">{s.code}</span>
         <MarketBadge market={s.market} />
         <NewListing rs={s.rs} />
         {s.rs === null && <span className="dim">RS는 상장하고 1년 뒤부터 나옵니다</span>}
-        {s.sector ? (
-          <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
-            {s.sector.name}
-          </Link>
-        ) : (
-          <span className="dim">미정</span>
-        )}
-        <StarButton code={s.code} name={s.name} />
+        <div className="who">
+          {s.sector ? (
+            <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
+              {s.sector.name}
+            </Link>
+          ) : (
+            <span className="dim">미정</span>
+          )}
+          <StarButton code={s.code} name={s.name} />
+        </div>
       </div>
       <div className="price">
         <b>{count(s.closePrice)}원</b>
