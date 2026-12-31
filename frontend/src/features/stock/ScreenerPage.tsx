@@ -228,6 +228,9 @@ export function ScreenerPage() {
             ))}
           </ol>
         )}
+        {has(picked, 'sector') && groups.isError && (
+          <LoadError onRetry={groups.refetch} message="산업군 목록을 불러오지 못했습니다." />
+        )}
         <div className="go">
           <button>{picked.length > 0 ? `조건 ${picked.length}개로 검색` : '검색'}</button>
           <span role="status">
