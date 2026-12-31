@@ -16,13 +16,14 @@ const renderAt = (path: string) =>
 
 const findMenu = () => screen.findByRole('navigation', { name: '주요 메뉴' })
 
-test('주요 메뉴에 링크 4개가 순서대로 있다', async () => {
+test('주요 메뉴에 링크 5개가 순서대로 있다', async () => {
   renderAt('/')
 
   const links = within(await findMenu()).getAllByRole('link')
   expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
     ['주도주', '/'],
     ['종목', '/stocks'],
+    ['조건 검색', '/screener'],
     ['산업군', '/sectors'],
     ['관심', '/watchlist'],
   ])
