@@ -1,6 +1,8 @@
 package io.github.softcatch.marketleaders.price.application;
 
 import io.github.softcatch.marketleaders.price.domain.PriceAdjustmentStore;
+import io.github.softcatch.marketleaders.price.domain.StockDay;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -17,7 +19,10 @@ public class RefreshPriceAdjustments {
         this.adjustments = adjustments;
     }
 
-    public void refresh() {
-        log.info("기준가 변경 갱신: {}행 바뀜", adjustments.refresh());
+    /** @return 추가, 수정, 삭제한 기준가 변경의 종목과 날짜 */
+    public List<StockDay> refresh() {
+        List<StockDay> changed = adjustments.refresh();
+        log.info("기준가 변경 갱신: {}행 바뀜", changed.size());
+        return changed;
     }
 }

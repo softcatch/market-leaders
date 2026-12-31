@@ -54,7 +54,8 @@
             GROUP BY quote.stock_code, quote.period_start)
     </sql>
 
-    <!-- 만든 봉과 다른 행만 쓰고, barScope 안에서 만든 결과에 없는 봉을 지운다. -->
+    <!-- 만든 봉과 다른 행만 쓰고, barScope 안에서 만든 결과에 없는 봉을 지운다.
+         부르는 select에는 flushCache가 있어야 한다. 없으면 같은 트랜잭션에서 다시 조회할 때 MyBatis가 고치기 전 결과를 돌려준다. -->
     <sql id="rebuild">
         <include refid="made"/>,
         gone AS (
@@ -92,7 +93,7 @@
         ORDER BY stock_code, period_start
     </insert>
 
-    <select id="rebuildPeriod" resultType="int" affectData="true">
+    <select id="rebuildPeriod" resultType="int" affectData="true" flushCache="true">
         <include refid="rebuild">
             <property name="quotes" value="daily_price"/>
             <property name="quoteScope" value="trade_date >= date_trunc(#{interval}, #{date}::timestamp)::date
@@ -101,7 +102,7 @@
         </include>
     </select>
 
-    <select id="rebuildDays" resultType="int" affectData="true">
+    <select id="rebuildDays" resultType="int" affectData="true" flushCache="true">
         <include refid="rebuild">
             <property name="quotes" value="(
                 SELECT DISTINCT stock_code, date_trunc(#{interval}, day::timestamp)::date AS target_start
@@ -117,7 +118,7 @@
         </include>
     </select>
 
-    <select id="rebuildStocks" resultType="int" affectData="true">
+    <select id="rebuildStocks" resultType="int" affectData="true" flushCache="true">
         <include refid="rebuild">
             <property name="quotes" value="daily_price"/>
             <property name="quoteScope" value="stock_code = ANY (#{codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})"/>
@@ -130,15 +131,15 @@
     </select>
 
     <!-- 열 순서는 Difference의 생성자와 같아야 한다. -->
-    <select id="countDifference" resultType="io.github.softcatch.marketleaders.price.infra.PriceBarMapper$Difference">
+    <select id="findDifferences" resultType="io.github.softcatch.marketleaders.price.domain.PriceBarStore$Difference">
         WITH <include refid="merger"/>
-        SELECT count(*) FILTER (WHERE saved.stock_code IS NULL) AS missing,
-            count(*) FILTER (WHERE expected.stock_code IS NULL) AS extra
+        SELECT stock_code, period_start, saved.stock_code IS NULL AS missing
         FROM (SELECT DISTINCT stock_code, date_trunc(#{interval}, trade_date::timestamp)::date AS period_start
               FROM daily_price LEFT JOIN merger USING (stock_code)
               WHERE trade_date &lt; date_trunc(#{interval}, #{asOf}::timestamp)::date
                 AND trade_date >= coalesce(merged_on, '-infinity')) expected
         FULL JOIN (SELECT stock_code, period_start FROM price_bar WHERE bar_interval = #{interval}) saved
             USING (stock_code, period_start)
+        WHERE saved.stock_code IS NULL OR expected.stock_code IS NULL
     </select>
 </mapper>

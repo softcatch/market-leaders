@@ -6,6 +6,10 @@
         SELECT max(trade_date) FROM batch_run WHERE status = 'COMPLETED'
     </select>
 
+    <select id="findLatest" resultType="java.time.LocalDate">
+        SELECT max(trade_date) FROM batch_run
+    </select>
+
     <select id="findHeld" resultType="java.time.LocalDate">
         SELECT min(trade_date) FROM batch_run
         WHERE status = 'HELD'
