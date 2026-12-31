@@ -1,0 +1,95 @@
+# 운영용. 값은 같은 폴더의 .env에서 읽는다(.env.example 참고). 셸에 같은 이름의 변수가 있으면 셸 값이 이긴다.
+# 로컬 개발용(market-leaders)과 이름이 같으면 로컬 DB 컨테이너와 볼륨을 바꾼다. 바꾸지 않는다.
+name: market-leaders-prod
+
+x-logging: &logging
+  # 기본값은 크기 제한이 없어 로그가 디스크를 채운다.
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+x-app: &app
+  image: ${APP_BLUE_IMAGE:?APP_BLUE_IMAGE가 비었다}
+  restart: unless-stopped
+  environment: &app-environment
+    SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/market_leaders
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD가 비었다}
+    DATA_GO_KR_KEY: ${DATA_GO_KR_KEY:?DATA_GO_KR_KEY가 비었다}
+    # 비워 둘 수 있지만 이름은 있어야 한다. 빠뜨린 채 알림 없이 도는 것을 막는다.
+    SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL?SLACK_WEBHOOK_URL이 없다}
+    MARKETLEADERS_BATCH_ENABLED: ${BATCH_ENABLED:?BATCH_ENABLED가 비었다}
+    JAVA_TOOL_OPTIONS: -Xmx${APP_HEAP:?APP_HEAP이 비었다}
+  mem_limit: ${APP_MEMORY:?APP_MEMORY가 비었다}
+  # 앱은 처리 중인 요청을 30초까지 기다렸다가 끝난다. 기본값 10초면 그 전에 강제 종료된다.
+  stop_grace_period: 40s
+  depends_on:
+    postgres:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health"]
+    interval: 5s
+    timeout: 5s
+    retries: 24
+  logging: *logging
+
+services:
+  nginx:
+    image: nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    restart: unless-stopped
+    environment:
+      ORIGIN_SECRET_HEADER: ${ORIGIN_SECRET_HEADER:?ORIGIN_SECRET_HEADER가 비었다}
+      ORIGIN_SECRET: ${ORIGIN_SECRET:?ORIGIN_SECRET이 비었다}
+      ACTIVE_APP: ${ACTIVE_APP:?ACTIVE_APP이 비었다}
+    ports:
+      - "${HTTP_BIND:?HTTP_BIND가 비었다}:80"
+    volumes:
+      # 이미지가 시작할 때 환경 변수를 채워 /etc/nginx/conf.d에 쓴다.
+      - ./nginx:/etc/nginx/templates:ro
+    mem_limit: ${NGINX_MEMORY:?NGINX_MEMORY가 비었다}
+    logging: *logging
+
+  # 배포할 때만 둘 다 띄운다. 평소에는 ACTIVE_APP 하나만 켠다.
+  app-blue:
+    <<: *app
+
+  app-green:
+    <<: *app
+    image: ${APP_GREEN_IMAGE:?APP_GREEN_IMAGE가 비었다}
+
+  # 운영 명령. up으로는 뜨지 않고, 매일 배치는 BATCH_ENABLED와 상관없이 꺼져 있다.
+  #   docker compose run --rm job --spring.profiles.active=collect --from=2026-01-06 --to=2026-01-06
+  #   docker compose run --rm job --spring.profiles.active=backfill --from=2026-01-06 --to=2026-01-06
+  #   docker compose run --rm job --spring.profiles.active=sector [--calculate]
+  job:
+    <<: *app
+    image: ${JOB_IMAGE:?JOB_IMAGE가 비었다}
+    profiles: [job]
+    restart: "no"
+    environment:
+      <<: *app-environment
+      MARKETLEADERS_BATCH_ENABLED: "false"
+    healthcheck:
+      disable: true
+
+  postgres:
+    image: postgres:18.7@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: market_leaders
+      POSTGRES_USER: market_leaders
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD가 비었다}
+    volumes:
+      # 18부터는 /var/lib/postgresql/data가 아니라 이 경로에 마운트한다.
+      - postgres-data:/var/lib/postgresql
+    mem_limit: ${DB_MEMORY:?DB_MEMORY가 비었다}
+    healthcheck:
+      # 초기화 중에 뜨는 임시 서버는 소켓으로만 받으므로 TCP로 확인한다.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "market_leaders", "-d", "market_leaders"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+volumes:
+  postgres-data:
