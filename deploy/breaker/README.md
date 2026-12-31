@@ -4,7 +4,7 @@
 
 - **아직 AWS에서 실행해 보지 않은 절차입니다.** 시험한 뒤 결과를 이슈에 적습니다.
 - 개발자가 시드니(`ap-southeast-2`) CloudShell에서 직접 실행합니다.
-- 계정 번호, 배포 ID, 메일 주소, 실제 기준은 저장소, 이슈, PR에 적지 않습니다.
+- 계정 번호, 배포 ID, 메일 주소, 실제 기준은 저장소, 이슈, PR에 적지 않습니다. 오류 로그에는 계정 번호가 나올 수 있으니 이슈에 그대로 붙이지 않습니다.
 
 ## 0. 준비
 
@@ -37,6 +37,8 @@ set_limits() {
 ## 1. 만들기
 
 **메일 주제.** 받은 메일에서 구독 확인을 눌러야 알림이 옵니다. 마지막 명령에 `PendingConfirmation`이 나오면 아직 누르지 않은 것입니다.
+
+**알림 메일을 전달하지 않습니다.** 메일에 구독 해지 링크가 있어 받은 사람이 해지할 수 있습니다. 구독이 해지되면 차단 메일과 알람이 모두 오지 않습니다.
 
 ```bash
 aws sns create-topic --name "$NAME"
@@ -125,9 +127,13 @@ aws cloudwatch put-metric-alarm --alarm-name "$NAME-error" \
 
 **꺼지고 메일이 1건 오는지**
 
-1. 로그에서 지금 1시간 건수를 보고, 그보다 20 큰 값을 1시간 기준으로 넣습니다. 24시간 기준은 그대로 둡니다.
+**최근 1시간 동안 화면을 열지 않았고 로그의 1시간 건수가 20건보다 적을 때 시작합니다.** 아니면 차단기가 정상이어도 꺼지지 않거나 요청을 보내기 전에 꺼질 수 있습니다.
+
+1. 지금 설정을 변수에 담고, 로그의 1시간 건수보다 20 큰 값을 1시간 기준으로 넣습니다. 24시간 기준은 그대로 둡니다.
 
    ```bash
+   settings() { aws cloudfront get-distribution-config --id "$DISTRIBUTION_ID" | jq -S '.DistributionConfig | del(.Enabled)'; }
+   BEFORE=$(settings)
    set_limits 1시간기준 "$DAILY_LIMIT"
    ```
 
@@ -144,7 +150,16 @@ aws cloudwatch put-metric-alarm --alarm-name "$NAME-error" \
    aws logs tail "/aws/lambda/$NAME" --since 5m --follow
    ```
 
-4. 2번의 시각부터 로그의 시각, 메일이 온 시각까지 걸린 시간을 이슈에 적습니다. 5분 더 기다려 차단 메일이 1건뿐인지 봅니다.
+4. 다시 켜기 전에, 끄면서 `Enabled` 말고 달라진 설정이 없는지 봅니다. `같음`이 나와야 합니다. `BEFORE`와 `AFTER`에는 오리진 비밀 헤더가 들어 있을 수 있으니 출력하거나 파일로 남기지 않습니다.
+
+   ```bash
+   AFTER=$(settings)
+   if [ -z "$BEFORE" ] || [ -z "$AFTER" ]; then echo "확인 못 함"
+   elif [ "$BEFORE" = "$AFTER" ]; then echo "같음"
+   else echo "다름"; fi
+   ```
+
+5. 2번의 시각부터 로그의 시각, 메일이 온 시각까지 걸린 시간을 이슈에 적습니다. 5분 더 기다려 차단 메일이 1건뿐인지 봅니다.
 
 **다시 켜면 새로 세는지**
 
@@ -174,7 +189,17 @@ aws lambda delete-function-concurrency --function-name "$NAME"
 aws cloudwatch describe-alarms --alarm-name-prefix "$NAME" --query "MetricAlarms[].[AlarmName,StateValue]"
 ```
 
+**화면 한 번의 요청 수**
+
+앞의 시험과 섞이지 않게 맨 끝에, 화면 파일이 올라간 뒤에 잽니다.
+
+1. 로그의 24시간 건수가 10분 동안 그대로인지 보고 적어 둡니다.
+2. 시크릿 창으로 화면을 한 번 열고, 다 뜨면 닫습니다.
+3. 건수가 늘었다가 10분 동안 그대로면, 늘어난 만큼을 이슈에 적습니다.
+
 ## 3. 다시 켜기
+
+원인은 Nginx 로그에서 찾습니다. 거기 없으면 비밀번호에 막힌 요청이나 화면 파일 요청처럼 CloudFront에서 끝난 것이니 CloudFront 지표(4xx 비율 등)를 봅니다.
 
 원인을 막은 뒤에 켭니다. 0번을 먼저 실행합니다.
 
@@ -220,6 +245,7 @@ aws logs delete-log-group --log-group-name "/aws/lambda/$NAME"
 - `cloudwatch:GetMetricStatistics`는 AWS가 자원별 제한을 지원하지 않아 `*`입니다. 숫자를 읽기만 합니다.
 - `cloudfront:UpdateDistribution`은 "끄기만"으로 좁힐 수 없습니다. 이 배포의 다른 설정도 바꿀 수 있는 권한입니다.
 - `cloudfront:GetVpcOrigin`은 AWS 권한 문서가 `UpdateDistribution`에 함께 적어 둔 읽기 권한입니다. 없으면 끄는 순간에 거부될 수 있습니다.
+- CloudFront에 로그 같은 기능을 새로 붙이면 끄는 데 필요한 권한이 늘 수 있습니다. 붙인 뒤 [시험](#2-시험)을 다시 합니다.
 
 ## 한계
 
