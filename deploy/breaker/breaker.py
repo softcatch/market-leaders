@@ -75,7 +75,8 @@ def handler(event, context):
             f"최근 1시간: {hourly}건\n"
             f"최근 24시간: {daily}건\n"
             f"세기 시작한 시각: {start:%Y-%m-%d %H:%M} UTC\n\n"
-            "자동으로 다시 켜지지 않습니다. Nginx 로그에서 원인을 찾아 막은 뒤 "
+            "자동으로 다시 켜지지 않습니다. Nginx 로그에서 원인을 찾습니다. 거기 없으면 "
+            "CloudFront에서 끝난 요청이니 CloudFront 지표(4xx 비율 등)를 봅니다. 원인을 막은 뒤 "
             "deploy/breaker/README.md의 '다시 켜기'대로 직접 켜세요."
         ),
     )
