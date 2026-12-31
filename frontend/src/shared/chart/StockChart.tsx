@@ -11,6 +11,7 @@ import {
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import type { Candle } from '../api/types.ts'
 import { count, rate } from '../format.ts'
+import { ma } from './indicators/ma.ts'
 import { psychology } from './indicators/psychology.ts'
 import { indicators } from './indicators/registry.ts'
 import { type ChartSettings, DEFAULTS } from './settings.ts'
@@ -34,10 +35,6 @@ const NEAR_BARS = 30
 // 영역의 최소 높이(px)
 const MIN_HEIGHTS = [180, 56, 56]
 const DOUBLE_TAP_MS = 500
-
-const shown = indicators
-  .filter(({ defaultOn }) => defaultOn)
-  .map((indicator) => ({ ...indicator, lines: indicator.defaultLines.filter(({ visible }) => visible) }))
 
 const priceFormat = { type: 'custom', formatter: count, minMove: 1 } as const
 const volumeFormat = {
@@ -66,7 +63,6 @@ type Drawn = {
   chart: IChartApi
   candle: ISeriesApi<'Candlestick'>
   volume: ISeriesApi<'Histogram'>
-  lines: ISeriesApi<'Line'>[][] // shown과 같은 순서
   priceLine?: IPriceLine
   psychology: ISeriesApi<'Baseline' | 'Line'>[] // 껐으면 비어 있다
 }
@@ -90,7 +86,19 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
   const [hovered, setHovered] = useState<string>()
 
   const bars = useMemo(() => (from ? candles.filter(({ date }) => date >= from) : candles), [candles, from])
-  const results = useMemo(() => shown.map((item) => item.calculate(candles, item.lines)), [candles])
+  const shown = useMemo(
+    () =>
+      indicators
+        .filter(({ defaultOn }) => defaultOn)
+        .map((indicator) => {
+          const lines =
+            indicator.id === ma.id
+              ? settings.ma.map((line) => ({ ...line, id: `ma${line.period}`, visible: true }))
+              : indicator.defaultLines.filter(({ visible }) => visible)
+          return { ...indicator, lines, results: indicator.calculate(candles, lines) }
+        }),
+    [candles, settings.ma],
+  )
   const { psy, pn, ph, pl, size } = settings
   const psychologyPoints = useMemo(
     () => psychology.calculate(candles, [{ ...psychology.defaultLines[0], period: pn }])[0].points,
@@ -214,19 +222,7 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
     })
     const volume = chart.addSeries(HistogramSeries, { priceFormat: volumeFormat, priceLineVisible: false }, PANE.volume)
     volume.priceScale().applyOptions({ scaleMargins: { top: 0.2, bottom: 0 } })
-    const lines = shown.map((item) =>
-      item.lines.map(({ color }) =>
-        chart.addSeries(
-          LineSeries,
-          {
-            ...quiet, color,
-            priceFormat: item.placement === 'volume' ? volumeFormat : priceFormat,
-          },
-          PANE[item.placement],
-        ),
-      ),
-    )
-    drawn.current = { chart, candle, volume, lines, psychology: [] }
+    drawn.current = { chart, candle, volume, psychology: [] }
 
     chart.subscribeCrosshairMove(({ time }) => setHovered(time as string | undefined))
     chart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
@@ -272,13 +268,6 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
         time: date, value: volume, color: closePrice >= (openPrice ?? closePrice) ? UP : DOWN,
       })),
     )
-    results.forEach((result, i) =>
-      result.forEach(({ points }, j) =>
-        now.lines[i][j].setData(
-          points.filter(({ date }) => date >= bars[0]?.date).map(({ date, value }) => ({ time: date, value })),
-        ),
-      ),
-    )
     if (now.priceLine) now.candle.removePriceLine(now.priceLine)
     now.priceLine =
       bars.length > 0
@@ -291,7 +280,32 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
     const added = bars.findIndex(({ date }) => date === first)
     if (range && added > 0) scale.setVisibleLogicalRange({ from: range.from + added, to: range.to + added })
     layout()
-  }, [bars, results])
+  }, [bars])
+
+  // 이동평균선과 거래량 이동평균선. 선을 더하거나 빼면 왼쪽 위 값의 높이도 달라진다
+  useEffect(() => {
+    const { chart } = drawn.current!
+    const series = shown.flatMap(({ placement, lines, results }) =>
+      lines.map(({ color }, i) => {
+        const line = chart.addSeries(
+          LineSeries,
+          { ...quiet, color, priceFormat: placement === 'volume' ? volumeFormat : priceFormat },
+          PANE[placement],
+        )
+        line.setData(
+          results[i].points
+            .filter(({ date }) => date >= bars[0]?.date)
+            .map(({ date, value }) => ({ time: date, value })),
+        )
+        return line
+      }),
+    )
+    layout()
+    return () => {
+      // 화면을 떠날 때는 차트가 먼저 지워진다
+      if (drawn.current) for (const line of series) chart.removeSeries(line)
+    }
+  }, [bars, shown])
 
   useEffect(() => {
     if (!psy) return
@@ -348,10 +362,10 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
     return <span style={{ margin: 0, color: text[0] === '+' ? UP : text[0] === '−' ? DOWN : FLAT }}> ({text})</span>
   }
   const lineValues = (placement: keyof typeof PANE) =>
-    shown.flatMap((item, i) =>
+    shown.flatMap((item) =>
       item.placement !== placement
         ? []
-        : [{ ...item, lines: item.lines.map((line, j) => ({ ...line, value: results[i][j].points.find(({ date }) => date === bar?.date)?.value })) }],
+        : [{ ...item, lines: item.lines.map((line, j) => ({ ...line, value: item.results[j].points.find(({ date }) => date === bar?.date)?.value })) }],
     )
 
   return (
@@ -384,7 +398,7 @@ export function StockChart({ candles, from, view, onReachStart, settings, onResi
         <br />
         {lineValues('price').map(({ id, name, lines }) => (
           <span key={id} style={{ margin: 0 }}>
-            <span className="it">{name}</span>
+            {lines.length > 0 && <span className="it">{name}</span>}
             {lines.map(({ id, period, color, value }) => (
               <span className="it" key={id}>
                 <i style={{ color }}>{period}</i>

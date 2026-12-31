@@ -2,7 +2,8 @@ import { candlesQuery } from '../../shared/api/queries.ts'
 
 export type Interval = 'day' | 'week' | 'month' | 'year'
 
-export const WARMUP = 120
+// 이동평균선의 가장 긴 기간과 같다
+export const WARMUP = 300
 
 // 그달에 같은 날이 없으면 그달의 마지막 날이다
 export function monthsBefore(date: string, months: number) {

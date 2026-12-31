@@ -24,6 +24,9 @@ const INTERVALS: [Interval, string][] = [
   ['year', '년'],
 ]
 
+// 이동평균선의 기간 단위
+const UNITS = { day: '일', week: '주', month: '개월', year: '년' }
+
 const isUnavailable = (error: Error | null) => error instanceof ApiError && error.code === 'STOCK-001'
 
 // 요약값이 없어 제목을 그리지 못할 때 상자 위에 뒤로 버튼만 둔다
@@ -126,7 +129,7 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
         <Fact name="거래대금">{won(s.tradingValue)}원</Fact>
         <Fact name="시가총액">{won(s.marketCap)}원</Fact>
       </dl>
-      <ChartToolbar>
+      <ChartToolbar unit={UNITS[interval]}>
         <div className="units" role="group" aria-label="봉 단위">
           {INTERVALS.map(([key, label]) => (
             <button key={key} type="button" aria-pressed={key === interval} onClick={() => setInterval(key)}>
