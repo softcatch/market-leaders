@@ -1,5 +1,6 @@
 package io.github.softcatch.marketleaders.stock.api;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.github.softcatch.marketleaders.common.ApiException;
 import io.github.softcatch.marketleaders.common.ApiResponse;
 import io.github.softcatch.marketleaders.common.ErrorCode;
@@ -43,7 +44,8 @@ class ScreenerController {
                 streak(request.risingStreak),
                 psychology(request.psychology),
                 request.aboveMa50 == null ? null : interval(request.aboveMa50.interval),
-                range(request.maxGap, 0, 100));
+                range(request.maxGap, 0, 100),
+                goldenCross(request.goldenCross));
         StockListCondition condition = new StockListCondition(
                 RequestValues.market(request.market),
                 range(request.sectorId, 1, Integer.MAX_VALUE),
@@ -74,7 +76,7 @@ class ScreenerController {
         BarInterval interval = interval(request.interval);
         int within = within(request.within, interval);
         int average = required(request.average);
-        require(AVERAGES.contains(average) && !(interval == BarInterval.MONTH && average == 120));
+        requireAverage(average, interval);
         BigDecimal minRatio = decimal(request.minRatio);
         require(minRatio.signum() > 0);
         return new ScreenCondition.Volume(interval, within, average, minRatio,
@@ -107,6 +109,26 @@ class ScreenerController {
         return new ScreenCondition.Psychology(interval(request.interval), min, max);
     }
 
+    private static ScreenCondition.GoldenCross goldenCross(GoldenCross request) {
+        if (request == null) {
+            return null;
+        }
+        BarInterval interval = interval(request.interval);
+        int shortAverage = required(request.shortAverage);
+        int longAverage = required(request.longAverage);
+        requireAverage(shortAverage, interval);
+        requireAverage(longAverage, interval);
+        require(shortAverage < longAverage);
+        Integer min = range(request.min, 1, maxWithin(interval));
+        Integer max = range(request.max, 1, maxWithin(interval));
+        require(min == null || max == null || min <= max);
+        return new ScreenCondition.GoldenCross(interval, shortAverage, longAverage, min, max);
+    }
+
+    private static void requireAverage(int average, BarInterval interval) {
+        require(AVERAGES.contains(average) && !(interval == BarInterval.MONTH && average == 120));
+    }
+
     private static BarInterval interval(String value) {
         return switch (value) {
             case null -> BarInterval.DAY;
@@ -118,11 +140,15 @@ class ScreenerController {
     }
 
     private static int within(Integer value, BarInterval interval) {
-        return required(range(value, 1, switch (interval) {
+        return required(range(value, 1, maxWithin(interval)));
+    }
+
+    private static int maxWithin(BarInterval interval) {
+        return switch (interval) {
             case DAY -> 250;
             case WEEK -> 52;
             case MONTH -> 12;
-        }));
+        };
     }
 
     private static int minCount(Integer value, int within) {
@@ -158,7 +184,7 @@ class ScreenerController {
 
     record Conditions(String date, String market, Integer sectorId, Candle candle, Volume volume, Change change,
             Streak bullishStreak, Streak risingStreak, Psychology psychology, AboveMa50 aboveMa50, Integer minRs,
-            Integer maxGap, String sort, String dir, Integer page) {
+            Integer maxGap, GoldenCross goldenCross, String sort, String dir, Integer page) {
     }
 
     record Candle(String interval, Integer within, String type, Integer minCount) {
@@ -178,5 +204,10 @@ class ScreenerController {
     }
 
     record AboveMa50(String interval) {
+    }
+
+    /** short와 long은 자바 예약어라 이름을 따로 정한다. */
+    record GoldenCross(String interval, @JsonProperty("short") Integer shortAverage,
+            @JsonProperty("long") Integer longAverage, Integer min, Integer max) {
     }
 }

@@ -111,10 +111,20 @@
                       <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">,
                           count(*) OVER before AS before_count, sum(volume) OVER before AS before_volume
                       </if>
+                      <if test="screen.goldenCross != null and screen.goldenCross.interval.name() == '${interval}'">,
+                          lag(last_trade_date) OVER recent AS next_date,
+                          count(*) OVER longer = #{screen.goldenCross.longAverage}
+                              AND sum(close_price) OVER shorter * #{screen.goldenCross.longAverage}
+                                  &lt;= sum(close_price) OVER longer * #{screen.goldenCross.shortAverage} AS is_not_above
+                      </if>
                   FROM (<include refid="${source}"/>) bar
                   WINDOW recent AS (ORDER BY last_trade_date DESC)
                       <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">,
                           before AS (recent ROWS BETWEEN 1 FOLLOWING AND #{screen.volume.average} FOLLOWING)
+                      </if>
+                      <if test="screen.goldenCross != null and screen.goldenCross.interval.name() == '${interval}'">,
+                          shorter AS (recent ROWS BETWEEN CURRENT ROW AND #{screen.goldenCross.shortAverage} - 1 FOLLOWING),
+                          longer AS (recent ROWS BETWEEN CURRENT ROW AND #{screen.goldenCross.longAverage} - 1 FOLLOWING)
                       </if>) numbered
             HAVING true
             <if test="screen.candle != null and screen.candle.interval.name() == '${interval}'">
@@ -152,6 +162,20 @@
             <if test="'${interval}' != 'DAY' and screen.aboveMa50 != null and screen.aboveMa50.name() == '${interval}'">
                 AND count(*) FILTER (WHERE nth &lt;= 50) = 50
                 AND max(close_price) FILTER (WHERE nth = 1) * 50 > sum(close_price) FILTER (WHERE nth &lt;= 50)
+            </if>
+            <!-- 단기선이 위가 아닌 가장 최근 봉의 바로 다음 봉에서 발생했으므로, 그 봉의 nth에서 1을 빼면 유지 봉 수다.
+                 그 봉이 기준일이 든 봉이면(nth = 1) 지금 위가 아니고, 그런 봉이 없으면 발생일을 모른다.
+                 250거래일은 시세가 빠진 날이 있는 종목도 똑같이 세도록 종목의 일봉이 아니라 지수의 날짜로 센다. -->
+            <if test="screen.goldenCross != null and screen.goldenCross.interval.name() == '${interval}'">
+                AND max(next_date) FILTER (WHERE is_not_above)
+                    >= coalesce((SELECT trade_date FROM market_index_daily WHERE index_code = 'KOSPI' AND trade_date &lt;= #{date}
+                                 ORDER BY trade_date DESC OFFSET 249 LIMIT 1), '-infinity')
+                AND min(nth) FILTER (WHERE is_not_above) >
+                    <if test="screen.goldenCross.min == null">1</if>
+                    <if test="screen.goldenCross.min != null">#{screen.goldenCross.min}</if>
+                <if test="screen.goldenCross.max != null">
+                    AND min(nth) FILTER (WHERE is_not_above) &lt;= #{screen.goldenCross.max} + 1
+                </if>
             </if>
         ) ${interval}_match
     </sql>
