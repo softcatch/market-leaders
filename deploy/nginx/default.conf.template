@@ -28,6 +28,11 @@ server {
     server_tokens off;
     access_log /var/log/nginx/access.log api if=$write_log;
 
+    # CloudFront는 캐시를 끈 /api를 압축하지 않으므로 여기서 한다. Via 헤더가 붙어 오므로 gzip_proxied가 없으면 압축되지 않는다.
+    gzip on;
+    gzip_proxied any;
+    gzip_types application/json;
+
     # 앱이 받는 JSON 본문은 10,000바이트까지다.
     client_max_body_size 10k;
     client_header_timeout 10s;
