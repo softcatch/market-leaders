@@ -56,13 +56,15 @@ class ScreenerTest {
     @Test
     void 여러_조건을_보내면_모두_만족하는_종목만_나온다() {
         long sector = sector("가짜반도체");
-        // 12일 중 9일 올라 75%이고 이틀 넘게 양봉으로 올랐다. 4는 마지막 날이 음봉, 5는 8일, 10은 전날 하락, 13은 10일이다.
-        for (int n = 1; n <= 13; n++) {
+        // 12일 중 9일 올라 75%이고 이틀 넘게 양봉으로 올랐다. 4는 마지막 날이 음봉, 5는 8일, 10은 전날 하락, 13은 10일,
+        // 16은 음봉이 없다. 마지막 날의 등락률은 1% 안팎이다.
+        for (int n = 1; n <= 16; n++) {
             bars(code(n), switch (n) {
                 case 4 -> "=vvv^^^^^^^^g";
                 case 5 -> "=vvvv^^^^^^^^";
                 case 10 -> "=^^^^^^^^vvd^";
                 case 13 -> "=vv^^^^^^^^^^";
+                case 16 -> "====^^^^^^^^^";
                 default -> "=vvv^^^^^^^^^";
             }, "");
             jdbc.update("INSERT INTO stock_sector VALUES (?, ?)", code(n), n == 3 ? null : sector);
@@ -77,17 +79,23 @@ class ScreenerTest {
         change("daily_indicator", 9, "high_gap_pct = NULL");
         change("daily_indicator", 11, "is_above_ma50 = false");
         change("daily_indicator", 12, "is_above_ma50 = NULL");
+        // 직전 5일의 평균이 1.4가 된다.
+        jdbc.update("UPDATE daily_price SET volume = 3 WHERE stock_code = ? AND trade_date = ?", code(14),
+                DAY.minusDays(1));
+        change("daily_price", 15, "close_price = 1001, high_price = 1001, price_change = 1");
 
         Map<String, List<Integer>> failing = new LinkedHashMap<>();
         failing.put("\"market\": \"KOSPI\"", List.of(2));
         failing.put("\"sectorId\": " + sector, List.of(3));
-        failing.put("\"minBullishDays\": 2", List.of(4));
+        failing.put("\"bullishStreak\": {\"min\": 2}", List.of(4));
         failing.put("\"minRs\": 80", List.of(6, 7));
         failing.put("\"maxGap\": 5", List.of(8, 9));
-        failing.put("\"minRisingDays\": 2", List.of(10));
-        failing.put("\"aboveMa50\": true", List.of(11, 12));
-        failing.put("\"minPsychology\": 75", List.of(5));
-        failing.put("\"maxPsychology\": 75", List.of(13));
+        failing.put("\"risingStreak\": {\"min\": 2}", List.of(10));
+        failing.put("\"aboveMa50\": {}", List.of(11, 12));
+        failing.put("\"psychology\": {\"min\": 75, \"max\": 75}", List.of(5, 13));
+        failing.put("\"candle\": {\"within\": 12, \"type\": \"bearish\"}", List.of(16));
+        failing.put("\"volume\": {\"within\": 1, \"average\": 5, \"minRatio\": 1}", List.of(14));
+        failing.put("\"change\": {\"within\": 1, \"minRate\": 0.9}", List.of(15));
 
         assertThat(codes(search(String.join(", ", failing.keySet())))).containsExactly(code(1));
         failing.forEach((removed, numbers) -> {
@@ -96,9 +104,6 @@ class ScreenerTest {
             String rest = failing.keySet().stream().filter(c -> !c.equals(removed)).collect(Collectors.joining(", "));
             assertThat(codes(search(rest))).as(removed + " 없이").containsExactlyInAnyOrderElementsOf(expected);
         });
-        // false는 생략과 같다.
-        assertThat(codes(search(String.join(", ", failing.keySet()).replace("true", "false"))))
-                .containsExactlyInAnyOrder(code(1), code(11), code(12));
     }
 
     /**
@@ -107,15 +112,15 @@ class ScreenerTest {
      */
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            "minPsychology": 75                      | 159
-            "minPsychology": 76                      | 59
-            "minPsychology": 67                      | 159
-            "minPsychology": 0                       | 123569
-            "maxPsychology": 25                      | 36
-            "maxPsychology": 24                      | 6
-            "maxPsychology": 66                      | 36
-            "minPsychology": 25, "maxPsychology": 75 | 123
-            "minRs": null                            | 123456789
+            "psychology": {"min": 75}            | 159
+            "psychology": {"min": 76}            | 59
+            "psychology": {"min": 67}            | 159
+            "psychology": {"min": 0}             | 123569
+            "psychology": {"max": 25}            | 36
+            "psychology": {"max": 24}            | 6
+            "psychology": {"max": 66}            | 36
+            "psychology": {"min": 25, "max": 75} | 123
+            "minRs": null                        | 123456789
             """)
     void 투자심리도는_수정_종가가_오른_날만_세고_거래가_없던_날과_일봉이_부족한_종목은_뺀다(
             String conditions, String expected) {
@@ -141,13 +146,13 @@ class ScreenerTest {
      */
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            "minBullishDays": 2                     | 13456789B
-            "minBullishDays": 3                     | 1369
-            "minBullishDays": 20                    | 9
-            "minRisingDays": 2                      | 1245679
-            "minRisingDays": 3                      | 1269
-            "minRisingDays": 20                     | 9
-            "minBullishDays": 3, "minRisingDays": 3 | 169
+            "bullishStreak": {"min": 2}                             | 13456789B
+            "bullishStreak": {"min": 3}                             | 1369
+            "bullishStreak": {"min": 20}                            | 9
+            "risingStreak": {"min": 2}                              | 1245679
+            "risingStreak": {"min": 3}                              | 1269
+            "risingStreak": {"min": 20}                             | 9
+            "bullishStreak": {"min": 3}, "risingStreak": {"min": 3} | 169
             """)
     void 연속_양봉과_연속_상승은_기준일부터_끊기기_전까지_센다(String conditions, String expected) {
         bars("000010", "v^^^", "v");
@@ -199,17 +204,57 @@ class ScreenerTest {
         assertCounts(search("\"sectorId\": " + (sector + 1000)), 0, 0);
     }
 
+    /** 처음 다섯 개는 더 받지 않는 조건이고, 골든크로스는 아직 받지 않는다. 조건마다 틀린 곳은 하나씩이다. */
     @ParameterizedTest
-    @ValueSource(strings = {"\"unknownField\": 1", "\"market\": \"NYSE\"", "\"sectorId\": 0",
-            "\"sectorId\": \"1\"", "\"minBullishDays\": 1", "\"minBullishDays\": 21",
-            "\"minBullishDays\": 2.5", "\"minRisingDays\": 1", "\"minRisingDays\": 21", "\"minRisingDays\": \"5\"",
-            "\"minPsychology\": -1", "\"minPsychology\": 101", "\"minPsychology\": 74.5", "\"maxPsychology\": -1",
-            "\"maxPsychology\": 101", "\"minPsychology\": 76, \"maxPsychology\": 75", "\"minRs\": 0",
-            "\"minRs\": 100", "\"minRs\": \"80\"", "\"minRs\": \"\"", "\"minRs\": 80.5", "\"minRs\": 80.0",
-            "\"maxGap\": -1", "\"maxGap\": 101", "\"aboveMa50\": \"true\"", "\"aboveMa50\": 1",
-            "\"sort\": \"isin_code\"", "\"dir\": \"up\"", "\"page\": 0", "\"page\": \"1\"", "\"minRs\": "})
-    void 모르는_필드와_틀린_형식과_범위를_벗어난_값은_COMMON_001이다(String field) {
-        assertFailure("COMMON-001", field);
+    @ValueSource(strings = {
+            "'minBullishDays': 2", "'minRisingDays': 2", "'minPsychology': 75", "'maxPsychology': 75",
+            "'aboveMa50': true",
+            "'goldenCross': {'interval': 'day', 'short': 20, 'long': 60}",
+            "'unknownField': 1", "'market': 'NYSE'", "'sectorId': 0", "'sectorId': '1'",
+            "'minRs': 0", "'minRs': 100", "'minRs': '80'", "'minRs': ''", "'minRs': 80.5", "'minRs': 80.0",
+            "'maxGap': -1", "'maxGap': 101", "'sort': 'isin_code'", "'dir': 'up'", "'page': 0", "'page': '1'",
+            "'minRs': ",
+            "'candle': 3",
+            "'candle': {'type': 'bullish'}",
+            "'candle': {'within': null, 'type': 'bullish'}",
+            "'candle': {'within': 5}",
+            "'candle': {'within': 5, 'type': 'up'}",
+            "'candle': {'within': 5, 'type': 'bullish', 'unknownField': 1}",
+            "'candle': {'interval': 'year', 'within': 5, 'type': 'bullish'}",
+            "'candle': {'interval': 'WEEK', 'within': 5, 'type': 'bullish'}",
+            "'candle': {'interval': 0, 'within': 5, 'type': 'bullish'}",
+            "'candle': {'within': '5', 'type': 'bullish'}",
+            "'candle': {'within': 5.0, 'type': 'bullish'}",
+            "'candle': {'within': 0, 'type': 'bullish'}",
+            "'candle': {'within': 251, 'type': 'bullish'}",
+            "'candle': {'interval': 'week', 'within': 53, 'type': 'bullish'}",
+            "'candle': {'interval': 'month', 'within': 13, 'type': 'bullish'}",
+            "'candle': {'within': 5, 'type': 'bullish', 'minCount': 0}",
+            "'candle': {'within': 5, 'type': 'bullish', 'minCount': 6}",
+            "'volume': {'average': 20, 'minRatio': 2}",
+            "'volume': {'within': 5, 'minRatio': 2}",
+            "'volume': {'within': 5, 'average': 20}",
+            "'volume': {'interval': 'week', 'within': 53, 'average': 20, 'minRatio': 2}",
+            "'volume': {'within': 5, 'average': 10, 'minRatio': 2}",
+            "'volume': {'interval': 'month', 'within': 5, 'average': 120, 'minRatio': 2}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': 0}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': '2'}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': 2, 'candle': 'any'}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': 2, 'minCount': 6}",
+            "'change': {'minRate': 3}",
+            "'change': {'within': 5}",
+            "'change': {'within': 5, 'minRate': '3'}",
+            "'change': {'interval': 'month', 'within': 13, 'minRate': 3}",
+            "'change': {'within': 5, 'minRate': 3, 'minCount': 6}",
+            "'bullishStreak': {}", "'bullishStreak': {'min': 1}", "'bullishStreak': {'min': 21}",
+            "'bullishStreak': {'min': 2.5}",
+            "'risingStreak': {}", "'risingStreak': {'min': 1}", "'risingStreak': {'min': 21}",
+            "'psychology': {}", "'psychology': {'min': null, 'max': null}",
+            "'psychology': {'min': -1}", "'psychology': {'min': 101}", "'psychology': {'min': 74.5}",
+            "'psychology': {'max': -1}", "'psychology': {'max': 101}", "'psychology': {'min': 76, 'max': 75}",
+            "'aboveMa50': {'interval': 'year'}", "'aboveMa50': {'unknownField': 1}"})
+    void 빠진_값과_모르는_필드와_틀린_형식과_범위를_벗어난_값은_COMMON_001이다(String field) {
+        assertFailure("COMMON-001", field.replace('\'', '"'));
     }
 
     /** 마지막은 공백만 더한 빈 조건이라, 크기 한도(10000)가 없으면 200이 된다. */
@@ -234,12 +279,24 @@ class ScreenerTest {
     /** 범위의 양 끝과, 생략과 같은 null은 받는다. */
     @ParameterizedTest
     @ValueSource(strings = {
-            "\"minPsychology\": 0, \"maxPsychology\": 0, \"minRs\": 1, \"maxGap\": 0",
-            "\"minPsychology\": 100, \"maxPsychology\": 100, \"minRs\": 99, \"maxGap\": 100",
-            "\"market\": null, \"sectorId\": null, \"maxPsychology\": null, \"sort\": null,"
-                    + " \"page\": null"})
+            "'candle': {'interval': 'day', 'within': 250, 'type': 'bullish', 'minCount': 250},"
+                    + " 'volume': {'interval': 'day', 'within': 1, 'average': 120, 'minRatio': 0.01, 'minCount': 1},"
+                    + " 'bullishStreak': {'min': 20}, 'risingStreak': {'min': 20},"
+                    + " 'psychology': {'min': 0, 'max': 0}, 'minRs': 1, 'maxGap': 0",
+            "'candle': {'interval': 'week', 'within': 52, 'type': 'bearish', 'minCount': 52},"
+                    + " 'volume': {'interval': 'week', 'within': 52, 'average': 120, 'minRatio': 2, 'candle': 'bearish'},"
+                    + " 'psychology': {'interval': 'week', 'min': 100, 'max': 100}, 'minRs': 99, 'maxGap': 100",
+            "'candle': {'interval': 'month', 'within': 12, 'type': 'bullish', 'minCount': 12},"
+                    + " 'volume': {'interval': 'month', 'within': 12, 'average': 60, 'minRatio': 2.5},"
+                    + " 'change': {'interval': 'month', 'within': 12, 'minRate': -0.5, 'minCount': 12}",
+            "'market': null, 'sectorId': null, 'sort': null, 'page': null, 'candle': null, 'volume': null,"
+                    + " 'change': null, 'bullishStreak': null, 'risingStreak': null, 'psychology': null,"
+                    + " 'aboveMa50': null",
+            "'candle': {'interval': null, 'within': 1, 'type': 'bullish', 'minCount': null},"
+                    + " 'volume': {'within': 1, 'average': 5, 'minRatio': 1, 'candle': null},"
+                    + " 'psychology': {'min': null, 'max': 0}, 'aboveMa50': {'interval': null}"})
     void 범위의_양_끝과_null은_받는다(String fields) {
-        assertCounts(search(fields), 0, 0);
+        assertCounts(search(fields.replace('\'', '"')), 0, 0);
     }
 
     @Test
