@@ -46,35 +46,148 @@
         <if test="condition.paged()">LIMIT #{pageSize} OFFSET #{offset}</if>
     </select>
 
-    <!-- 종목마다 최근 일봉을 필요한 수만큼만 읽는다. nth는 기준일이 1이고 과거로 갈수록 커진다.
-         rose는 전일 대비로 판단한다. 기준가(종가 - 전일 대비)보다 올랐는지와 같아 기준가가 바뀐 날도 맞다.
-         직전 일봉이 없으면 NULL이다. 상장 첫날과 스팩 합병 첫날을 세지 않기 위해서다.
-         12는 투자심리도에 쓰는 일봉 수다. -->
+    <!-- 봉 단위마다 종목별로 최근 봉을 필요한 수만큼만 읽고, 모든 조건에 맞는 종목만 남긴다.
+         weight는 기준가 변경을 반영할 때 곱하는 값이다. 계수(base_price / prev_close)를 그대로 곱하면 나눗셈에서 반올림되므로,
+         종목마다 분모를 모두 곱한 값을 양변에 곱해 둔다. 그래서 값은 실제 가격이나 거래량이 아니고 같은 종목의 봉끼리 비교할 때만 쓴다.
+         starts의 n번째 날부터 다음 날짜 전까지 n번째 값을 곱한다. 기준가 변경이 없는 종목은 행이 없다.
+         JIT 컴파일에만 0.25초쯤 걸려 조회 자체보다 길 때가 많으므로 이 트랜잭션에서만 끈다. -->
     <select id="findCodesByBars" resultType="string">
-        <bind name="barCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@DAY)"/>
+        <bind name="dayCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@DAY)"/>
+        <bind name="weekCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@WEEK)"/>
+        <bind name="monthCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@MONTH)"/>
+        SET LOCAL jit = off;
+        WITH RECURSIVE event AS (
+            SELECT stock_code, trade_date, base_price, prev_close,
+                row_number() OVER (PARTITION BY stock_code ORDER BY trade_date) AS nth,
+                count(*) OVER (PARTITION BY stock_code) AS total
+            FROM price_adjustment
+            WHERE trade_date &lt;= #{date}),
+        product AS (
+            SELECT stock_code, starts_on, 0::bigint AS nth, 1::numeric AS price, 1::numeric AS volume
+            FROM (SELECT stock_code, trade_date AS starts_on FROM event
+                  UNION SELECT stock_code, '-infinity' FROM event) segment
+            UNION ALL
+            SELECT stock_code, starts_on, event.nth,
+                price * CASE WHEN trade_date > starts_on THEN base_price ELSE prev_close END,
+                volume * CASE WHEN trade_date > starts_on THEN prev_close ELSE base_price END
+            FROM product JOIN event USING (stock_code)
+            WHERE event.nth = product.nth + 1),
+        weight AS (
+            SELECT stock_code, array_agg(starts_on ORDER BY starts_on) AS starts,
+                array_agg(price ORDER BY starts_on) AS prices, array_agg(volume ORDER BY starts_on) AS volumes
+            FROM product JOIN event USING (stock_code, nth)
+            WHERE nth = total
+            GROUP BY stock_code)
         SELECT stock_code
         FROM daily_indicator indicator
+        LEFT JOIN weight USING (stock_code)
         LEFT JOIN unnest(#{mergedCodes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
                          #{mergedDates,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::date[])
                   AS merger (stock_code, merged_on) USING (stock_code)
-        CROSS JOIN LATERAL (
-            SELECT count(*) FILTER (WHERE nth = 1 AND open_price IS NOT NULL) AS traded,
-                count(rose) FILTER (WHERE nth &lt;= 12) AS compared,
-                count(*) FILTER (WHERE nth &lt;= 12 AND rose) AS risen,
-                count(*) FILTER (WHERE nth &lt;= #{screen.bullishStreak.min,jdbcType=INTEGER} AND close_price > open_price) AS bullish_days,
-                count(*) FILTER (WHERE nth &lt;= #{screen.risingStreak.min,jdbcType=INTEGER} AND rose) AS rising_days
-            FROM (SELECT open_price, close_price, row_number() OVER recent AS nth,
-                      CASE WHEN lead(true) OVER recent THEN price_change > 0 END AS rose
-                  FROM daily_price
-                  WHERE stock_code = indicator.stock_code AND trade_date &lt;= #{date}
-                    AND trade_date >= coalesce(merged_on, '-infinity')
-                  WINDOW recent AS (ORDER BY trade_date DESC)
-                  LIMIT #{barCount}) bar) bars
+        <if test="dayCount > 0">
+            <include refid="matchedBars"><property name="interval" value="DAY"/><property name="source" value="recentDays"/><property name="barCount" value="dayCount"/></include>
+        </if>
+        <if test="weekCount > 0">
+            <include refid="matchedBars"><property name="interval" value="WEEK"/><property name="source" value="recentPeriods"/><property name="barCount" value="weekCount"/></include>
+        </if>
+        <if test="monthCount > 0">
+            <include refid="matchedBars"><property name="interval" value="MONTH"/><property name="source" value="recentPeriods"/><property name="barCount" value="monthCount"/></include>
+        </if>
         WHERE indicator.trade_date = #{date}
-        <if test="screen.psychology != null">AND traded = 1 AND compared = 12</if>
-        <if test="screen.psychology != null and screen.psychology.min != null">AND risen * 100 >= #{screen.psychology.min} * 12</if>
-        <if test="screen.psychology != null and screen.psychology.max != null">AND risen * 100 &lt;= #{screen.psychology.max} * 12</if>
-        <if test="screen.bullishStreak != null">AND bullish_days = #{screen.bullishStreak.min}</if>
-        <if test="screen.risingStreak != null">AND rising_days = #{screen.risingStreak.min}</if>
+        <if test="screen.psychology != null">
+            AND EXISTS (SELECT 1 FROM daily_price
+                        WHERE stock_code = indicator.stock_code AND trade_date = #{date} AND open_price IS NOT NULL)
+        </if>
     </select>
+
+    <!-- 이 봉 단위를 쓰는 조건에 모두 맞으면 한 행, 아니면 0행이다. nth는 기준일이 든 봉이 1이고 과거로 갈수록 커진다.
+         직전 봉이 없으면 previous_close가 NULL이라, 상장 첫 봉과 스팩 합병 첫 봉은 오른 것으로 세지 않는다.
+         12와 50은 ScreenCondition의 PSYCHOLOGY_BARS, MA_BARS와 같다. -->
+    <sql id="matchedBars">
+        CROSS JOIN LATERAL (
+            SELECT 1
+            FROM (SELECT open_price, close_price, volume, row_number() OVER recent AS nth,
+                      lead(close_price) OVER recent AS previous_close
+                      <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">,
+                          count(*) OVER before AS before_count, sum(volume) OVER before AS before_volume
+                      </if>
+                  FROM (<include refid="${source}"/>) bar
+                  WINDOW recent AS (ORDER BY last_trade_date DESC)
+                      <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">,
+                          before AS (recent ROWS BETWEEN 1 FOLLOWING AND #{screen.volume.average} FOLLOWING)
+                      </if>) numbered
+            HAVING true
+            <if test="screen.candle != null and screen.candle.interval.name() == '${interval}'">
+                AND count(*) FILTER (WHERE nth &lt;= #{screen.candle.within}
+                    AND <if test="screen.candle.bullish">close_price > open_price</if>
+                        <if test="!screen.candle.bullish">close_price &lt; open_price</if>) >= #{screen.candle.minCount}
+            </if>
+            <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">
+                AND count(*) FILTER (WHERE nth &lt;= #{screen.volume.within}
+                    AND before_count = #{screen.volume.average} AND before_volume > 0
+                    AND volume * #{screen.volume.average} >= before_volume * #{screen.volume.minRatio}
+                    <if test="screen.volume.bullish != null and screen.volume.bullish">AND close_price > open_price</if>
+                    <if test="screen.volume.bullish != null and !screen.volume.bullish">AND close_price &lt; open_price</if>
+                    ) >= #{screen.volume.minCount}
+            </if>
+            <if test="screen.change != null and screen.change.interval.name() == '${interval}'">
+                AND count(*) FILTER (WHERE nth &lt;= #{screen.change.within}
+                    AND (close_price - previous_close) * 100 >= previous_close * #{screen.change.minRate}) >= #{screen.change.minCount}
+            </if>
+            <if test="screen.bullishStreak != null and screen.bullishStreak.interval.name() == '${interval}'">
+                AND count(*) FILTER (WHERE nth &lt;= #{screen.bullishStreak.min} AND close_price > open_price) = #{screen.bullishStreak.min}
+            </if>
+            <if test="screen.risingStreak != null and screen.risingStreak.interval.name() == '${interval}'">
+                AND count(*) FILTER (WHERE nth &lt;= #{screen.risingStreak.min} AND close_price > previous_close) = #{screen.risingStreak.min}
+            </if>
+            <if test="screen.psychology != null and screen.psychology.interval.name() == '${interval}'">
+                AND count(previous_close) FILTER (WHERE nth &lt;= 12) = 12
+                <if test="screen.psychology.min != null">
+                    AND count(*) FILTER (WHERE nth &lt;= 12 AND close_price > previous_close) * 100 >= #{screen.psychology.min} * 12
+                </if>
+                <if test="screen.psychology.max != null">
+                    AND count(*) FILTER (WHERE nth &lt;= 12 AND close_price > previous_close) * 100 &lt;= #{screen.psychology.max} * 12
+                </if>
+            </if>
+            <if test="'${interval}' != 'DAY' and screen.aboveMa50 != null and screen.aboveMa50.name() == '${interval}'">
+                AND count(*) FILTER (WHERE nth &lt;= 50) = 50
+                AND max(close_price) FILTER (WHERE nth = 1) * 50 > sum(close_price) FILTER (WHERE nth &lt;= 50)
+            </if>
+        ) ${interval}_match
+    </sql>
+
+    <sql id="recentDays">
+        SELECT trade_date AS last_trade_date,
+            <include refid="weightedBar"><property name="day" value="trade_date"/></include>
+        FROM daily_price
+        WHERE stock_code = indicator.stock_code AND trade_date &lt;= #{date} AND trade_date >= coalesce(merged_on, '-infinity')
+        ORDER BY trade_date DESC
+        LIMIT #{${barCount}}
+    </sql>
+
+    <!-- 기준일이 든 주나 달은 기준일까지의 일봉으로 만든다. price_bar에 저장돼 있어도 기준일 뒤의 시세가 섞여 있어 쓰지 않는다. -->
+    <sql id="recentPeriods">
+        SELECT max(trade_date) AS last_trade_date,
+            (array_agg(open_price ORDER BY trade_date) FILTER (WHERE open_price IS NOT NULL))[1] AS open_price,
+            (array_agg(close_price ORDER BY trade_date DESC))[1] AS close_price, sum(volume) AS volume
+        FROM (SELECT trade_date,
+                  <include refid="weightedBar"><property name="day" value="trade_date"/></include>
+              FROM daily_price
+              WHERE stock_code = indicator.stock_code AND trade_date &lt;= #{date} AND trade_date >= coalesce(merged_on, '-infinity')
+                AND trade_date >= date_trunc('${interval}', #{date}::timestamp)::date) day
+        UNION ALL
+        (SELECT last_trade_date,
+             <include refid="weightedBar"><property name="day" value="last_trade_date"/></include>
+         FROM price_bar
+         WHERE bar_interval = '${interval}' AND stock_code = indicator.stock_code
+           AND period_start &lt; date_trunc('${interval}', #{date}::timestamp)::date
+         ORDER BY period_start DESC
+         LIMIT #{${barCount}} - 1)
+    </sql>
+
+    <sql id="weightedBar">
+        CASE WHEN starts IS NULL THEN open_price ELSE open_price * prices[width_bucket(${day}, starts)] END AS open_price,
+        CASE WHEN starts IS NULL THEN close_price ELSE close_price * prices[width_bucket(${day}, starts)] END AS close_price,
+        CASE WHEN starts IS NULL THEN volume ELSE volume * volumes[width_bucket(${day}, starts)] END AS volume
+    </sql>
 </mapper>
