@@ -25,7 +25,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    # 운영 서버와 같은 ARM64에서 테스트하고 이미지를 만든다.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     defaults:
       run:
@@ -76,10 +77,9 @@ jobs:
           ghcr.io/google/osv-scanner@sha256:ac5adadd5ad1bedcb2b09b68f7955084237754dbcc2cb77220fdb05d3d71cb7e
           scan source --lockfile /backend/gradle.lockfile
 
-      # 이미지는 검사만 하고 레지스트리에 올리지 않는다.
       - name: Build image
         run: |
-          docker build -t market-leaders-backend .
+          docker build --platform linux/arm64 -t market-leaders-backend .
           docker save market-leaders-backend -o "$RUNNER_TEMP/image.tar"
 
       # 수정 버전이 있는 취약점이면 심각도와 관계없이 실패한다.
@@ -96,3 +96,39 @@ jobs:
             ["alpine", "openjdk", "spring-boot", "pkg:apk"] -
               [.components[]? | .name, (.purl // "" | split("/")[0])] == []
           ' "$RUNNER_TEMP/image-scan.json"
+
+      # 다시 빌드하지 않고 검사한 파일을 그대로 publish에 넘긴다.
+      - name: Upload scanned image
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-image
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  # 토큰이 있는 곳에서 Gradle과 테스트 코드가 실행되지 않게 job을 나눈다.
+  publish:
+    needs: build
+    if: github.event_name == 'push' # main push만 해당한다. PR과 주간 실행에서는 건너뛴다.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    # 이 환경은 main에서만 쓸 수 있게 설정한다. PR에서 워크플로를 고쳐도 토큰을 읽지 못한다.
+    environment: docker-hub
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: backend-image
+          path: ${{ runner.temp }}
+
+      - name: Push image to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          : "${DOCKERHUB_USERNAME:?등록되지 않았다}" "${DOCKERHUB_TOKEN:?등록되지 않았다}"
+          image="$DOCKERHUB_USERNAME/market-leaders-backend:$GITHUB_SHA"
+          docker load -i "$RUNNER_TEMP/image.tar"
+          docker tag market-leaders-backend "$image"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          docker push "$image"
