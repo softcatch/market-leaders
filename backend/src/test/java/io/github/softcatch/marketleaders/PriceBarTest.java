@@ -86,6 +86,7 @@ class PriceBarTest {
     void 비운다() {
         jdbc.execute("ALTER TABLE batch_run DROP CONSTRAINT IF EXISTS fake_failure");
         jdbc.execute("ALTER TABLE IF EXISTS price_bar DROP CONSTRAINT IF EXISTS fake_failure");
+        jdbc.execute("DROP FUNCTION IF EXISTS fake_skip CASCADE"); // 트리거도 함께 지워진다.
         clear();
     }
 
@@ -199,25 +200,44 @@ class PriceBarTest {
         assertThat(bars()).isNotEqualTo(before).isEqualTo(builtAtOnce());
     }
 
-    /**
-     * 실패, 보류, 공개 완료에 붙이는 문구 가운데 무엇으로 알릴지는 정해지지 않아, 빠지지 않은 때와 알림이 다른지만 본다.
-     * 지우는 봉은 매일 다시 만드는 직전 주와 직전 달보다 앞이다.
-     */
+    /** 지우는 봉은 매일 다시 만드는 직전 주와 직전 달보다 앞이고, 매일 전체를 다시 만드는 스팩 종목이 아니다. */
     @ParameterizedTest
     @CsvSource({"WEEK, 2025-03-10", "MONTH, 2025-03-01"})
-    void 지난_봉이_하나라도_빠져_있으면_배치의_알림이_빠지지_않은_때와_다르다(String interval, LocalDate start) {
+    void 지난_봉이_빠져_있으면_배치가_다시_만들고_공개_완료_알림에_건수를_적는다(String interval, LocalDate start) {
         runAllAtOnce(THU);
-        batch.run();
-        assertThat(ALERTS).singleElement().asString().contains("공개 완료: " + LAST);
-        String normal = ALERTS.getFirst();
-        clear();
+        deleteBar(interval, start);
 
-        runAllAtOnce(THU);
-        assertThat(jdbc.update("DELETE FROM price_bar WHERE bar_interval = ? AND stock_code = ? AND period_start = ?",
-                interval, SPLIT, start)).isOne();
         batch.run();
 
-        assertThat(ALERTS).singleElement().isNotEqualTo(normal);
+        assertThat(ALERTS).singleElement().asString().contains("공개 완료: " + LAST, "빠진 봉 1건");
+        assertThat(bars()).isNotEmpty().isEqualTo(builtAtOnce());
+    }
+
+    /** 트리거가 한 봉의 INSERT만 오류 없이 무시한다. */
+    @Test
+    void 다시_만들어도_봉이_빠져_있으면_공개하고_아직_빠진_건수를_알린다() {
+        runAllAtOnce(THU);
+        deleteBar("WEEK", LocalDate.of(2025, 3, 10));
+        jdbc.execute("CREATE FUNCTION fake_skip() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'");
+        jdbc.execute("CREATE TRIGGER fake_skip BEFORE INSERT ON price_bar FOR EACH ROW WHEN (NEW.bar_interval = 'WEEK'"
+                + " AND NEW.stock_code = '" + SPLIT + "' AND NEW.period_start = '2025-03-10')"
+                + " EXECUTE FUNCTION fake_skip()");
+
+        batch.run();
+
+        assertThat(ALERTS).singleElement().asString().contains("공개 완료: " + LAST, "아직 1건 빠짐");
+    }
+
+    /** 이미 공개한 날짜가 있는 DB에 price_bar를 처음 추가한 때와 같다. */
+    @Test
+    void 비어_있는_price_bar를_처음_채울_때는_빠진_봉으로_알리지_않는다() {
+        runAllAtOnce(THU);
+        jdbc.update("DELETE FROM price_bar");
+
+        batch.run();
+
+        assertThat(ALERTS).singleElement().asString().contains("공개 완료: " + LAST).doesNotContain("빠진 봉", "빠짐");
+        assertThat(bars()).isNotEmpty().isEqualTo(builtAtOnce());
     }
 
     // ---- 도구
@@ -227,6 +247,11 @@ class PriceBarTest {
         jdbc.execute("TRUNCATE batch_attempt, batch_run, data_quality_check, daily_indicator, price_adjustment,"
                 + " market_index_daily, collection_log, stock CASCADE");
         ALERTS.clear();
+    }
+
+    private void deleteBar(String interval, LocalDate start) {
+        assertThat(jdbc.update("DELETE FROM price_bar WHERE bar_interval = ? AND stock_code = ? AND period_start = ?",
+                interval, SPLIT, start)).isOne();
     }
 
     private void runDay(LocalDate day) {
