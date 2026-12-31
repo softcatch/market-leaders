@@ -31,7 +31,7 @@ git fetch origin && git log -5 --format='%H %s' origin/main -- backend .github/w
 docker manifest inspect <Docker ID>/market-leaders-backend:<SHA> >/dev/null && echo 있음
 ```
 
-**배치가 끝났는데도 막힐 때**: 앱이 결과를 기록하지 못하면 실행 중으로 남는다. 앱 로그에 "결과를 기록하지 못했다"가 있거나 그 예약의 결과 알림이 슬랙에 왔으면 끝난 것이다. 화면의 최근 날짜는 배치가 끝나기 전에 바뀔 수 있어 그것만으로 판단하지 않는다. 확실할 때만 앱을 다시 시작하고 배포한다.
+**배치가 끝났는데도 막힐 때**: 앱이 결과를 기록하지 못하면 실행 중으로 남는다. 앱 로그에 "결과를 기록하지 못했다"가 있거나 그 예약의 결과 알림이 슬랙에 왔으면 끝난 것이다. 화면의 최근 날짜는 배치가 끝나기 전에 바뀔 수 있어 그것만으로 판단하지 않는다. 확실할 때만 앱을 다시 시작하고 배포한다. 앱이 뜨는 중이면 배포가 결과를 150초쯤까지 기다린다.
 
 ```shell
 bash release.sh compose logs --since 3h app-blue

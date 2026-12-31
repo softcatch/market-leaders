@@ -85,7 +85,7 @@ SQL
 bash release.sh compose restart app-blue 뒤에 다시 한다."
 }
 
-# 컨테이너의 상태 확인과 Nginx를 거친 API를 20초쯤 확인한다. 400은 공개된 날짜가 없을 때의 정상 답이다.
+# 컨테이너의 상태 확인과 Nginx를 거친 API를 확인한다. 400은 공개된 날짜가 없을 때의 정상 답이다.
 app_works() {
     local id bind header secret health="" code=""
     bind=$(env_value HTTP_BIND)
@@ -93,6 +93,11 @@ app_works() {
     header=$(env_value ORIGIN_SECRET_HEADER)
     secret=${ORIGIN_SECRET:-$(env_value ORIGIN_SECRET)}
     id=$(app_id)
+    # 방금 다시 시작한 앱은 뜨는 데 오래 걸린다. 상태 확인의 결과가 나올 때까지 150초쯤만 기다린다.
+    for _ in {1..75}; do
+        [ "$(docker inspect -f '{{.State.Health.Status}}' "$id")" = starting ] || break
+        sleep 2
+    done
     for _ in {1..10}; do
         health=$(docker inspect -f '{{.State.Health.Status}}' "$id") || return 1
         code=$(printf '%s: %s' "$header" "$secret" |
@@ -151,7 +156,7 @@ require_idle # 내려받는 동안 시작했을 수 있다. 이 뒤로 교체까
 write_env
 if replace_app && app_works; then
     echo "완료: $image"
-    echo "되돌릴 이미지: ${PREVIOUS_IMAGE:-없음}"
+    [ "$1" != deploy ] || echo "되돌릴 이미지: ${PREVIOUS_IMAGE:-없음}"
     exit
 fi
 
