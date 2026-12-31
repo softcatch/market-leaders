@@ -1,3 +1,5 @@
+import { load, save, useSaved } from '../../shared/storage.ts'
+
 type Unit = 'day' | 'week' | 'month'
 export type Values = Record<string, string>
 
@@ -12,7 +14,7 @@ export const unitOf = (values: Values) => UNITS[values.interval as Unit]
 export const averagesOf = ({ interval }: Values) =>
   interval === 'month' ? ['5', '20', '60'] : ['5', '20', '60', '120']
 
-// 맞으면 빈 문자열, 틀리면 안내 문구를 돌려준다. 입력 칸과 주소의 값에 같은 확인을 쓴다
+// 맞으면 빈 문자열, 틀리면 안내 문구를 돌려준다. 입력 칸, 주소, 저장된 값에 같은 확인을 쓴다
 type Check = (value: string, values: Values) => string
 
 const int =
@@ -195,7 +197,7 @@ export const errorsOf = ([key, values]: Condition) =>
 export const toRequest = (conditions: readonly Condition[]): Record<string, unknown> =>
   Object.assign({}, ...conditions.map(([key, values]) => DEFINITIONS[key].request(values)))
 
-// 주소의 조건을 읽는다. 하나라도 틀리거나 같은 조건이 두 번 있으면 모두 버린다
+// 주소의 조건과 저장된 조건을 읽는다. 하나라도 틀리거나 같은 조건이 두 번 있으면 모두 버린다
 export function parseConditions(text: string | null): Condition[] | undefined {
   try {
     const conditions = (JSON.parse(text ?? '') as [Key, Values][]).map(([key, values]): Condition => {
@@ -209,6 +211,31 @@ export function parseConditions(text: string | null): Condition[] | undefined {
     return undefined
   }
 }
+
+// 이름을 붙여 브라우저에 저장한 조건
+export type SavedScreen = { name: string; conds: Condition[] }
+
+const SCREENS = 'ml.screens'
+export const SCREENS_MAX = 20
+export const SCREENS_FULL = `${SCREENS_MAX}개까지 저장할 수 있습니다. 하나를 삭제한 뒤 저장해 주세요.`
+export const SCREEN_NAME_MAX = 20
+export const SAVE_FAILED = '브라우저에 저장하지 못했습니다. 이 화면을 닫으면 사라집니다.'
+
+// 손상된 묶음과 이름이 겹치는 뒤쪽 묶음은 버린다. 조건은 주소의 조건과 같은 코드로 확인한다
+function toScreens(saved: unknown): SavedScreen[] {
+  const screens = new Map<string, SavedScreen>()
+  for (const item of Array.isArray(saved) ? (saved as unknown[]) : []) {
+    const { name, conds } = (item ?? {}) as Record<string, unknown>
+    if (typeof name !== 'string' || !name.trim() || name.length > SCREEN_NAME_MAX || screens.has(name)) continue
+    const conditions = parseConditions(JSON.stringify(conds))
+    if (conditions?.length) screens.set(name, { name, conds: conditions })
+  }
+  return [...screens.values()].slice(0, SCREENS_MAX)
+}
+
+export const useScreens = () => useSaved(SCREENS, toScreens)
+export const loadScreens = () => toScreens(load(SCREENS))
+export const saveScreens = (screens: SavedScreen[]) => save(SCREENS, screens)
 
 // 한 칸을 바꾼다. 그 값과 함께 쓸 수 없게 된 평균 기간도 맞춘다. 월봉에 없는 120을 바꿨으면 알릴 문구를 함께 준다
 export function changeField(key: Key, before: Values, field: string, value: string): { values: Values; notice?: string } {
