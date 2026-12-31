@@ -20,7 +20,7 @@
         </if>
         <if test="condition.screen != null">
             <if test="condition.screen.maxGap != null">AND indicator.high_gap_pct &lt;= #{condition.screen.maxGap}</if>
-            <if test="condition.screen.aboveMa50">AND indicator.is_above_ma50</if>
+            <if test="condition.screen.aboveMa50 != null and condition.screen.aboveMa50.name() == 'DAY'">AND indicator.is_above_ma50</if>
         </if>
     </sql>
 
@@ -51,7 +51,7 @@
          직전 일봉이 없으면 NULL이다. 상장 첫날과 스팩 합병 첫날을 세지 않기 위해서다.
          12는 투자심리도에 쓰는 일봉 수다. -->
     <select id="findCodesByBars" resultType="string">
-        <bind name="barCount" value="screen.barCount()"/>
+        <bind name="barCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@DAY)"/>
         SELECT stock_code
         FROM daily_indicator indicator
         LEFT JOIN unnest(#{mergedCodes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
@@ -61,8 +61,8 @@
             SELECT count(*) FILTER (WHERE nth = 1 AND open_price IS NOT NULL) AS traded,
                 count(rose) FILTER (WHERE nth &lt;= 12) AS compared,
                 count(*) FILTER (WHERE nth &lt;= 12 AND rose) AS risen,
-                count(*) FILTER (WHERE nth &lt;= #{screen.minBullishDays,jdbcType=INTEGER} AND close_price > open_price) AS bullish_days,
-                count(*) FILTER (WHERE nth &lt;= #{screen.minRisingDays,jdbcType=INTEGER} AND rose) AS rising_days
+                count(*) FILTER (WHERE nth &lt;= #{screen.bullishStreak.min,jdbcType=INTEGER} AND close_price > open_price) AS bullish_days,
+                count(*) FILTER (WHERE nth &lt;= #{screen.risingStreak.min,jdbcType=INTEGER} AND rose) AS rising_days
             FROM (SELECT open_price, close_price, row_number() OVER recent AS nth,
                       CASE WHEN lead(true) OVER recent THEN price_change > 0 END AS rose
                   FROM daily_price
@@ -71,10 +71,10 @@
                   WINDOW recent AS (ORDER BY trade_date DESC)
                   LIMIT #{barCount}) bar) bars
         WHERE indicator.trade_date = #{date}
-        <if test="screen.hasPsychology()">AND traded = 1 AND compared = 12</if>
-        <if test="screen.minPsychology != null">AND risen * 100 >= #{screen.minPsychology} * 12</if>
-        <if test="screen.maxPsychology != null">AND risen * 100 &lt;= #{screen.maxPsychology} * 12</if>
-        <if test="screen.minBullishDays != null">AND bullish_days = #{screen.minBullishDays}</if>
-        <if test="screen.minRisingDays != null">AND rising_days = #{screen.minRisingDays}</if>
+        <if test="screen.psychology != null">AND traded = 1 AND compared = 12</if>
+        <if test="screen.psychology != null and screen.psychology.min != null">AND risen * 100 >= #{screen.psychology.min} * 12</if>
+        <if test="screen.psychology != null and screen.psychology.max != null">AND risen * 100 &lt;= #{screen.psychology.max} * 12</if>
+        <if test="screen.bullishStreak != null">AND bullish_days = #{screen.bullishStreak.min}</if>
+        <if test="screen.risingStreak != null">AND rising_days = #{screen.risingStreak.min}</if>
     </select>
 </mapper>
