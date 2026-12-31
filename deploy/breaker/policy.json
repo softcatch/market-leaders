@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TurnOffDistribution",
+      "Effect": "Allow",
+      "Action": ["cloudfront:GetDistribution", "cloudfront:UpdateDistribution"],
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:distribution/DISTRIBUTION_ID"
+    },
+    {
+      "Sid": "ReadVpcOrigin",
+      "Effect": "Allow",
+      "Action": "cloudfront:GetVpcOrigin",
+      "Resource": "arn:aws:cloudfront::ACCOUNT_ID:vpcorigin/VPC_ORIGIN_ID"
+    },
+    {
+      "Sid": "ReadRequestCount",
+      "Effect": "Allow",
+      "Action": "cloudwatch:GetMetricStatistics",
+      "Resource": "*"
+    },
+    {
+      "Sid": "SendMail",
+      "Effect": "Allow",
+      "Action": "sns:Publish",
+      "Resource": "arn:aws:sns:ap-southeast-2:ACCOUNT_ID:traffic-breaker"
+    },
+    {
+      "Sid": "WriteLog",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:ap-southeast-2:ACCOUNT_ID:log-group:/aws/lambda/traffic-breaker:*"
+    }
+  ]
+}
