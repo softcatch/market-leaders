@@ -593,6 +593,24 @@ test.each<[string, unknown, string[]]>([
   expect(field('RS', 'RS').value).toBe(names.length > 0 ? '87' : '90')
 })
 
+test('삭제를 취소하기 전에 다른 탭에서 저장해 20개가 찼으면, 되돌리지 않고 안내하며 다른 탭의 조건은 남는다', async () => {
+  const names = Array.from({ length: 20 }, (_, i) => `조건 ${i + 1}`)
+  const save = (list: string[]) => localStorage.setItem(SCREENS, JSON.stringify(list.map((name) => ({ name, conds: [RS] }))))
+  save(names)
+  await open()
+  click('조건 1 삭제')
+
+  const now = [...names.slice(1), '새것']
+  save(now)
+  fireEvent(window, new StorageEvent('storage', { key: SCREENS, storageArea: localStorage }))
+  expect(myNames()).toEqual(now)
+
+  click('취소')
+  expect(note()).toBe('20개까지 저장할 수 있습니다. 하나를 삭제한 뒤 저장해 주세요.')
+  expect(myNames()).toEqual(now)
+  expect(stored()).toEqual(now.map((name) => ({ name, conds: [RS] })))
+})
+
 test('저장한 산업군이 목록에서 없어졌으면 검색하지 않고 다시 고르라고 알리며, 고르면 그 산업군으로 검색한다', async () => {
   localStorage.setItem(SCREENS, JSON.stringify([{ name: '옛 산업군', conds: [RS, ['sector', { id: '999' }]] }]))
   await open()
