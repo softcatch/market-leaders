@@ -125,7 +125,7 @@ class PriceBarTest {
 
     /** 바뀐 날은 매일 다시 만드는 직전 주와 직전 달보다 앞이다. 다시 받은 뒤 다음 배치까지 끝나면 맞아야 한다. */
     @ParameterizedTest
-    @ValueSource(strings = {"시세", "기준가", "합병일을 앞으로", "합병일을 뒤로", "합병 취소"})
+    @ValueSource(strings = {"시세", "거래량", "기준가", "합병일을 앞으로", "합병일을 뒤로", "합병 취소"})
     void 과거_자료를_다시_받으면_다음_배치_뒤의_봉이_전체를_새로_만든_것과_같다(String changed) {
         runAllAtOnce(THU);
         List<String> before = bars();
@@ -134,6 +134,11 @@ class PriceBarTest {
             case "시세" -> { // 다음 날의 전일 대비는 그대로라 다음 날에 기준가 변경도 생긴다.
                 LocalDate day = LocalDate.of(2025, 3, 13);
                 API.closes.put(day, new BigDecimal(1030));
+                receiveQuotesAgain(day);
+            }
+            case "거래량" -> { // 기준가 변경이 생기지 않아 다시 받은 날의 봉을 직접 고쳐야만 맞는다.
+                LocalDate day = LocalDate.of(2025, 3, 13);
+                API.volumes.put(day, 5000L);
                 receiveQuotesAgain(day);
             }
             case "기준가" -> {
@@ -359,6 +364,8 @@ class PriceBarTest {
 
         /** SPLIT의 고친 종가. 다음 날의 전일 대비는 바꾸지 않는다. */
         final Map<LocalDate, BigDecimal> closes = new HashMap<>();
+        /** SPLIT의 고친 거래량. */
+        final Map<LocalDate, Long> volumes = new HashMap<>();
         /** SPLIT의 기준가를 직전 종가로 나눈 값. 없으면 1이다. */
         final Map<LocalDate, BigDecimal> ratios = new HashMap<>();
         /** SPAC이 합병한 날. null이면 계속 스팩이다. */
@@ -368,6 +375,7 @@ class PriceBarTest {
 
         void reset() {
             closes.clear();
+            volumes.clear();
             ratios.clear();
             ratios.put(LocalDate.of(2025, 3, 19), new BigDecimal("0.75"));
             ratios.put(LocalDate.of(2025, 5, 7), new BigDecimal("0.5"));
@@ -406,10 +414,11 @@ class PriceBarTest {
                 close = closes.getOrDefault(date, close);
             }
             boolean traded = !halted(code, day);
+            long volume = code.equals(SPLIT) ? volumes.getOrDefault(date, 100L + day) : 100 + day;
             BigDecimal open = traded ? close.subtract(BigDecimal.TEN) : BigDecimal.ZERO;
             BigDecimal low = code.equals(SPLIT) && date.equals(contradictory) ? open.add(BigDecimal.ONE) : open;
             return new StockQuote(date, code, "KR7000000000", "가짜종목", Market.KOSPI, open,
-                    traded ? close : BigDecimal.ZERO, low, close, change, traded ? 100 + day : 0, 1, 1,
+                    traded ? close : BigDecimal.ZERO, low, close, change, traded ? volume : 0, 1, 1,
                     close.longValueExact());
         }
 
