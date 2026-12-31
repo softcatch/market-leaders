@@ -8,7 +8,7 @@ import java.math.BigDecimal;
  * @param aboveMa50 종가가 50봉 평균보다 위인지 볼 봉 단위
  */
 public record ScreenCondition(Candle candle, Volume volume, Change change, Streak bullishStreak, Streak risingStreak,
-        Psychology psychology, BarInterval aboveMa50, Integer maxGap) {
+        Psychology psychology, BarInterval aboveMa50, Integer maxGap, GoldenCross goldenCross) {
 
     /** 투자심리도에 쓰는 봉 수. StockListMapper.xml의 12와 같다. */
     private static final int PSYCHOLOGY_BARS = 12;
@@ -39,6 +39,30 @@ public record ScreenCondition(Candle candle, Volume volume, Change change, Strea
     public record Psychology(BarInterval interval, Integer min, Integer max) {
     }
 
+    /**
+     * 최근 250거래일 안에 shortAverage봉 평균이 longAverage봉 평균을 위로 넘었고 지금도 위. 넘은 봉이 1봉째다.
+     *
+     * @param min 가장 최근에 넘은 봉부터 센 봉 수의 하한. null이면 거르지 않는다
+     * @param max 그 봉 수의 상한. null이면 거르지 않는다
+     */
+    public record GoldenCross(BarInterval interval, int shortAverage, int longAverage, Integer min, Integer max) {
+
+        /**
+         * 발생했을 수 있는 가장 오래된 봉의 직전 봉까지 장기 평균을 계산할 봉 수. max봉보다 먼저 발생했으면 min과 관계없이 빠진다.
+         *
+         * <p>max가 없으면 250거래일이 걸치는 봉을 모두 본다. 휴장이 많을수록 여러 주에 걸치고, 양 끝의 주는 일부만 들 수 있다.
+         * 2020~2026년 달력에서 가장 많을 때가 56주라 2주를 더했다. 15달에 걸치려면 온전한 13달의 거래일이 248일 이하여야 해 14달이면 된다.
+         */
+        private int barCount() {
+            int crossedWithin = max != null ? max : switch (interval) {
+                case DAY -> 250;
+                case WEEK -> 58;
+                case MONTH -> 14;
+            };
+            return crossedWithin + longAverage;
+        }
+    }
+
     /** 종목마다 읽어야 하는 최근 봉 수. 비교할 직전 봉도 센다. 이 봉 단위를 읽는 조건이 없으면 0이다. */
     public int barCount(BarInterval interval) {
         int count = 0;
@@ -63,6 +87,9 @@ public record ScreenCondition(Candle candle, Volume volume, Change change, Strea
         // 일봉은 저장된 is_above_ma50으로 거른다.
         if (aboveMa50 == interval && interval != BarInterval.DAY) {
             count = Math.max(count, MA_BARS);
+        }
+        if (goldenCross != null && goldenCross.interval == interval) {
+            count = Math.max(count, goldenCross.barCount());
         }
         return count;
     }
