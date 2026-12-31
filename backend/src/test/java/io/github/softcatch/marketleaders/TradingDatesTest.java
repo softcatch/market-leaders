@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /** 기준 날짜 해석, 공통 입력 검증, 오류 응답을 실제 PostgreSQL로 확인한다. 휴장일과 지수 값은 모두 지어냈다. */
-@SpringBootTest
+@SpringBootTest(properties = "SLACK_WEBHOOK_URL=")
 @AutoConfigureRestTestClient
 @Import({PostgresTestConfiguration.class, TradingDatesTest.ProbeConfiguration.class})
 @ExtendWith(OutputCaptureExtension.class)
