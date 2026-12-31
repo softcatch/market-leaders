@@ -241,11 +241,18 @@ class ScreenerTest {
             "'volume': {'within': 5, 'average': 20, 'minRatio': '2'}",
             "'volume': {'within': 5, 'average': 20, 'minRatio': 2, 'candle': 'any'}",
             "'volume': {'within': 5, 'average': 20, 'minRatio': 2, 'minCount': 6}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': 1000000.0001}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': 0.00001}",
+            "'volume': {'within': 5, 'average': 20, 'minRatio': 1e999999999}",
             "'change': {'minRate': 3}",
             "'change': {'within': 5}",
             "'change': {'within': 5, 'minRate': '3'}",
             "'change': {'interval': 'month', 'within': 13, 'minRate': 3}",
             "'change': {'within': 5, 'minRate': 3, 'minCount': 6}",
+            "'change': {'within': 5, 'minRate': 1000000.0001}",
+            "'change': {'within': 5, 'minRate': -1000000.0001}",
+            "'change': {'within': 5, 'minRate': 0.00001}",
+            "'change': {'within': 5, 'minRate': -1e999999999}",
             "'bullishStreak': {}", "'bullishStreak': {'min': 1}", "'bullishStreak': {'min': 21}",
             "'bullishStreak': {'min': 2.5}",
             "'risingStreak': {}", "'risingStreak': {'min': 1}", "'risingStreak': {'min': 21}",
@@ -294,7 +301,9 @@ class ScreenerTest {
                     + " 'aboveMa50': null",
             "'candle': {'interval': null, 'within': 1, 'type': 'bullish', 'minCount': null},"
                     + " 'volume': {'within': 1, 'average': 5, 'minRatio': 1, 'candle': null},"
-                    + " 'psychology': {'min': null, 'max': 0}, 'aboveMa50': {'interval': null}"})
+                    + " 'psychology': {'min': null, 'max': 0}, 'aboveMa50': {'interval': null}",
+            "'volume': {'within': 1, 'average': 5, 'minRatio': 0.0001}, 'change': {'within': 1, 'minRate': 1000000}",
+            "'volume': {'within': 1, 'average': 5, 'minRatio': 1000000}, 'change': {'within': 1, 'minRate': -1000000}"})
     void 범위의_양_끝과_null은_받는다(String fields) {
         assertCounts(search(fields.replace('\'', '"')), 0, 0);
     }
