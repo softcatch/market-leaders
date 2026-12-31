@@ -25,7 +25,7 @@ main:focus-visible{outline:0}
 .brand{font-weight:600;font-size:var(--fs-l);white-space:nowrap}
 .nav{display:flex;gap:20px;height:100%}
 /* 밑줄(::after)은 글자와 같은 열에 있어 칸이 넓어져도 글자 폭을 따른다 */
-.nav a{display:grid;grid-template-rows:1fr 4px;justify-content:center;align-items:center;padding-top:4px;color:var(--ink-2);white-space:nowrap}
+.nav a{display:grid;grid-template-rows:minmax(0,1fr) 4px;justify-content:center;align-items:center;padding-top:4px;color:var(--ink-2);white-space:nowrap}
 .nav a::after{content:"";height:4px}
 .nav a[aria-current]{color:var(--ink);font-weight:600}.nav a[aria-current]::after{background:var(--rule)}
 .find{position:relative;margin-left:auto;width:230px}
