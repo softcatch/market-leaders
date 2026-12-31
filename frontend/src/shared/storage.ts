@@ -22,16 +22,20 @@ function parse(text: string | null): unknown {
 
 export const load = (key: string) => parse(read(key))
 
-export function save(key: string, value: unknown) {
+// 브라우저에 저장했으면 true, 메모리에만 두었으면 false를 돌려준다
+export function save(key: string, value: unknown): boolean {
   const text = JSON.stringify(value)
+  let saved = true
   try {
     localStorage.getItem(key) // 읽지 못하는데 쓰면 화면이 모르는 기존 저장값을 덮는다
     localStorage.setItem(key, text)
     memory.delete(key)
   } catch {
     memory.set(key, text)
+    saved = false
   }
   listeners.forEach((listener) => listener())
+  return saved
 }
 
 function subscribe(listener: () => void) {

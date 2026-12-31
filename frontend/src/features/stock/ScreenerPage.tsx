@@ -17,9 +17,10 @@ import { STOCK_SORTS } from '../../shared/sortStocks.ts'
 import { StockTable } from '../../shared/StockTable.tsx'
 import { showToast } from '../../shared/toast.ts'
 import { ConditionRow } from './ConditionRow.tsx'
+import { SaveForm } from './SaveForm.tsx'
 import {
-  changeField, type Condition, DEFINITIONS, errorsOf, type Key, KEYS, parseConditions, toRequest,
-  type Values,
+  changeField, type Condition, DEFINITIONS, errorsOf, type Key, KEYS, loadScreens, parseConditions, SAVE_FAILED,
+  type SavedScreen, saveScreens, toRequest, useScreens, type Values,
 } from './screenConditions.ts'
 import './screener.css'
 
@@ -62,6 +63,11 @@ export function ScreenerPage() {
   // 마지막으로 검색한 조건. 검색한 적이 없거나 주소의 조건이 틀렸으면 undefined다
   const searched = unknownSector ? undefined : asked
   const picked = draft ?? searched ?? NONE
+
+  const screens = useScreens()
+  const [saving, setSaving] = useState(false)
+  // 저장할 조건이 없어지면 저장 칸을 닫는다
+  if (saving && picked.length === 0) setSaving(false)
 
   // 시장은 주소에 없다. 바뀌면 주소에서 쪽 번호가 빠지기 전에도 1쪽으로 보아, 새 시장의 이전 쪽을 부르지 않는다
   const [seenMarket, setSeenMarket] = useState(market)
@@ -115,7 +121,21 @@ export function ScreenerPage() {
     if (picked.length === 0 || isSame(picked, next)) return
     showToast(message, () => {
       flushSync(() => update(picked, []))
-      focusOn('.btn')
+      focusOn('[data-clear]')
+    })
+  }
+
+  const removeScreen = (screen: SavedScreen) => {
+    // 다른 탭에서 바꾼 것을 지우지 않도록 저장된 값을 다시 읽는다
+    const before = loadScreens()
+    const others = (list: SavedScreen[]) => list.filter(({ name }) => name !== screen.name)
+    saveScreens(others(before))
+    focusChip(KEYS[0])
+    showToast('내 조건을 삭제했습니다.', () => {
+      const now = loadScreens()
+      if (others(now).length < now.length) return
+      const index = before.findIndex(({ name }) => name === screen.name)
+      if (!saveScreens(now.toSpliced(index, 0, screen))) showToast(SAVE_FAILED)
     })
   }
 
@@ -140,14 +160,18 @@ export function ScreenerPage() {
     })
   }
 
+  // 틀린 값이 있으면 알리고 그 칸으로 초점을 옮긴다
+  const check = () => {
+    const wrong = picked.filter((condition) => !isValid(condition)).map(([key]) => key)
+    if (wrong.length === 0) return true
+    flushSync(() => setFlagged(wrong))
+    focusOn('[aria-invalid=true]')
+    return false
+  }
+
   const search = (event: SyntheticEvent) => {
     event.preventDefault()
-    const wrong = picked.filter((condition) => !isValid(condition)).map(([key]) => key)
-    if (wrong.length > 0) {
-      flushSync(() => setFlagged(wrong))
-      focusOn('[aria-invalid=true]')
-      return
-    }
+    if (!check()) return
     set({ q: JSON.stringify(picked) })
     // 같은 요청이면 주소를 바꿔도 다시 보내지 않으므로, 실패했을 때만 직접 보낸다
     if (searched && isError && hashKey(queryOf(picked, 1).queryKey) === hashKey(current.queryKey)) void refetch()
@@ -182,6 +206,22 @@ export function ScreenerPage() {
               거래량이 터진 양봉
             </button>
           </dd>
+          <dt>내 조건</dt>
+          <dd>
+            <div className="my">
+              {screens.map((screen) => (
+                <span key={screen.name}>
+                  <button type="button" onClick={() => replaceAll(screen.conds, '고른 조건을 바꿨습니다.')}>
+                    {screen.name}
+                  </button>
+                  <button type="button" aria-label={`${screen.name} 삭제`} onClick={() => removeScreen(screen)}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <small>이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 사라집니다.</small>
+          </dd>
           <dt id="chips-title">조건</dt>
           <dd role="group" aria-labelledby="chips-title">
             {KEYS.map((key) => (
@@ -201,6 +241,17 @@ export function ScreenerPage() {
           type="button"
           className="btn"
           disabled={picked.length === 0}
+          aria-expanded={saving}
+          aria-controls="save-form"
+          onClick={() => setSaving(!saving)}
+        >
+          지금 조건 저장
+        </button>
+        <button
+          type="button"
+          className="btn"
+          data-clear
+          disabled={picked.length === 0}
           onClick={() => {
             replaceAll([], '조건을 모두 풀었습니다.')
             focusChip(KEYS[0])
@@ -209,6 +260,16 @@ export function ScreenerPage() {
           조건 모두 풀기
         </button>
       </div>
+      {saving && (
+        <SaveForm
+          conditions={picked}
+          check={check}
+          onClose={() => {
+            setSaving(false)
+            focusOn('[aria-controls=save-form]')
+          }}
+        />
+      )}
       <form noValidate onSubmit={search}>
         {picked.length > 0 && (
           <ol className="cond" role="list" aria-labelledby="picked-title">
