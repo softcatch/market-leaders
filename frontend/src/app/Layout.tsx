@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { StockSearch } from '../features/stock/StockSearch.tsx'
 import { Toast } from '../shared/Toast.tsx'
@@ -6,6 +7,12 @@ import { useDateLink } from '../shared/date/useAsOf.ts'
 export function Layout() {
   const { pathname } = useLocation()
   const withDate = useDateLink()
+
+  // ScrollRestoration은 데이터가 오기 전에 한 번만 되돌린다. 새로고침한 화면은 브라우저가 되돌리게 둔다
+  useEffect(() => {
+    window.history.scrollRestoration = 'auto'
+  }, [])
+
   return (
     <>
       <header className="top">
