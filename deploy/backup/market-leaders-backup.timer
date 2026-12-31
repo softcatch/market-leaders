@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Market Leaders DB backup
+
+[Timer]
+# 매일 배치(평일 14시, 16시)와 겹치지 않는 시각.
+OnCalendar=*-*-* 03:00:00 Asia/Seoul
+# 서버가 꺼져 있어 지나갔으면 켜진 뒤 실행한다.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
