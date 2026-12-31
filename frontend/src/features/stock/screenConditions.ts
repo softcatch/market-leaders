@@ -217,6 +217,7 @@ export type SavedScreen = { name: string; conds: Condition[] }
 
 const SCREENS = 'ml.screens'
 export const SCREENS_MAX = 20
+export const SCREENS_FULL = `${SCREENS_MAX}개까지 저장할 수 있습니다. 하나를 삭제한 뒤 저장해 주세요.`
 export const SCREEN_NAME_MAX = 20
 export const SAVE_FAILED = '브라우저에 저장하지 못했습니다. 이 화면을 닫으면 사라집니다.'
 

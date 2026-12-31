@@ -20,7 +20,7 @@ import { ConditionRow } from './ConditionRow.tsx'
 import { SaveForm } from './SaveForm.tsx'
 import {
   changeField, type Condition, DEFINITIONS, errorsOf, type Key, KEYS, loadScreens, parseConditions, SAVE_FAILED,
-  type SavedScreen, saveScreens, toRequest, useScreens, type Values,
+  type SavedScreen, SCREENS_FULL, SCREENS_MAX, saveScreens, toRequest, useScreens, type Values,
 } from './screenConditions.ts'
 import './screener.css'
 
@@ -136,6 +136,8 @@ export function ScreenerPage() {
     showToast('내 조건을 삭제했습니다.', () => {
       const now = loadScreens()
       if (others(now).length < now.length) return
+      // 그 사이 다른 탭에서 저장해 가득 찼으면, 되돌릴 때 맨 뒤 조건이 잘려 나간다
+      if (now.length >= SCREENS_MAX) return showToast(SCREENS_FULL)
       const index = before.findIndex(({ name }) => name === screen.name)
       if (!saveScreens(now.toSpliced(index, 0, screen))) showToast(SAVE_FAILED)
     })

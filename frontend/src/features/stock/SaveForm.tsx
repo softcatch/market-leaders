@@ -1,7 +1,7 @@
 import { type SyntheticEvent, useState } from 'react'
 import { showToast } from '../../shared/toast.ts'
 import {
-  type Condition, loadScreens, SCREEN_NAME_MAX, SCREENS_MAX, saveScreens, SAVE_FAILED,
+  type Condition, loadScreens, SCREEN_NAME_MAX, SCREENS_FULL, SCREENS_MAX, saveScreens, SAVE_FAILED,
 } from './screenConditions.ts'
 
 type Props = {
@@ -33,9 +33,7 @@ export function SaveForm({ conditions, check, onClose }: Props) {
     const screens = loadScreens()
     const index = screens.findIndex((screen) => screen.name === trimmed)
     if (index >= 0 && !overwrite) return say('같은 이름이 있습니다. 덮어쓸까요?', true)
-    if (index < 0 && screens.length >= SCREENS_MAX) {
-      return say(`${SCREENS_MAX}개까지 저장할 수 있습니다. 하나를 삭제한 뒤 저장해 주세요.`)
-    }
+    if (index < 0 && screens.length >= SCREENS_MAX) return say(SCREENS_FULL)
     const screen = { name: trimmed, conds: conditions }
     const saved = saveScreens(index < 0 ? [...screens, screen] : screens.with(index, screen))
     onClose()
