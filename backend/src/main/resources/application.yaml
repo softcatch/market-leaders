@@ -1,6 +1,18 @@
 spring:
   application:
     name: market-leaders
+  # 요청 본문의 모르는 필드와 타입이 다른 값("80", 80.0, 참/거짓 자리의 1)을 바꿔서 받지 않고 거절한다.
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+    # 큰 요청 본문을 한꺼번에 보내 메모리가 바닥나지 않게, 본문이 이 바이트 수를 넘으면 읽다가 거절한다.
+    factory:
+      constraints:
+        read:
+          max-document-length: 10000
   # 다른 주소의 DB를 쓸 때는 환경 변수 SPRING_DATASOURCE_URL로 바꾼다.
   datasource:
     url: jdbc:postgresql://127.0.0.1:15433/market_leaders
