@@ -20,7 +20,10 @@ const moveFocusToMain = (box: HTMLDivElement) => () => {
   if (box.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true })
 }
 
-export const LoadError = ({ onRetry }: RetryProps) => {
+export const LoadError = ({
+  onRetry,
+  message = '데이터를 불러오지 못했습니다.',
+}: RetryProps & { message?: string }) => {
   const client = useQueryClient()
   const retry = () => {
     onRetry()
@@ -33,7 +36,7 @@ export const LoadError = ({ onRetry }: RetryProps) => {
   }
   return (
     <div className="none" role="alert" ref={moveFocusToMain}>
-      데이터를 불러오지 못했습니다.
+      {message}
       <Retry onRetry={retry} />
     </div>
   )
