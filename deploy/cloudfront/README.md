@@ -29,7 +29,12 @@
 cd ~; export AWS_PAGER="" AWS_REGION=ap-southeast-2
 BUCKET=<화면 파일 버킷 이름>
 INSTANCE_ID=<서버의 인스턴스 ID>
+read -r PRIVATE_IP PRIVATE_DNS PUBLIC_IP VPC_ID SERVER_SG ACCOUNT <<< "$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --output text \
+  --query 'Reservations[0].[Instances[0].PrivateIpAddress,Instances[0].PrivateDnsName,Instances[0].PublicIpAddress,Instances[0].VpcId,Instances[0].SecurityGroups[0].GroupId,OwnerId]')"
+echo "공인 IP: $PUBLIC_IP"
 ```
+
+공인 IP가 EC2 콘솔에 나온 서버의 값과 같아야 합니다. 비었거나 `None`이거나 다르면 멈춥니다.
 
 bash는 `read`에 입력한 값을 기록에 남기지 않습니다. CloudShell이 따로 남기는지는 문서에서 찾지 못했습니다. 비밀 헤더 값은 서버 `.env`의 `ORIGIN_SECRET`과 같아야 합니다.
 
@@ -40,10 +45,15 @@ read -r -p '사용자 이름: ' CF_USER; read -rs -p '비밀번호: ' CF_PASS; e
 ```bash
 echo "이름 ${#CF_USER}자, 비밀번호 ${#CF_PASS}자, 비밀 헤더 ${#ORIGIN_SECRET}자"
 auth() { printf 'Basic %s' "$(printf '%s:%s' "$CF_USER" "$CF_PASS" | base64 | tr -d '\n')"; }
-fn_code() { sed "s/__AUTH_SHA256__/$(auth | sha256sum | cut -c1-64)/" viewer-request.js; }
+fn_code() { local js; js=$(<viewer-request.js); printf '%s\n' "${js/__AUTH_SHA256__/$(auth | sha256sum | cut -c1-64)}"; }
+event() { printf '{"version":"1.0","context":{"eventType":"viewer-request"},"viewer":{"ip":"192.0.2.1"},"request":{"method":"GET","uri":"/stocks/T00001","querystring":{},"headers":{%s},"cookies":{}}}' "$1"; }
+fn_test() { event "$1" | aws cloudfront test-function --name market-leaders-auth --if-match "$FN_ETAG" \
+  --event-object fileb:///dev/stdin --query 'TestResult.[FunctionErrorMessage,FunctionOutput]' --output text; }
+WRONG='"authorization":{"value":"Basic d3Jvbmc6d3Jvbmc="}'; FAKE='"authorization":{"value":"Basic ZmFrZTpmYWtl"}'
+need() { local v; for v; do [[ -n ${!v} && ${!v} != None ]] || { echo "$v 값이 없어 실행하지 않았습니다. 멈춥니다."; return 1; }; done; }
 ```
 
-비밀번호는 32자 이상, 비밀 헤더는 64자여야 합니다. 비밀번호가 비면 빈 비밀번호로 통과하는 함수가 만들어지니 멈춥니다.
+비밀번호는 32자 이상, 비밀 헤더는 64자여야 합니다. 다르면 멈춥니다. `need`는 뒤에 적은 값이 비면 명령을 실행하지 않게 합니다.
 
 **창이 끊기면** 변수와 함수가 사라집니다. 20~30분 입력이 없으면 명령이 실행 중이어도 [끊깁니다](https://docs.aws.amazon.com/cloudshell/latest/userguide/limits.html). 0단계를 다시 하고 아래를 실행합니다.
 
@@ -51,32 +61,35 @@ fn_code() { sed "s/__AUTH_SHA256__/$(auth | sha256sum | cut -c1-64)/" viewer-req
 OAC_ID=$(aws cloudfront list-origin-access-controls --query "OriginAccessControlList.Items[?Name=='market-leaders-web'].Id" --output text)
 VPC_ORIGIN_ID=$(aws cloudfront list-vpc-origins --query "VpcOriginList.Items[?Name=='market-leaders-server'].Id" --output text)
 read -r DIST_ID DOMAIN <<< "$(aws cloudfront list-distributions --query "DistributionList.Items[?Comment=='market-leaders'].[Id,DomainName]" --output text)"
-echo "$OAC_ID / $VPC_ORIGIN_ID / $DIST_ID $DOMAIN"
+FN_ARN=$(aws cloudfront describe-function --name market-leaders-auth --stage LIVE --query FunctionSummary.FunctionMetadata.FunctionARN --output text)
+CF_SG=$(aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$VPC_ID" "Name=group-name,Values=CloudFront-VPCOrigins-Service-SG*" --query 'SecurityGroups[].GroupId' --output text)
+echo "$OAC_ID / $VPC_ORIGIN_ID / $DIST_ID $DOMAIN / $CF_SG"; need FN_ARN
 ```
 
-비었거나 `None`이면 안 만든 것입니다. 지난 단계 중 1단계의 `FN_ARN=` 줄, 3단계의 첫 블록과 `CF_SG=` 줄(조회만 함), 필요한 함수를 정의한 줄을 다시 실행합니다. 그다음 끊긴 곳부터 하되, 이미 된 `create-`와 `authorize-` 명령은 건너뜁니다.
+비었거나 `None`이면 안 만든 것입니다. 끊긴 단계의 첫 블록부터 하되, 이미 된 `create-`와 `authorize-` 명령은 건너뜁니다.
 
 ## 1. 비밀번호 함수 `[승인]`
 
-비밀번호 없이 열리는 순간이 없게 배포보다 먼저 만듭니다.
+비밀번호 없이 열리는 순간이 없게 배포보다 먼저 만듭니다. AWS에 보낸 요청은 [CloudTrail](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/logging_using_cloudtrail.html)에 남을 수 있어, 시험에는 가짜 비밀번호만 보냅니다.
 
 ```bash
-fn_code | aws cloudfront create-function --name market-leaders-auth \
+CF_USER=fake CF_PASS=fake fn_code | aws cloudfront create-function --name market-leaders-auth \
   --function-config Comment=auth,Runtime=cloudfront-js-2.0 --function-code fileb:///dev/stdin \
   --query FunctionSummary.Status --output text
 FN_ETAG=$(aws cloudfront describe-function --name market-leaders-auth --query ETag --output text)
-event() { printf '{"version":"1.0","context":{"eventType":"viewer-request"},"viewer":{"ip":"192.0.2.1"},"request":{"method":"GET","uri":"/stocks/T00001","querystring":{},"headers":{%s},"cookies":{}}}' "$1"; }
-fn_test() { event "$1" | aws cloudfront test-function --name market-leaders-auth --if-match "$FN_ETAG" \
-  --event-object fileb:///dev/stdin --query 'TestResult.[FunctionErrorMessage,FunctionOutput]' --output text; }
-fn_test ''
-fn_test '"authorization":{"value":"Basic d3Jvbmc6d3Jvbmc="}'
-fn_test "\"authorization\":{\"value\":\"$(auth)\"}"
+fn_test ''; fn_test "$WRONG"; fn_test "$FAKE"
 ```
 
-앞의 둘은 `401`이고, 마지막은 `uri`가 `/index.html`이며 `authorization`이 없어야 합니다. 맞으면 게시합니다.
+앞의 둘은 `401`이고, 마지막은 `uri`가 `/index.html`이며 `authorization`이 없어야 합니다. 맞으면 실제 비밀번호로 바꿔 게시합니다. 가짜 비밀번호까지 셋 다 401일 때만 게시됩니다. 맞는 비밀번호는 5단계에서 확인합니다.
 
 ```bash
-aws cloudfront publish-function --name market-leaders-auth --if-match "$FN_ETAG" --query FunctionSummary.Status --output text
+if need CF_USER && (( ${#CF_PASS} >= 32 )) &&
+  FN_ETAG=$(aws cloudfront describe-function --name market-leaders-auth --query ETag --output text) &&
+  FN_ETAG=$(fn_code | aws cloudfront update-function --name market-leaders-auth --if-match "$FN_ETAG" \
+    --function-config Comment=auth,Runtime=cloudfront-js-2.0 --function-code fileb:///dev/stdin --query ETag --output text) &&
+  [[ $(fn_test '') == *401* && $(fn_test "$WRONG") == *401* && $(fn_test "$FAKE") == *401* ]]
+then aws cloudfront publish-function --name market-leaders-auth --if-match "$FN_ETAG" --query FunctionSummary.Status --output text
+else echo '게시하지 않았습니다. 멈춥니다.'; fi
 FN_ARN=$(aws cloudfront describe-function --name market-leaders-auth --stage LIVE --query FunctionSummary.FunctionMetadata.FunctionARN --output text)
 ```
 
@@ -110,8 +123,6 @@ OAC_ID=$(aws cloudfront create-origin-access-control --query OriginAccessControl
 공식 문서는 서버를 [프라이빗 서브넷](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html)에 두라고 합니다. 우리 서버는 퍼블릭 서브넷에 있어, 되는지 여기서 확인합니다.
 
 ```bash
-read -r PRIVATE_IP PRIVATE_DNS PUBLIC_IP VPC_ID SERVER_SG ACCOUNT <<< "$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --output text \
-  --query 'Reservations[0].[Instances[0].PrivateIpAddress,Instances[0].PrivateDnsName,Instances[0].PublicIpAddress,Instances[0].VpcId,Instances[0].SecurityGroups[0].GroupId,OwnerId]')"
 echo "$PRIVATE_IP"
 aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --query 'Reservations[0].Instances[0].SecurityGroups[].GroupId' --output text
 aws ec2 describe-security-groups --group-ids "$SERVER_SG" --query 'SecurityGroups[0].IpPermissions'
@@ -158,7 +169,7 @@ aws ec2 authorize-security-group-ingress --group-id "$SERVER_SG" --protocol tcp 
 - 나머지: S3에서 읽고 캐시합니다.
 
 ```bash
-read -r DIST_ID DOMAIN <<< "$(aws cloudfront create-distribution --query 'Distribution.[Id,DomainName]' --output text --distribution-config file:///dev/stdin <<JSON
+need BUCKET OAC_ID PRIVATE_DNS VPC_ORIGIN_ID ORIGIN_SECRET FN_ARN && read -r DIST_ID DOMAIN <<< "$(aws cloudfront create-distribution --query 'Distribution.[Id,DomainName]' --output text --distribution-config file:///dev/stdin <<JSON
 {
   "CallerReference": "market-leaders-$(date +%s)",
   "Comment": "market-leaders",
@@ -194,7 +205,7 @@ echo "$DIST_ID $DOMAIN"
 서버 `.env`의 `ORIGIN_SECRET_HEADER`를 바꿨다면 `OriginVerify`도 같게 바꿉니다. 이 배포만 S3를 읽게 합니다.
 
 ```bash
-aws s3api put-bucket-policy --bucket "$BUCKET" --policy file:///dev/stdin <<JSON
+need BUCKET ACCOUNT DIST_ID && aws s3api put-bucket-policy --bucket "$BUCKET" --policy file:///dev/stdin <<JSON
 {"Version": "2012-10-17", "Statement": [{
   "Effect": "Allow", "Principal": {"Service": "cloudfront.amazonaws.com"},
   "Action": "s3:GetObject", "Resource": "arn:aws:s3:::$BUCKET/*",
@@ -218,29 +229,31 @@ aws cloudfront get-distribution-config --id "$DIST_ID" --query 'DistributionConf
 자료를 옮기기 전에는 공개된 날짜가 없어 앱이 400(`DATE-002`)으로 답합니다. 비밀번호는 프로세스 목록에 보이지 않게 표준 입력으로 넘깁니다.
 
 ```bash
-code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
-login() { printf 'user = "%s:%s"\n' "$CF_USER" "$CF_PASS" | curl -s -K - "$@"; }
-for path in / /stocks/T00001 /assets/fake.js /api/trading-dates /api/stocks/T00001; do
+http_code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
+cf_curl() { printf 'user = "%s:%s"\n' "$CF_USER" "$CF_PASS" | curl -s -K - "$@"; }
+need DOMAIN CF_USER CF_PASS && for path in / /stocks/T00001 /assets/fake.js /api/trading-dates /api/stocks/T00001; do
   echo "$path"
-  code "https://$DOMAIN$path"
-  code -u ':' "https://$DOMAIN$path"
-  code -u 'wrong:wrong' "https://$DOMAIN$path"
-  login -o /dev/null -w '%{http_code}\n' "https://$DOMAIN$path"
-  code "https://$DOMAIN$path"
+  http_code "https://$DOMAIN$path"
+  http_code -u ':' "https://$DOMAIN$path"
+  http_code -u 'wrong:wrong' "https://$DOMAIN$path"
+  cf_curl -o /dev/null -w '%{http_code}\n' "https://$DOMAIN$path"
+  http_code "https://$DOMAIN$path"
 done
 ```
 
 경로마다 비밀번호 없음, 빈 값, 틀림, 맞음, 캐시된 뒤 다시 없음의 다섯 줄이 나옵니다. 네 번째는 화면 경로 3개가 `200`, `/api` 2개가 `400`이고 나머지는 모두 `401`이어야 합니다. `/api`가 403이면 서버까지 갔지만 비밀 헤더가 다른 것이고, 502나 504면 서버에 닿지 못한 것입니다. Nginx나 CloudFront도 400을 낼 수 있어 아래에서 본문을 봅니다. `DATE-002`가 든 JSON은 앱만 만듭니다.
 
 ```bash
-login "https://$DOMAIN/stocks/T00001"
-login "https://$DOMAIN/api/stocks/T00001"; echo
-login -w '\n%{http_code}\n' -H 'Content-Type: application/json' -d '{}' "https://$DOMAIN/api/screener"
-for i in 1 2; do login -o /dev/null -D - -H 'Accept-Encoding: gzip' "https://$DOMAIN/api/trading-dates" | grep -iE '^(HTTP|content-|x-cache|age)'; done
-code "http://$DOMAIN/"
-code "http://$DOMAIN/api/trading-dates"
-code "https://$BUCKET.s3.ap-southeast-2.amazonaws.com/index.html"
-for port in 22 80 443 5432 8080 18080; do echo "$port"; code --connect-timeout 5 "http://$PUBLIC_IP:$port/"; done
+need DOMAIN BUCKET PUBLIC_IP CF_USER CF_PASS && {
+cf_curl "https://$DOMAIN/stocks/T00001"
+cf_curl "https://$DOMAIN/api/stocks/T00001"; echo
+cf_curl -w '\n%{http_code}\n' -H 'Content-Type: application/json' -d '{}' "https://$DOMAIN/api/screener"
+for i in 1 2; do cf_curl -o /dev/null -D - -H 'Accept-Encoding: gzip' "https://$DOMAIN/api/trading-dates" | grep -iE '^(HTTP|content-|x-cache|age)'; done
+http_code "http://$DOMAIN/"
+http_code "http://$DOMAIN/api/trading-dates"
+http_code "https://$BUCKET.s3.ap-southeast-2.amazonaws.com/index.html"
+for port in 22 80 443 5432 8080 18080; do echo "$PUBLIC_IP:$port"; http_code --connect-timeout 5 "http://$PUBLIC_IP:$port/"; done
+}
 ```
 
 | 확인 | 지금 | 자료를 옮긴 뒤 #170에서 |
@@ -267,23 +280,14 @@ set_enabled() {
 }
 set_enabled false
 aws cloudfront wait distribution-deployed --id "$DIST_ID"
-login -o /dev/null -w '%{http_code}\n' "https://$DOMAIN/"
+aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.[DistributionConfig.Enabled,Status]' --output text
 ```
 
-`False`가 나오고, 마지막 명령은 200이 아니어야 합니다. 다시 켤 때는 `set_enabled true`입니다. 끝나면 `unset CF_PASS ORIGIN_SECRET`을 실행하고 창을 닫습니다. 새 창에서 끌 때는 "창이 끊기면"의 `DIST_ID` 줄과 위 블록만 실행합니다. 콘솔에서는 CloudFront > Distributions에서 Disable을 누릅니다.
+마지막 줄이 `False Deployed`여야 꺼진 것입니다. 다시 켤 때는 `set_enabled true`입니다. 끝나면 `unset CF_PASS ORIGIN_SECRET`을 실행하고 창을 닫습니다. 새 창에서 끌 때는 "창이 끊기면"의 `DIST_ID` 줄과 위 블록만 실행합니다. 콘솔에서는 CloudFront > Distributions에서 Disable을 누릅니다.
 
 ## 비밀번호 바꾸기
 
-새 비밀번호로 [0. 준비](#0-준비)를 다시 한 뒤 바꿉니다. 두 경로에 함께 적용됩니다.
-
-```bash
-FN_ETAG=$(aws cloudfront describe-function --name market-leaders-auth --query ETag --output text)
-FN_ETAG=$(fn_code | aws cloudfront update-function --name market-leaders-auth --if-match "$FN_ETAG" \
-  --function-config Comment=auth,Runtime=cloudfront-js-2.0 --function-code fileb:///dev/stdin --query ETag --output text)
-aws cloudfront publish-function --name market-leaders-auth --if-match "$FN_ETAG" --query FunctionSummary.Status --output text
-```
-
-몇 분 뒤 이전 비밀번호가 401, 새 비밀번호가 200인지 확인합니다.
+새 비밀번호로 [0. 준비](#0-준비)를 다시 한 뒤 1단계의 게시 블록(`if`로 시작)만 실행합니다. 두 경로에 함께 적용됩니다. 몇 분 뒤 이전 비밀번호가 401, 새 비밀번호가 200인지 확인합니다.
 
 ## 지우기
 
