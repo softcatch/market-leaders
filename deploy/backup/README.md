@@ -42,6 +42,8 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name market-leaders-backup 
   {"Effect":"Allow","Action":"ssm:GetParameter","Resource":"arn:aws:ssm:ap-southeast-2:'"$ACCOUNT"':parameter'"$SSM_PATH"'/SLACK_WEBHOOK_URL"}]}'
 ```
 
+중간에 실패하면 `create-bucket`부터 다시 하지 말고 실패한 명령부터 이어서 합니다. 아래 확인 결과가 맞기 전에는 백업을 올리지 않습니다.
+
 확인합니다. 차례로 `true` 4개, `AES256`, 14일과 1일 규칙이 나와야 합니다.
 
 ```bash
@@ -128,7 +130,7 @@ systemctl reset-failed market-leaders-backup; systemctl start market-leaders-bac
 APP_BLUE_IMAGE=none JOB_IMAGE=none bash release.sh compose exec postgres psql -U market_leaders -d market_leaders -c 'VACUUM (ANALYZE)'
 ```
 
-**쓰던 서버의 자료가 망가졌을 때**는 앱을 멈추고, 지금 DB의 이름을 바꿔 남겨 둔 채 빈 DB를 만듭니다. 그다음 위의 2~4번을 하고 앱을 켭니다.
+**쓰던 서버의 자료가 망가졌을 때**는 앱을 멈추고, 지금 DB의 이름을 바꿔 남겨 둔 채 빈 DB를 만듭니다. 그다음 위의 2~4번을 하고 앱을 켠 뒤 받은 파일을 지웁니다.
 
 ```bash
 bash release.sh compose stop app-blue
@@ -138,6 +140,7 @@ bash release.sh compose exec postgres psql -v ON_ERROR_STOP=1 -U market_leaders 
 
 ```bash
 bash release.sh compose start app-blue
+rm /var/tmp/restore.dump
 ```
 
 디스크에 DB 두 벌이 들어갈 자리가 있는지 `df -h`로 먼저 봅니다. `market_leaders_old`는 개발자가 확인한 뒤 지웁니다.
@@ -193,7 +196,13 @@ rm <내려받은 파일>
    ```
 
    3번의 3단계로 복원하고, 행 수가 2에서 적은 것과 모두 같은지 봅니다. 다르면 멈춥니다.
-4. 이전 서버와 같은 커밋 SHA로 앱을 켭니다: `bash release.sh deploy <커밋 SHA 40자>`
+4. 이전 서버와 같은 커밋 SHA로 앱을 켜고 받은 파일을 지웁니다.
+
+   ```bash
+   bash release.sh deploy <커밋 SHA 40자>
+   rm /var/tmp/restore.dump
+   ```
+
 5. `[승인]` [CloudFront와 비밀번호](../cloudfront/README.md), [자동 차단기](../breaker/README.md)를 만들고 서버에 직접 접속되지 않는지 확인합니다.
 6. 화면 파일을 올리고([방법](../README.md#화면-파일-올리기)) 도메인을 새 CloudFront로 바꿉니다.
 7. 새 서버의 `.env`를 `BATCH_ENABLED=true`로 고치고 `bash release.sh compose up -d --no-deps --wait app-blue`를 실행합니다. 이 문서의 2번으로 매일 백업도 켭니다. 다음 배치가 정상으로 끝났다는 알림을 확인합니다.
@@ -205,6 +214,8 @@ rm <내려받은 파일>
 
 - 백업이 14일 넘게 멈추면 S3의 백업이 모두 사라집니다. 한 달에 한 번 연습할 때 최신 백업의 날짜도 봅니다.
 - 서버가 멈춰 있으면 백업도 실패 알림도 없습니다.
+- `/etc/market-leaders/backup.env`가 없거나 `SSM_PATH`가 비어 있어도 백업과 실패 알림이 모두 없습니다.
 - 마지막 백업 뒤의 자료는 최대 하루치를 잃을 수 있습니다. 시세는 다시 수집할 수 있습니다.
 - 서버 권한을 빼앗기면 같은 이름으로 덮어써 백업을 망가뜨릴 수 있습니다. 지울 수는 없습니다.
+- 서버를 빼앗긴 뒤에 만들어졌거나 바뀐 백업은 복원하지 않습니다.
 - AWS 밖 사본: 장소와 주기를 개발자가 정한 뒤 추가합니다. 그때까지는 AWS 계정을 잃으면 백업도 잃습니다.
