@@ -21,7 +21,7 @@ export function useAsOf() {
   return { date, ready, dayWord: date ? '이날' : '오늘' }
 }
 
-// 주소의 다른 값은 두고 date만 바꾼다. undefined면 최근 날짜다
+// 주소의 다른 값은 두고 date를 바꾼다. 날짜가 바뀌면 1쪽부터 본다. undefined면 최근 날짜다
 export function useSetDate() {
   const [, setParams] = useSearchParams()
   return (date: string | undefined) =>
@@ -29,10 +29,11 @@ export function useSetDate() {
       (params) => {
         if (date) params.set('date', date)
         else params.delete('date')
+        params.delete('page')
         return params
       },
       // 휴대폰은 날짜 칸을 떠나자마자 클릭이 오므로, 그 클릭이 옛 날짜를 쓰지 않게 바로 다시 그린다
-      { flushSync: true },
+      { flushSync: true, preventScrollReset: true },
     )
 }
 

@@ -8,10 +8,11 @@ import { BackButton } from '../../shared/BackButton.tsx'
 import { DatePicker } from '../../shared/date/DatePicker.tsx'
 import { PastNotice } from '../../shared/date/PastNotice.tsx'
 import { useAsOf } from '../../shared/date/useAsOf.ts'
+import { useListParams } from '../../shared/listParams.ts'
 import { useMarket } from '../../shared/market.ts'
 import { MarketFilter } from '../../shared/MarketFilter.tsx'
 import { LoadError, Loading } from '../../shared/RequestStatus.tsx'
-import { type Sort, sortStocks } from '../../shared/sortStocks.ts'
+import { sortStocks, STOCK_SORTS } from '../../shared/sortStocks.ts'
 import { StockTable } from '../../shared/StockTable.tsx'
 import { IndexChart } from './IndexChart.tsx'
 import { marketName } from './marketName.ts'
@@ -26,6 +27,8 @@ const PERIODS = [
   [756, '3년'],
   [Infinity, '전체'],
 ] as const
+// 소속 종목 표에는 산업군 열이 없다
+const SORT_KEYS = STOCK_SORTS.filter((key) => key !== 'sector')
 const BENCHMARKS = ['KOSPI', 'KOSDAQ'] as const
 
 const defaultBenchmark = (market: MarketScope): Market => (market === 'KOSDAQ' ? 'KOSDAQ' : 'KOSPI')
@@ -60,7 +63,8 @@ function Detail({ id }: { id: number }) {
   const { date, ready } = useAsOf()
   const [market] = useMarket()
   const [days, setDays] = useState<number>(126)
-  const [sort, setSort] = useState<Sort>({ key: 'rs', dir: 'desc' })
+  const { sortOf, setSort } = useListParams()
+  const sort = sortOf(SORT_KEYS)
   const [benchmark, setBenchmark] = useState(() => defaultBenchmark(market))
   // 요청을 보내기 전에 되돌려, 이전 시장의 비교 지수를 부르지 않는다
   const [seenMarket, setSeenMarket] = useState(market)

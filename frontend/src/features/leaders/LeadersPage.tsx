@@ -4,11 +4,12 @@ import { leadersQuery } from '../../shared/api/queries.ts'
 import { DatePicker } from '../../shared/date/DatePicker.tsx'
 import { PastNotice } from '../../shared/date/PastNotice.tsx'
 import { useAsOf } from '../../shared/date/useAsOf.ts'
+import { useListParams } from '../../shared/listParams.ts'
 import { useMarket } from '../../shared/market.ts'
 import { MarketFilter } from '../../shared/MarketFilter.tsx'
 import { LoadError, Loading } from '../../shared/RequestStatus.tsx'
 import { save, useSaved } from '../../shared/storage.ts'
-import { type LeaderSort, LeadersTable } from './LeadersTable.tsx'
+import { LeadersTable } from './LeadersTable.tsx'
 import '../../shared/table.css'
 import './leaders.css'
 
@@ -20,12 +21,13 @@ const TABS = [
   ['breakout', '돌파'],
   ['near', '근접'],
 ] as const
+const TAB_VALUES = TABS.map(([value]) => value)
 
 export function LeadersPage() {
   const { date, ready, dayWord } = useAsOf()
   const [market] = useMarket()
-  const [tab, setTab] = useState<'breakout' | 'near'>('breakout')
-  const [sort, setSort] = useState<LeaderSort>({ key: 'rs', dir: 'desc' })
+  const { oneOf, set } = useListParams()
+  const tab = oneOf('tab', TAB_VALUES, 'breakout')
   const maxGap = useSaved(NEAR, toNear)
   // 숫자를 지우고 새로 치는 동안에는 0을 채우지 않고 빈칸으로 둔다
   const [blank, setBlank] = useState(false)
@@ -57,7 +59,7 @@ export function LeadersPage() {
       <PastNotice asOf={data?.asOf} />
       <div className="tabs" role="tablist">
         {TABS.map(([value, label]) => (
-          <button key={value} type="button" role="tab" aria-selected={value === tab} onClick={() => setTab(value)}>
+          <button key={value} type="button" role="tab" aria-selected={value === tab} onClick={() => set({ tab: value })}>
             {label} <span>{data?.data.counts[value]}</span>
           </button>
         ))}
@@ -92,7 +94,7 @@ export function LeadersPage() {
       </div>
       <div aria-live="polite">
         {!waiting ? (
-          <LeadersTable stocks={stocks} near={tab === 'near'} sort={sort} onSort={setSort} />
+          <LeadersTable stocks={stocks} near={tab === 'near'} />
         ) : isError ? (
           <LoadError onRetry={refetch} />
         ) : (

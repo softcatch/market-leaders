@@ -1,4 +1,4 @@
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { Link, NavLink, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { StockSearch } from '../features/stock/StockSearch.tsx'
 import { Toast } from '../shared/Toast.tsx'
 import { useDateLink } from '../shared/date/useAsOf.ts'
@@ -36,6 +36,7 @@ export function Layout() {
         </div>
       </footer>
       <Toast />
+      <ScrollRestoration />
     </>
   )
 }
