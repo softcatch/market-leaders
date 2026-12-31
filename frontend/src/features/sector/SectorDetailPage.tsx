@@ -4,6 +4,7 @@ import { useParams } from 'react-router'
 import { ApiError } from '../../shared/api/client.ts'
 import { sectorQuery, sectorSeriesQuery, stocksQuery } from '../../shared/api/queries.ts'
 import type { Market, MarketFilter as MarketScope, SectorDetail } from '../../shared/api/types.ts'
+import { BackButton } from '../../shared/BackButton.tsx'
 import { DatePicker } from '../../shared/date/DatePicker.tsx'
 import { PastNotice } from '../../shared/date/PastNotice.tsx'
 import { useAsOf } from '../../shared/date/useAsOf.ts'
@@ -32,9 +33,14 @@ const defaultBenchmark = (market: MarketScope): Market => (market === 'KOSDAQ' ?
 const isUnavailable = (error: Error | null) => error instanceof ApiError && error.code === 'SECTOR-001'
 
 const SectorUnavailable = () => (
-  <div className="none" role="status">
-    볼 수 없는 산업군입니다.
-  </div>
+  <>
+    <div className="title">
+      <BackButton />
+    </div>
+    <div className="none" role="status">
+      볼 수 없는 산업군입니다.
+    </div>
+  </>
 )
 
 export function SectorDetailPage() {
@@ -84,7 +90,10 @@ function Detail({ id }: { id: number }) {
   return (
     <>
       <div className="head">
-        <h1>{name}</h1>
+        <div className="who">
+          <BackButton />
+          <h1>{name}</h1>
+        </div>
         <DatePicker />
       </div>
       <PastNotice asOf={detail.data?.asOf} />

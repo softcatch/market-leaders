@@ -49,6 +49,13 @@ main:focus-visible{outline:0}
 .star svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.6}
 .star[aria-pressed=true]{color:var(--ink)} .star[aria-pressed=true] svg{fill:currentColor}
 
+/* 제목 묶음. 줄이 바뀌어도 뒤로 버튼과 이름, 산업군과 별은 떨어지지 않는다. 버튼의 바깥 여백은 화살표 끝을 본문 왼쪽 선에 맞추고 제목 줄이 높아지지 않게 한다 */
+.who{display:flex;align-items:center;gap:10px;min-width:0}
+.back{flex:none;width:40px;height:40px;margin:-6px -6px -6px -12px;display:grid;place-items:center;border-radius:8px;color:var(--ink-2)}
+.back:focus-visible{outline-offset:-2px}
+.back:hover{background:var(--wash);color:var(--ink)}
+.back svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6}
+
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:2px}
 .seg button{height:32px;padding:0 12px;color:var(--ink-2);border-left:1px solid var(--line);white-space:nowrap}
 .seg button:first-child{border-left:0}
