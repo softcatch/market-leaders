@@ -56,13 +56,15 @@ export function ScreenerPage() {
   const askedSector = asked?.find(([key]) => key === 'sector')?.[1].id
   const groups = useQuery({ ...sectorGroupsQuery(), enabled: has(draft ?? asked ?? NONE, 'sector') })
   // 목록을 받지 못했으면 번호의 형식만 확인한다
-  const unknownSector =
-    askedSector !== undefined &&
-    groups.data !== undefined &&
-    !groups.data.some(({ sectors }) => sectors.some(({ id }) => id === Number(askedSector)))
+  const isUnknown = (sector: string) =>
+    groups.data !== undefined && !groups.data.some(({ sectors }) => sectors.some(({ id }) => id === Number(sector)))
+  const unknownSector = askedSector !== undefined && isUnknown(askedSector)
   // 마지막으로 검색한 조건. 검색한 적이 없거나 주소의 조건이 틀렸으면 undefined다
   const searched = unknownSector ? undefined : asked
-  const picked = draft ?? searched ?? NONE
+  // 저장된 조건에 목록에서 없어진 산업군이 있으면 고르지 않은 것으로 본다
+  const picked = (draft ?? searched ?? NONE).map((condition): Condition =>
+    condition[0] === 'sector' && isUnknown(condition[1].id) ? ['sector', DEFINITIONS.sector.initial] : condition,
+  )
 
   const screens = useScreens()
   const [saving, setSaving] = useState(false)
