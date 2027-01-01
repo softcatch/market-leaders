@@ -2,7 +2,13 @@
 
 화면(비공개 S3)과 `/api`(서버의 Nginx)를 CloudFront로 묶고 비밀번호를 겁니다. 개발자가 실행합니다.
 
-**아직 AWS에서 실행해 보지 않았습니다.** 명령은 입력 형식만 확인했습니다. 결과가 적힌 것과 다르면 다음 단계로 가지 않습니다.
+**AWS에서 배포를 만들어 5단계 시험을 통과했습니다.** 결과가 적힌 것과 다르면 다음 단계로 가지 않습니다.
+
+- 비밀번호가 없거나 비었거나 틀리면 401, 맞으면 화면은 200, `/api`는 400(`DATE-002`)이었습니다. `/api`는 캐시되지 않았습니다.
+- VPC 오리진은 퍼블릭 서브넷의 서버에서도 됐고, 서버 공인 IP의 포트 6개는 모두 막혀 있었습니다.
+- **`# AWS 미실행`이 붙은 블록은 그 뒤에 새로 쓰거나 바꾼 것이라 AWS에서 실행하지 않았습니다.** 결과를 더 꼼꼼히 봅니다.
+
+지킬 것:
 
 - `[승인]`이 붙은 단계는 실행 직전에 개발자의 승인을 다시 받습니다. 자원을 만들거나 요금이 생깁니다.
 - 비밀번호, 해시, 비밀 헤더 값, 계정 번호, 버킷 이름, 배포 ID, 서버 주소를 저장소, 이슈, PR에 적지 않습니다.
@@ -21,25 +27,46 @@
 ## 0. 준비
 
 - 서버에 앱과 Nginx가 떠 있고, 서버의 보안 그룹에 밖에서 들어오는 규칙이 없어야 합니다.
-- 시드니(`ap-southeast-2`) CloudShell을 VPC 환경이 아닌 기본 창으로 열고, `viewer-request.js`를 작업(Actions) > 파일 업로드로 올립니다.
+- CloudShell을 VPC 환경이 아닌 기본 창으로 엽니다. 간편 가입 계정은 콘솔에 리전 메뉴가 없으니 시드니(`ap-southeast-2`) 리전은 아래 명령으로 정합니다.
 - 기본 셸인 bash를 그대로 씁니다. 비밀번호와 비밀 헤더 값을 파일로 남기지 않습니다.
-- 비밀번호는 비밀번호 관리자에서 영문자와 숫자 32자 이상으로 무작위로 만듭니다. 사용자 이름에는 `:`과 공백을 쓰지 않습니다.
+- 비밀번호는 암호 앱이 만든 무작위 값을 그대로 씁니다. 20자 이상이면 됩니다. 사용자 이름에는 `:`과 공백을 쓰지 않습니다.
 
 ```bash
+# AWS 미실행
 cd ~; export AWS_PAGER="" AWS_REGION=ap-southeast-2
-BUCKET=<화면 파일 버킷 이름>
-INSTANCE_ID=<서버의 인스턴스 ID>
-read -r PRIVATE_IP PRIVATE_DNS PUBLIC_IP VPC_ID SERVER_SG ACCOUNT <<< "$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --output text \
+need() { local v; for v; do [[ ${!v} != None && ${!v} =~ ^[^[:space:]]+$ ]] || { echo "$v 값이 없거나 2개 이상이라 실행하지 않았습니다. 멈춥니다."; return 1; }; done; }
+find_bucket() { aws s3api list-buckets --query "Buckets[?starts_with(Name, 'market-leaders-web-')].Name" --output text; }
+BUCKET=$(find_bucket); need BUCKET
+INSTANCE_ID=$(aws ec2 describe-instances --filters Name=tag:Name,Values=market-leaders Name=instance-state-name,Values=running \
+  --query 'Reservations[].Instances[].InstanceId' --output text)
+need INSTANCE_ID && read -r PRIVATE_IP PRIVATE_DNS PUBLIC_IP VPC_ID SERVER_SG ACCOUNT <<< "$(aws ec2 describe-instances --instance-ids "$INSTANCE_ID" --output text \
   --query 'Reservations[0].[Instances[0].PrivateIpAddress,Instances[0].PrivateDnsName,Instances[0].PublicIpAddress,Instances[0].VpcId,Instances[0].SecurityGroups[0].GroupId,OwnerId]')"
 echo "공인 IP: $PUBLIC_IP"
 ```
 
-공인 IP가 EC2 콘솔에 나온 서버의 값과 같아야 합니다. 비었거나 `None`이거나 다르면 멈춥니다.
+`need`는 뒤에 적은 값이 정확히 1개가 아니면 명령을 실행하지 않게 합니다. 처음 만들 때는 `BUCKET 값이 없거나`가 나와도 정상이고 2단계에서 만듭니다. 공인 IP가 EC2 콘솔에 나온 서버의 값과 같아야 합니다. 비었거나 `None`이거나 다르면 멈춥니다.
 
-bash는 `read`에 입력한 값을 기록에 남기지 않습니다. CloudShell이 따로 남기는지는 문서에서 찾지 못했습니다. 비밀 헤더 값은 서버 `.env`의 `ORIGIN_SECRET`과 같아야 합니다.
+함수 파일은 커밋을 지정해 받습니다. `viewer-request.js: OK`가 나와야 합니다. 다르면 파일을 지우니 멈춥니다. 파일이 바뀌면 `COMMIT`과 해시도 바꿉니다.
 
 ```bash
-read -r -p '사용자 이름: ' CF_USER; read -rs -p '비밀번호: ' CF_PASS; echo; read -rs -p '비밀 헤더 값: ' ORIGIN_SECRET; echo
+# AWS 미실행
+COMMIT=bd10a4c9b9fc6af66d66ea9ca4feb7fcacad1b4c
+curl -fsSO "https://raw.githubusercontent.com/softcatch/market-leaders/$COMMIT/deploy/cloudfront/viewer-request.js" &&
+  echo '7cc6d029e1b417ad67571b53e40994b4873506857b80687e4d6ad500ccfa3579  viewer-request.js' | sha256sum -c || rm -f viewer-request.js
+```
+
+bash는 `read`에 입력한 값을 기록에 남기지 않습니다. CloudShell이 따로 남기는지는 문서에서 찾지 못했습니다.
+
+```bash
+read -r -p '사용자 이름: ' CF_USER; read -rs -p '비밀번호: ' CF_PASS; echo
+```
+
+비밀 헤더 값은 서버가 쓰는 SSM의 값을 변수로만 받습니다. `<SSM 경로>`는 서버 `.env`의 `SSM_PATH`입니다. `ORIGIN_SECRET`을 출력하지 않습니다.
+
+```bash
+# AWS 미실행
+SSM_PATH='<SSM 경로>'
+ORIGIN_SECRET=$(aws ssm get-parameter --name "$SSM_PATH/ORIGIN_SECRET" --with-decryption --query Parameter.Value --output text)
 ```
 
 ```bash
@@ -50,10 +77,9 @@ event() { printf '{"version":"1.0","context":{"eventType":"viewer-request"},"vie
 fn_test() { event "$1" | aws cloudfront test-function --name market-leaders-auth --if-match "$FN_ETAG" \
   --event-object fileb:///dev/stdin --query 'TestResult.[FunctionErrorMessage,FunctionOutput]' --output text; }
 WRONG='"authorization":{"value":"Basic d3Jvbmc6d3Jvbmc="}'; FAKE='"authorization":{"value":"Basic ZmFrZTpmYWtl"}'
-need() { local v; for v; do [[ ${!v} != None && ${!v} =~ ^[^[:space:]]+$ ]] || { echo "$v 값이 없거나 2개 이상이라 실행하지 않았습니다. 멈춥니다."; return 1; }; done; }
 ```
 
-비밀번호는 32자 이상, 비밀 헤더는 64자여야 합니다. 다르면 멈춥니다. `need`는 뒤에 적은 값이 정확히 1개가 아니면 명령을 실행하지 않게 합니다.
+비밀번호는 20자 이상, 비밀 헤더는 64자여야 합니다. 다르면 멈춥니다.
 
 **창이 끊기면** 변수와 함수가 사라집니다. 20~30분 입력이 없으면 명령이 실행 중이어도 [끊깁니다](https://docs.aws.amazon.com/cloudshell/latest/userguide/limits.html). 0단계를 다시 하고 아래를 실행합니다.
 
@@ -66,9 +92,11 @@ CF_SG=$(aws ec2 describe-security-groups --filters "Name=vpc-id,Values=$VPC_ID" 
 echo "$OAC_ID / $VPC_ORIGIN_ID / $DIST_ID $DOMAIN / $CF_SG"; need FN_ARN
 ```
 
-비었거나 `None`이면 안 만든 것입니다. 끊긴 단계의 첫 블록부터 하되, 이미 된 `create-`와 `authorize-` 명령은 건너뜁니다. 이미 올린 파일과 넣은 규칙 때문에 2단계의 `0`은 `1`로, 3단계의 `[]`는 `CF_SG`에서 오는 80번 규칙 1개로 나와도 정상입니다.
+비었거나 `None`이면 안 만든 것입니다. 끊긴 단계의 첫 블록부터 하되, 이미 된 `create-`와 `authorize-` 명령은 건너뜁니다. **1단계의 첫 블록은 실제 비밀번호를 게시했으면 다시 하지 않습니다.** 이미 올린 파일과 넣은 규칙 때문에 2단계의 `0`은 `1`로, 3단계의 `[]`는 `CF_SG`에서 오는 80번 규칙 1개로 나와도 정상입니다.
 
 ## 1. 비밀번호 함수 `[승인]`
+
+**실제 비밀번호를 게시한 뒤에는 바로 아래 블록을 다시 하지 않습니다.** 블록 안의 가짜 비밀번호는 공개된 값이라, 게시되면 누구나 들어옵니다.
 
 비밀번호 없이 열리는 순간이 없게 배포보다 먼저 만듭니다. AWS에 보낸 요청은 [CloudTrail](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/logging_using_cloudtrail.html)에 남을 수 있어, 시험에는 가짜 비밀번호만 보냅니다.
 
@@ -83,7 +111,8 @@ fn_test ''; fn_test "$WRONG"; fn_test "$FAKE"
 앞의 둘은 `401`이고, 마지막은 `uri`가 `/index.html`이며 `authorization`이 없어야 합니다. 맞으면 실제 비밀번호로 바꿔 게시합니다. 가짜 비밀번호까지 셋 다 401일 때만 게시됩니다. 맞는 비밀번호는 5단계에서 확인합니다.
 
 ```bash
-if need CF_USER && (( ${#CF_PASS} >= 32 )) &&
+# AWS 미실행(20자 기준만 바꿈)
+if need CF_USER && (( ${#CF_PASS} >= 20 )) &&
   FN_ETAG=$(aws cloudfront describe-function --name market-leaders-auth --query ETag --output text) &&
   FN_ETAG=$(fn_code | aws cloudfront update-function --name market-leaders-auth --if-match "$FN_ETAG" \
     --function-config Comment=auth,Runtime=cloudfront-js-2.0 --function-code fileb:///dev/stdin --query ETag --output text) &&
@@ -95,7 +124,18 @@ FN_ARN=$(aws cloudfront describe-function --name market-leaders-auth --stage LIV
 
 ## 2. 비공개 S3와 가짜 화면 파일 `[승인]`
 
-이미 만든 버킷을 조회합니다.
+버킷이 없을 때만 시드니에 만듭니다. 이미 있으면 아무것도 만들지 않습니다.
+
+```bash
+# AWS 미실행
+if BUCKET=$(find_bucket) && [[ -z $BUCKET || $BUCKET == None ]]; then
+  BUCKET="market-leaders-web-$(date +%s)"
+  aws s3api create-bucket --bucket "$BUCKET" --create-bucket-configuration LocationConstraint=ap-southeast-2 --query Location --output text || BUCKET=
+fi
+need BUCKET
+```
+
+비공개이고 비어 있는지 봅니다.
 
 ```bash
 aws s3api get-bucket-location --bucket "$BUCKET" --output text
@@ -120,7 +160,7 @@ OAC_ID=$(aws cloudfront create-origin-access-control --query OriginAccessControl
 
 ## 3. 서버를 VPC 오리진으로 연결 `[승인]`
 
-공식 문서는 서버를 [프라이빗 서브넷](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html)에 두라고 합니다. 우리 서버는 퍼블릭 서브넷에 있어, 되는지 여기서 확인합니다.
+공식 문서는 서버를 [프라이빗 서브넷](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-vpc-origins.html)에 두라고 합니다. 우리 서버는 퍼블릭 서브넷에 있지만 됐습니다.
 
 ```bash
 echo "$PRIVATE_IP"
@@ -133,9 +173,12 @@ aws ec2 describe-internet-gateways --filters "Name=attachment.vpc-id,Values=$VPC
 
 **서버에서** SSM으로 접속해 `.env`의 `HTTP_BIND`를 `<위에 나온 프라이빗 IP>:80`으로 바꾸고 Nginx만 다시 만듭니다.
 
+비밀값이 SSM에 있어 `docker compose`를 직접 쓰면 실패합니다.
+
 ```bash
+# AWS 미실행
 cd <저장소의 deploy 폴더>
-docker compose up -d --no-deps nginx
+bash release.sh compose up -d --no-deps nginx
 ss -ltn | grep ':80 '
 ```
 
@@ -226,8 +269,9 @@ aws cloudfront get-distribution-config --id "$DIST_ID" --query 'DistributionConf
 자료를 옮기기 전에는 공개된 날짜가 없어 앱이 400(`DATE-002`)으로 답합니다. 비밀번호는 프로세스 목록에 보이지 않게 표준 입력으로 넘깁니다. **브라우저에서도 처음부터 `https://` 주소로만 접속합니다.** 비밀번호를 암호화된 연결로만 보내기 위해서입니다.
 
 ```bash
+# AWS 미실행(비밀번호에 따옴표나 \가 있어도 되게 cf_curl만 바꿈)
 http_code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
-cf_curl() { printf 'user = "%s:%s"\n' "$CF_USER" "$CF_PASS" | curl -s -K - "$@"; }
+cf_curl() { printf 'header = "Authorization: %s"\n' "$(auth)" | curl -s -K - "$@"; }
 need DOMAIN CF_USER CF_PASS && for path in / /stocks/T00001 /assets/fake.js /api/trading-dates /api/stocks/T00001; do
   echo "$path"
   http_code "https://$DOMAIN$path"
@@ -270,9 +314,57 @@ aws ec2 describe-security-groups --output json --group-ids $(aws ec2 describe-in
 
 http 접속 두 번은 301, S3 주소는 403이고 #170에서도 같습니다. `연결 1`이면 HTTP로 답하지 않아도 포트가 열린 것이니 멈춥니다. `/api`에 쓴 캐시 정책(`CachingDisabled`)은 오류 응답도 [캐시하지 않습니다](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/HTTPStatusCodes.html). #170에서는 "창이 끊기면"대로 변수를 채우고 같은 명령을 실행합니다. `/assets/fake.js`는 실제 파일 이름으로 바꿉니다.
 
-## 6. 끄기
+## 6. 도메인과 인증서 `[승인]`
 
-시험이 끝나면 자동 차단기를 만들 때까지 끕니다. 문제가 생겨도 끕니다.
+`www.<도메인>`으로 접속하게 합니다. 실제로 이 순서로 연결해 `www` 주소에서 `DATE-002`까지 확인했습니다. **그때 쓴 명령은 남아 있지 않아 아래 명령은 새로 썼고, AWS에서 실행하지 않았습니다.**
+
+CloudFront용 인증서는 버지니아(`us-east-1`)에 있어야 합니다. 인증서가 없을 때만 요청합니다. 창이 끊겼으면 "창이 끊기면"대로 한 뒤 이 블록부터 다시 합니다.
+
+```bash
+# AWS 미실행
+APEX='<도메인>'   # www를 뺀 이름
+if CERT_ARN=$(aws acm list-certificates --region us-east-1 --query "CertificateSummaryList[?DomainName=='$APEX'].CertificateArn" --output text) &&
+  [[ -z $CERT_ARN || $CERT_ARN == None ]]
+then CERT_ARN=$(aws acm request-certificate --region us-east-1 --domain-name "$APEX" --subject-alternative-names "www.$APEX" \
+  --validation-method DNS --query CertificateArn --output text); fi
+need CERT_ARN
+```
+
+```bash
+# AWS 미실행
+need CERT_ARN && aws acm describe-certificate --region us-east-1 --certificate-arn "$CERT_ARN" --output text \
+  --query 'Certificate.[Status,DomainValidationOptions[].ResourceRecord.[Name,Value]]'
+```
+
+상태와 검증용 CNAME 2개(이름, 값)가 나옵니다. CNAME이 안 나오면 잠시 뒤 다시 실행합니다. 도메인 등록 업체의 DNS에 2개를 넣습니다. 업체가 이름 뒤에 도메인을 자동으로 붙이면 이름에서 도메인을 뺍니다. 상태가 `ISSUED`가 될 때까지 같은 명령을 반복합니다. **검증용 CNAME은 인증서 자동 갱신에 필요하니 지우지 않습니다.**
+
+`ISSUED`가 되면 배포에 두 이름과 인증서를 등록합니다. 배포 설정에는 비밀 헤더가 들어 있으니 `--query`를 빼지 않습니다.
+
+```bash
+# AWS 미실행
+need DIST_ID CERT_ARN APEX && ETAG=$(aws cloudfront get-distribution-config --id "$DIST_ID" --query ETag --output text) &&
+  aws cloudfront get-distribution-config --id "$DIST_ID" --query DistributionConfig --output json |
+  jq --arg apex "$APEX" --arg cert "$CERT_ARN" '.Aliases = {Quantity: 2, Items: [$apex, "www." + $apex]} |
+    .ViewerCertificate = {ACMCertificateArn: $cert, SSLSupportMethod: "sni-only", MinimumProtocolVersion: "TLSv1.2_2021"}' |
+  aws cloudfront update-distribution --id "$DIST_ID" --if-match "$ETAG" --distribution-config file:///dev/stdin \
+    --query 'Distribution.DistributionConfig.Aliases.Items' --output text
+aws cloudfront wait distribution-deployed --id "$DIST_ID"; echo "$DOMAIN"
+```
+
+두 이름이 나와야 합니다. 다른 배포가 이 이름을 쓰고 있으면 실패하니, 계정을 옮길 때는 옛 배포에서 먼저 뺍니다. 설정이 바뀌었으니 4단계의 마지막 블록으로 다시 확인합니다. [차단기](../breaker/README.md)는 이때부터 요청을 새로 셉니다.
+
+도메인 등록 업체의 DNS에서 `www`의 CNAME을 마지막 줄에 나온 CloudFront 주소로 연결합니다. 루트 주소(`<도메인>`)는 DNS에 연결하지 않아 열리지 않습니다. DNS가 퍼진 뒤 5단계 첫 블록의 함수를 써서 확인합니다. 새 창이면 5단계 첫 블록을 먼저 실행합니다.
+
+```bash
+# AWS 미실행
+need APEX CF_USER CF_PASS && { http_code "https://www.$APEX/"; cf_curl "https://www.$APEX/api/stocks/T00001"; echo; }
+```
+
+`401`과 `DATE-002`가 든 JSON이 나와야 합니다. 자료를 옮긴 뒤에는 `STOCK-001`입니다.
+
+## 7. 끄기
+
+문제가 생기면 끕니다. [자동 차단기](../breaker/README.md)가 돌고 있으면 시험이 끝나도 켜 둡니다. 계정을 옮겨 차단기가 아직 없으면 만들 때까지 끕니다.
 
 ```bash
 set_enabled() {
@@ -294,7 +386,7 @@ aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.[Distribut
 
 ## 지우기
 
-되돌릴 수 없으니 실행 직전에 개발자의 승인을 다시 받습니다. 먼저 [끄기](#6-끄기)를 하고 순서대로 지우되, 만들지 못한 것은 건너뜁니다. 버킷은 남깁니다. **실제 화면을 올린 뒤에는 `index.html`을 지우지 않습니다.**
+되돌릴 수 없으니 실행 직전에 개발자의 승인을 다시 받습니다. 먼저 도메인 등록 업체에서 `www`의 CNAME을 지우고 [끄기](#7-끄기)를 한 뒤 순서대로 지우되, 만들지 못한 것은 건너뜁니다. 버킷은 남깁니다. **실제 화면을 올린 뒤에는 `index.html`을 지우지 않습니다.**
 
 ```bash
 need DIST_ID && aws cloudfront delete-distribution --id "$DIST_ID" --if-match "$(aws cloudfront get-distribution-config --id "$DIST_ID" --query ETag --output text)"
@@ -307,4 +399,13 @@ need BUCKET && aws s3 rm "s3://$BUCKET/assets/fake.js"
 need BUCKET && aws s3api delete-bucket-policy --bucket "$BUCKET"
 ```
 
-마지막으로 서버 `.env`의 `HTTP_BIND`를 `127.0.0.1:18080`으로 되돌리고 `docker compose up -d --no-deps nginx`를 실행합니다.
+인증서는 6단계의 첫 블록 대신 아래로 찾아 지우고, 검증용 CNAME도 지웁니다.
+
+```bash
+# AWS 미실행
+APEX='<도메인>'
+CERT_ARN=$(aws acm list-certificates --region us-east-1 --query "CertificateSummaryList[?DomainName=='$APEX'].CertificateArn" --output text)
+need CERT_ARN && aws acm delete-certificate --region us-east-1 --certificate-arn "$CERT_ARN"
+```
+
+마지막으로 서버 `.env`의 `HTTP_BIND`를 `127.0.0.1:18080`으로 되돌리고 `deploy` 폴더에서 `bash release.sh compose up -d --no-deps nginx`를 실행합니다(AWS 미실행).
