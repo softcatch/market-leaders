@@ -156,19 +156,29 @@ rm /var/tmp/restore.dump
 
 7일 안에만 됩니다. 서버에는 이전 버전을 읽는 권한이 없으므로 시드니 CloudShell에서 합니다. 파일 이름을 모르면 `--prefix`를 `db/`까지만 적습니다.
 
+서버를 빼앗겼다면 먼저 그 서버 역할의 권한을 끊고, 새 서버와 새 이름의 역할로 복원합니다.
+
 ```bash
 aws s3api list-object-versions --bucket "<백업 버킷 이름>" --prefix "db/<파일 이름>" \
   --query 'Versions[].[LastModified,VersionId,Size,IsLatest,Key]' --output table
 ```
 
-문제가 생기기 전 시각의 `VersionId`를 골라 받고, 새 이름으로 다시 올립니다.
+목록과 파일 이름의 시각은 UTC입니다. 한국 시간은 9시간을 더합니다. 문제가 생기기 전 시각의 `VersionId`를 골라 받고, 새 이름으로 다시 올립니다.
 
 ```bash
 aws s3api get-object --bucket "<백업 버킷 이름>" --key "db/<파일 이름>" --version-id "<VersionId>" old.dump &&
-aws s3 cp old.dump "s3://<백업 버킷 이름>/db/restored-<파일 이름>" && rm old.dump
+sha256sum old.dump &&
+aws s3 cp old.dump "s3://<백업 버킷 이름>/db/restored-<파일 이름>"
+rm -f old.dump
 ```
 
-그다음 `restored-<파일 이름>`으로 위의 복원을 합니다.
+출력된 해시를 적어 둡니다. 받기나 올리기가 실패해도 `old.dump`는 지워지므로, 오류가 나오면 이 명령을 처음부터 다시 실행합니다.
+
+그다음 `restored-<파일 이름>`으로 위의 복원을 합니다. 2단계로 받은 뒤 `restore.sh`를 실행하기 전에 서버에서 해시를 봅니다. 적어 둔 값과 다르면 복원하지 않습니다.
+
+```bash
+sha256sum /var/tmp/restore.dump
+```
 
 ### 한 달에 한 번 연습
 
