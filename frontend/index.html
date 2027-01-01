@@ -1,6 +1,28 @@
 <!doctype html>
 <html lang="ko">
   <head>
+    <script>
+      // 운영에서만 집계한다. 방문은 Layout이 보낸다
+      if ('%PROD%' === 'true' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
+        window.dataLayer = []
+        window.gtag = function () {
+          dataLayer.push(arguments)
+        }
+        // GA 설정에 따라 config의 값은 무시되어, js보다 먼저 정한다
+        gtag('set', {
+          send_page_view: false,
+          allow_google_signals: false,
+          allow_ad_personalization_signals: false,
+          page_location: location.origin + location.pathname,
+          page_referrer: document.referrer.split('?')[0],
+        })
+        gtag('js', new Date())
+        gtag('config', 'G-KPPB02CVQV')
+        const script = document.createElement('script')
+        script.src = 'https://www.googletagmanager.com/gtag/js?id=G-KPPB02CVQV'
+        document.head.append(script)
+      }
+    </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>마켓리더스</title>

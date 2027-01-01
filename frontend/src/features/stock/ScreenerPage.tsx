@@ -2,6 +2,7 @@ import { hashKey, useQuery } from '@tanstack/react-query'
 import { type SyntheticEvent, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useSearchParams } from 'react-router'
+import { gtag } from '../../shared/analytics.ts'
 import { ApiError, TOO_MANY_REQUESTS } from '../../shared/api/client.ts'
 import { screenerQuery, sectorGroupsQuery } from '../../shared/api/queries.ts'
 import { DatePicker } from '../../shared/date/DatePicker.tsx'
@@ -176,6 +177,11 @@ export function ScreenerPage() {
   const search = (event: SyntheticEvent) => {
     event.preventDefault()
     if (!check()) return
+    gtag('event', 'screener_search', { conditions: picked.map(([key]) => key).toSorted().join('+') || 'none' })
+    for (const [condition, values] of picked) {
+      const detail = Object.entries({ ...values, ...(values.minCount === '' && { minCount: '1' }) })
+      gtag('event', 'screener_condition', { condition, detail: detail.map((pair) => pair.join('=')).join(',') })
+    }
     set({ q: JSON.stringify(picked) })
     // 같은 요청이면 주소를 바꿔도 다시 보내지 않으므로, 실패했을 때만 직접 보낸다
     if (searched && isError && hashKey(queryOf(picked, 1).queryKey) === hashKey(current.queryKey)) void refetch()
