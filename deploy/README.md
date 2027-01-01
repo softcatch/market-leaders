@@ -22,6 +22,7 @@ bash release.sh deploy <커밋 SHA 40자>
 - **평일 14시와 16시 앞뒤에는 배포하지 않는다.** 앱이 정각에 꺼져 있으면 그 예약은 실행되지 않고, 기록도 알림도 남지 않는다. 스크립트는 이 시각을 막지 않는다.
 - 매일 배치나 운영 명령이 실행 중이면 거절한다. 확인한 뒤 앱을 바꾸기까지 몇 초의 틈은 있다.
 - 접속이 끊겨 결과를 못 봤으면 같은 명령을 다시 실행한다.
+- 앱이 멈춰 있으면(`bash release.sh compose ps`에 `app-blue`가 없으면) 먼저 `bash release.sh compose up -d --no-recreate`로 켠 뒤 배포한다. 멈춘 채 배포하면 직전 버전이 기록되지 않아, 되돌릴 때 그보다 더 이전 버전으로 간다.
 - `compose.yaml`이나 Nginx 설정이 바뀌어도 DB와 Nginx는 다시 만들지 않는다.
 
 이미지는 `backend/`나 `.github/workflows/backend.yml`이 바뀐 `main` 커밋에만 있다. 그래서 `main`의 마지막 SHA에는 없을 수 있다. 저장소에서 후보를 찾고, 내려받을 수 있는지 확인한다.
