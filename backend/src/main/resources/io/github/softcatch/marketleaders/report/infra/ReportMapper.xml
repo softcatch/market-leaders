@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="io.github.softcatch.marketleaders.report.infra.ReportMapper">
+
+    <select id="findCompany" resultType="io.github.softcatch.marketleaders.report.domain.Company">
+        SELECT corp_code, reports_checked_at FROM dart_company WHERE stock_code = #{stockCode}
+    </select>
+
+    <insert id="saveCompanies">
+        INSERT INTO dart_company (stock_code, corp_code)
+        SELECT stock_code, corp_code
+        FROM unnest(#{stockCodes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[],
+                    #{corpCodes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler}::varchar[])
+                 AS listed (stock_code, corp_code)
+        JOIN stock USING (stock_code)
+        ON CONFLICT (stock_code) DO NOTHING
+    </insert>
+
+    <update id="markReportsChecked">
+        UPDATE dart_company SET reports_checked_at = #{at} WHERE stock_code = #{stockCode}
+    </update>
+
+    <insert id="saveReports">
+        INSERT INTO dart_report (receipt_no, corp_code, report_type, period_month, title, received_date)
+        VALUES
+        <foreach collection="reports" item="report" separator=",">
+            (#{report.receiptNo}, #{report.corpCode}, #{report.type}, #{report.periodMonth}, #{report.title},
+             #{report.receivedDate})
+        </foreach>
+        ON CONFLICT (receipt_no) DO NOTHING
+    </insert>
+
+    <!-- 받았는데 조각이 없으면 본문이 없다고 확인한 접수본이다. -->
+    <sql id="hasBody">
+        CASE WHEN body_fetched_at IS NOT NULL
+             THEN EXISTS (SELECT 1 FROM dart_report_section section WHERE section.receipt_no = report.receipt_no) END
+    </sql>
+
+    <!-- 열 순서는 Report의 생성자와 같아야 한다. -->
+    <sql id="columns">
+        receipt_no, corp_code, report_type AS type, period_month, title, received_date, <include refid="hasBody"/> AS has_body
+    </sql>
+
+    <!-- [첨부정정]은 본문이 없으므로 받아 보지 않고도 뺀다. -->
+    <select id="findReports" resultType="io.github.softcatch.marketleaders.report.domain.Report">
+        SELECT *
+        FROM (SELECT DISTINCT ON (period_month, type) *
+              FROM (SELECT <include refid="columns"/>
+                    FROM dart_report report
+                    WHERE corp_code = #{corpCode} AND title NOT LIKE '%[첨부정정]%') candidate
+              WHERE has_body IS NOT FALSE
+              ORDER BY period_month, type, received_date DESC, receipt_no DESC) latest
+        ORDER BY period_month DESC, received_date DESC, receipt_no DESC
+    </select>
+
+    <select id="findUpTo" resultType="io.github.softcatch.marketleaders.report.domain.Report">
+        SELECT <include refid="columns"/>
+        FROM dart_report report
+        WHERE corp_code = #{corpCode}
+          AND (report_type, period_month) = (SELECT report_type, period_month FROM dart_report
+                                             WHERE receipt_no = #{receiptNo} AND corp_code = #{corpCode})
+          AND (received_date, receipt_no) &lt;= (SELECT received_date, receipt_no FROM dart_report
+                                               WHERE receipt_no = #{receiptNo})
+        ORDER BY received_date DESC, receipt_no DESC
+    </select>
+
+    <select id="hasBody" resultType="boolean">
+        SELECT <include refid="hasBody"/> FROM dart_report report WHERE receipt_no = #{receiptNo}
+    </select>
+
+    <!-- 동시에 저장하면 뒤에 온 쪽은 앞쪽이 커밋할 때까지 기다렸다가 0행이 된다. -->
+    <update id="markBodyFetched">
+        UPDATE dart_report SET body_fetched_at = #{at} WHERE receipt_no = #{receiptNo} AND body_fetched_at IS NULL
+    </update>
+
+    <insert id="saveSections">
+        INSERT INTO dart_report_section (receipt_no, seq, title, html)
+        VALUES
+        <foreach collection="sections" item="section" separator=",">
+            (#{receiptNo}, #{section.seq}, #{section.title}, #{section.html})
+        </foreach>
+    </insert>
+
+    <!-- 열 순서는 Section의 생성자와 같아야 한다. -->
+    <select id="findSectionTitles" resultType="io.github.softcatch.marketleaders.report.domain.Section">
+        SELECT seq, title, NULL AS html FROM dart_report_section WHERE receipt_no = #{receiptNo} ORDER BY seq
+    </select>
+
+    <select id="findSection" resultType="io.github.softcatch.marketleaders.report.domain.Section">
+        SELECT seq, title, html FROM dart_report_section WHERE receipt_no = #{receiptNo} AND seq = #{seq}
+    </select>
+</mapper>

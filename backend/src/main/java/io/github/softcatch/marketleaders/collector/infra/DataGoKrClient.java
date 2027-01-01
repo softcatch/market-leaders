@@ -9,7 +9,7 @@ import io.github.softcatch.marketleaders.collector.domain.Market;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataClient;
 import io.github.softcatch.marketleaders.collector.domain.MarketDataUnavailableException;
 import io.github.softcatch.marketleaders.collector.domain.StockQuote;
-import java.io.IOException;
+import io.github.softcatch.marketleaders.common.LimitedBody;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -17,18 +17,13 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
-import java.net.http.HttpResponse.BodySubscriber;
-import java.net.http.HttpResponse.ResponseInfo;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiFunction;
@@ -218,7 +213,8 @@ class DataGoKrClient implements MarketDataClient {
                 requests++;
                 String failure;
                 boolean temporary;
-                var future = http.sendAsync(HttpRequest.newBuilder(uri).build(), LimitedBody::new);
+                var future = http.sendAsync(HttpRequest.newBuilder(uri).build(),
+                        info -> new LimitedBody<>(BodyHandlers.ofString().apply(info), MAX_BODY_BYTES));
                 try {
                     // HttpRequest.timeout은 본문이 멈춘 경우를 막지 못하므로 본문까지 받는 시간을 여기서 잰다.
                     HttpResponse<String> response = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
@@ -237,7 +233,7 @@ class DataGoKrClient implements MarketDataClient {
                     failure = "시간 초과";
                     temporary = true;
                 } catch (ExecutionException e) {
-                    boolean tooLarge = e.getCause() instanceof BodyTooLargeException;
+                    boolean tooLarge = e.getCause() instanceof LimitedBody.TooLargeException;
                     failure = tooLarge ? "응답이 너무 크다" : "연결 오류 " + e.getCause().getClass().getSimpleName();
                     temporary = !tooLarge;
                 } finally {
@@ -342,52 +338,5 @@ class DataGoKrClient implements MarketDataClient {
             throw unreadable(field);
         }
         return value;
-    }
-
-    private static class BodyTooLargeException extends IOException {
-    }
-
-    /** 본문을 문자열로 모으다가 상한을 넘으면 연결을 끊는다. Content-Length를 믿지 않고 받은 바이트를 센다. */
-    private static class LimitedBody implements BodySubscriber<String> {
-
-        private final BodySubscriber<String> body;
-        private Flow.Subscription subscription;
-        private long received;
-
-        LimitedBody(ResponseInfo info) {
-            body = BodyHandlers.ofString().apply(info);
-        }
-
-        @Override
-        public CompletionStage<String> getBody() {
-            return body.getBody();
-        }
-
-        @Override
-        public void onSubscribe(Flow.Subscription subscription) {
-            this.subscription = subscription;
-            body.onSubscribe(subscription);
-        }
-
-        @Override
-        public void onNext(List<ByteBuffer> buffers) {
-            received += buffers.stream().mapToLong(ByteBuffer::remaining).sum();
-            if (received <= MAX_BODY_BYTES) {
-                body.onNext(buffers);
-            } else {
-                body.onError(new BodyTooLargeException()); // 끊어서 생기는 오류보다 먼저 알린다.
-                subscription.cancel();
-            }
-        }
-
-        @Override
-        public void onError(Throwable error) {
-            body.onError(error);
-        }
-
-        @Override
-        public void onComplete() {
-            body.onComplete();
-        }
     }
 }

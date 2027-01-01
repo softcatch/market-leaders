@@ -43,3 +43,7 @@ market-leaders:
   quality:
     # 하루에 이 수 이상의 종목이 목록에서 빠지면 공개하지 않고 보류한다.
     missing-stock-limit: 10
+  dart:
+    base-url: https://opendart.fss.or.kr
+    # 요청 하나의 본문까지 다 받는 시간이자 앞 요청을 기다리는 시간. 둘을 더해도 Nginx가 끊는 20초보다 짧아야 한다.
+    timeout: 6s

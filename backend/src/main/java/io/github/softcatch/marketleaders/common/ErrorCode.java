@@ -8,6 +8,8 @@ public enum ErrorCode {
     DATE_002(HttpStatus.BAD_REQUEST, "아직 계산이 끝나지 않은 날짜입니다."),
     STOCK_001(HttpStatus.NOT_FOUND, "볼 수 없는 종목입니다."),
     SECTOR_001(HttpStatus.NOT_FOUND, "볼 수 없는 산업군입니다."),
+    REPORT_001(HttpStatus.NOT_FOUND, "볼 수 없는 보고서입니다."),
+    REPORT_002(HttpStatus.SERVICE_UNAVAILABLE, "지금은 DART에서 보고서를 받을 수 없습니다."),
     COMMON_001(HttpStatus.BAD_REQUEST, "요청한 값이 올바르지 않습니다."),
     COMMON_002(HttpStatus.INTERNAL_SERVER_ERROR, "서버에 문제가 생겼습니다.");
 
