@@ -26,7 +26,7 @@ COMMENT ON TABLE dart_report IS 'DART에 접수된 정기보고서. 정정본은
 COMMENT ON COLUMN dart_report.period_month IS '기준 연월의 1일. 2026년 9월이면 2026-09-01';
 COMMENT ON COLUMN dart_report.title IS 'DART의 보고서 이름. [기재정정] 같은 머리말도 그대로 둔다';
 COMMENT ON COLUMN dart_report.body_fetched_at IS
-    '본문을 받은 시각. 아직 받지 않았으면 NULL. dart_report_section과 한 트랜잭션으로 저장한다';
+    '본문을 받은 시각. 아직 받지 않았으면 NULL. 시각이 있는데 dart_report_section에 조각이 0개면 본문이 없는 접수본이다. 조각과 한 트랜잭션으로 저장한다';
 
 CREATE TABLE dart_report_section (
     receipt_no varchar REFERENCES dart_report,
@@ -37,6 +37,6 @@ CREATE TABLE dart_report_section (
 );
 
 COMMENT ON TABLE dart_report_section IS
-    '"사업의 내용"을 소제목별로 나눈 조각. 고른 접수본에 본문이 없으면 직전 접수본의 본문을 고른 접수번호로 저장한다';
+    '"사업의 내용"을 소제목별로 나눈 조각. 본문이 실제로 들어 있는 접수본의 접수번호로 저장한다. 본문이 없는 접수본은 조각 없이 dart_report.body_fetched_at만 채운다';
 COMMENT ON COLUMN dart_report_section.seq IS '원문에 나온 순서. 1부터. 소제목 번호는 겹칠 수 있어 키로 쓰지 않는다';
 COMMENT ON COLUMN dart_report_section.html IS '허용한 태그만 남기고 나머지는 이스케이프한 HTML';
