@@ -81,9 +81,9 @@ services:
 
   # 운영 명령. up으로는 뜨지 않고, 매일 배치는 BATCH_ENABLED와 상관없이 꺼져 있다.
   # 앱을 켠 채 실행한다. 한 번에 하나만 실행하고, app-green이 떠 있을 때는 실행하지 않는다.
-  #   docker compose run --rm job --spring.profiles.active=collect --from=2026-01-06 --to=2026-01-06
-  #   docker compose run --rm job --spring.profiles.active=backfill --from=2026-01-06 --to=2026-01-06
-  #   docker compose run --rm job --spring.profiles.active=sector [--calculate]
+  #   bash release.sh compose run --rm job --spring.profiles.active=collect --from=2026-01-06 --to=2026-01-06
+  #   bash release.sh compose run --rm job --spring.profiles.active=backfill --from=2026-01-06 --to=2026-01-06
+  #   bash release.sh compose run --rm job --spring.profiles.active=sector [--calculate]
   job:
     <<: *app
     image: ${JOB_IMAGE:?JOB_IMAGE가 비었다}
