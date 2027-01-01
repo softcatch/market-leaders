@@ -115,7 +115,8 @@ aws iam put-role-policy --role-name "$NAME" --policy-name "$NAME" --policy-docum
 **Lambda.** 역할을 만든 직후에는 "cannot be assumed" 오류가 날 수 있습니다. 10초쯤 뒤에 다시 실행합니다.
 
 ```bash
-zip breaker.zip breaker.py
+# AWS 미실행
+zip breaker.zip breaker.py &&
 aws lambda create-function --function-name "$NAME" --runtime python3.14 --architectures arm64 \
   --handler breaker.handler --role "arn:aws:iam::$ACCOUNT_ID:role/$NAME" \
   --memory-size 256 --timeout 30 --zip-file fileb://breaker.zip --query State \
@@ -255,11 +256,13 @@ aws cloudwatch describe-alarms --alarm-name-prefix "$NAME" --query "MetricAlarms
 원인을 막은 뒤에 켭니다. 0번을 먼저 실행합니다.
 
 ```bash
-CURRENT=$(aws cloudfront get-distribution-config --id "$DISTRIBUTION_ID")
-aws cloudfront update-distribution --id "$DISTRIBUTION_ID" --if-match "$(jq -r .ETag <<<"$CURRENT")" \
-  --distribution-config "$(jq -c '.DistributionConfig | .Enabled = true' <<<"$CURRENT")" \
-  --query "Distribution.[Status,DistributionConfig.Enabled]"
-aws cloudfront wait distribution-deployed --id "$DISTRIBUTION_ID"
+# AWS 미실행
+CURRENT=$(aws cloudfront get-distribution-config --id "$DISTRIBUTION_ID" --output json) &&
+  ETAG=$(jq -er .ETag <<<"$CURRENT") && need ETAG &&
+  CURRENT=$(jq -ce '.DistributionConfig | .Enabled = true' <<<"$CURRENT") &&
+  printf '%s' "$CURRENT" | aws cloudfront update-distribution --id "$DISTRIBUTION_ID" --if-match "$ETAG" \
+    --distribution-config file:///dev/stdin --query "Distribution.[Status,DistributionConfig.Enabled]" &&
+  aws cloudfront wait distribution-deployed --id "$DISTRIBUTION_ID"
 ```
 
 `CURRENT`에는 오리진 비밀 헤더가 들어 있을 수 있으니 출력하거나 파일로 남기지 않습니다. 끝나면 화면과 API를 열어 봅니다.
@@ -269,7 +272,8 @@ aws cloudfront wait distribution-deployed --id "$DISTRIBUTION_ID"
 0번의 파일 받기에서 `COMMIT`과 `breaker.py`의 해시를 바꾸거나 되돌릴 버전의 것으로 바꿔 받은 뒤 실행합니다. 해시는 개발자의 Mac에서 `git show <커밋>:deploy/breaker/breaker.py | shasum -a 256`으로 봅니다.
 
 ```bash
-zip breaker.zip breaker.py
+# AWS 미실행
+zip breaker.zip breaker.py &&
 aws lambda update-function-code --function-name "$NAME" --zip-file fileb://breaker.zip --query LastUpdateStatus
 ```
 
