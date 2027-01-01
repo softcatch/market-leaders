@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Link, NavLink, Outlet, ScrollRestoration, useLocation } from 'react-router'
 import { StockSearch } from '../features/stock/StockSearch.tsx'
+import { gtag } from '../shared/analytics.ts'
 import { Toast } from '../shared/Toast.tsx'
 import { useDateLink } from '../shared/date/useAsOf.ts'
 
@@ -12,6 +13,12 @@ export function Layout() {
   useEffect(() => {
     window.history.scrollRestoration = 'auto'
   }, [])
+
+  // 주소의 ? 뒤에는 사용자가 넣은 값이 있어 경로만 보낸다
+  useEffect(() => {
+    gtag('set', { page_location: window.location.origin + pathname })
+    gtag('event', 'page_view')
+  }, [pathname])
 
   return (
     <>
