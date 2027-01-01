@@ -1,6 +1,6 @@
 # 백업, 복원, 계정 이전
 
-DB를 매일 S3에 백업하고 14일 보관합니다. 개발자가 실행합니다.
+DB를 매일 S3에 백업하고 14일 보관합니다. 만료되거나 덮어쓴 백업은 이전 버전으로 7일 더 남습니다. 개발자가 실행합니다.
 
 **AWS 명령은 아직 AWS에서 실행해 보지 않았습니다.** 입력 형식만 확인했습니다. 백업과 복원, 앱 켜기, systemd 예약은 로컬의 가짜 자료로 확인했습니다.
 
@@ -11,7 +11,7 @@ DB를 매일 S3에 백업하고 14일 보관합니다. 개발자가 실행합니
 
 ## 1. 백업 버킷 만들기 `[승인]`
 
-화면 파일 버킷과 다른 버킷을 씁니다. 백업 1개가 270MB면 14개에 월 0.1달러쯤입니다([S3 가격](https://aws.amazon.com/s3/pricing/), 시드니). 시드니 CloudShell에서 실행합니다.
+화면 파일 버킷과 다른 버킷을 씁니다. 백업 1개가 270MB면 현재 버전 14개와 이전 버전 약 7개, 모두 5.7GB에 월 0.14달러쯤입니다([S3 가격](https://aws.amazon.com/s3/pricing/), 시드니). 시드니 CloudShell에서 실행합니다.
 
 ```bash
 export AWS_PAGER="" AWS_REGION=ap-southeast-2
@@ -23,14 +23,18 @@ ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
 
 ```bash
 aws s3api create-bucket --bucket "$BACKUP_BUCKET" --create-bucket-configuration LocationConstraint=ap-southeast-2 --query Location &&
+aws s3api put-bucket-versioning --bucket "$BACKUP_BUCKET" --versioning-configuration Status=Enabled &&
 aws s3api put-public-access-block --bucket "$BACKUP_BUCKET" \
   --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true &&
 aws s3api put-bucket-encryption --bucket "$BACKUP_BUCKET" \
   --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}' &&
 aws s3api put-bucket-lifecycle-configuration --bucket "$BACKUP_BUCKET" --lifecycle-configuration '{"Rules":[{
   "ID":"db-14-days","Status":"Enabled","Filter":{"Prefix":"db/"},
-  "Expiration":{"Days":14},"AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}'
+  "Expiration":{"Days":14},"NoncurrentVersionExpiration":{"NoncurrentDays":7},
+  "AbortIncompleteMultipartUpload":{"DaysAfterInitiation":1}}]}'
 ```
+
+버전 관리를 켜면 14일 만료는 백업을 바로 지우지 않고 삭제 표시를 붙여 이전 버전으로 돌립니다. `NoncurrentVersionExpiration`이 7일 뒤에 완전히 지웁니다. 남은 삭제 표시는 [S3가 자동으로 정리합니다](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html).
 
 `AbortIncompleteMultipartUpload`는 올리다 끊긴 조각을 지웁니다. 남겨 두면 목록에 보이지 않은 채 요금이 나옵니다.
 
@@ -42,11 +46,12 @@ aws iam put-role-policy --role-name "$ROLE" --policy-name market-leaders-backup 
   {"Effect":"Allow","Action":"ssm:GetParameter","Resource":"arn:aws:ssm:ap-southeast-2:'"$ACCOUNT"':parameter'"$SSM_PATH"'/SLACK_WEBHOOK_URL"}]}'
 ```
 
-중간에 실패하면 `create-bucket`부터 다시 하지 말고 실패한 명령부터 이어서 합니다. 아래 확인 결과가 맞기 전에는 백업을 올리지 않습니다.
+중간에 실패하면 `create-bucket`부터 다시 하지 말고 실패한 명령부터 이어서 합니다. 아래 확인 결과가 맞고 버전 관리를 켠 지 15분이 지나기 전에는 백업을 올리지 않습니다. 설정이 퍼지는 데 [최대 15분이 걸립니다](https://docs.aws.amazon.com/AmazonS3/latest/userguide/manage-versioning-examples.html).
 
-확인합니다. 차례로 `true` 4개, `AES256`, 14일과 1일 규칙이 나와야 합니다.
+확인합니다. 차례로 `Enabled`, `true` 4개, `AES256`, 규칙 하나에 14일(`Expiration`), 7일(`NoncurrentVersionExpiration`), 1일(`AbortIncompleteMultipartUpload`)이 나와야 합니다.
 
 ```bash
+aws s3api get-bucket-versioning --bucket "$BACKUP_BUCKET"
 aws s3api get-public-access-block --bucket "$BACKUP_BUCKET"
 aws s3api get-bucket-encryption --bucket "$BACKUP_BUCKET"
 aws s3api get-bucket-lifecycle-configuration --bucket "$BACKUP_BUCKET"
@@ -147,6 +152,24 @@ rm /var/tmp/restore.dump
 
 **걸리는 시간**(2027-01-01, 개발용 Mac, DB 메모리 640MB, 가짜 시세와 지표 각 443만 행, DB 1.4GB): 백업 25초, 파일 270MB, 복원 28초. 서버는 더 느릴 수 있습니다.
 
+### 덮어쓰거나 지워진 백업 받기
+
+7일 안에만 됩니다. 서버에는 이전 버전을 읽는 권한이 없으므로 시드니 CloudShell에서 합니다. 파일 이름을 모르면 `--prefix`를 `db/`까지만 적습니다.
+
+```bash
+aws s3api list-object-versions --bucket "<백업 버킷 이름>" --prefix "db/<파일 이름>" \
+  --query 'Versions[].[LastModified,VersionId,Size,IsLatest,Key]' --output table
+```
+
+문제가 생기기 전 시각의 `VersionId`를 골라 받고, 새 이름으로 다시 올립니다.
+
+```bash
+aws s3api get-object --bucket "<백업 버킷 이름>" --key "db/<파일 이름>" --version-id "<VersionId>" old.dump &&
+aws s3 cp old.dump "s3://<백업 버킷 이름>/db/restored-<파일 이름>" && rm old.dump
+```
+
+그다음 `restored-<파일 이름>`으로 위의 복원을 합니다.
+
 ### 한 달에 한 번 연습
 
 운영 DB가 아니라 개발자의 Mac에 따로 띄운 컨테이너에 복원합니다. S3 콘솔에서 최신 백업을 내려받고, 저장소의 `deploy/`에서 실행합니다.
@@ -212,10 +235,10 @@ rm <내려받은 파일>
 
 ## 5. 한계
 
-- 백업이 14일 넘게 멈추면 S3의 백업이 모두 사라집니다. 한 달에 한 번 연습할 때 최신 백업의 날짜도 봅니다.
+- 백업이 14일 넘게 멈추면 현재 백업이 모두 만료되고, 이전 버전도 7일 뒤 사라집니다. 21일쯤 지나면 남는 백업이 없습니다. 한 달에 한 번 연습할 때 최신 백업의 날짜도 봅니다.
 - 서버가 멈춰 있으면 백업도 실패 알림도 없습니다.
 - `/etc/market-leaders/backup.env`가 없거나 `SSM_PATH`가 비어 있어도 백업과 실패 알림이 모두 없습니다.
 - 마지막 백업 뒤의 자료는 최대 하루치를 잃을 수 있습니다. 시세는 다시 수집할 수 있습니다.
-- 서버 권한을 빼앗기면 같은 이름으로 덮어써 백업을 망가뜨릴 수 있습니다. 지울 수는 없습니다.
+- 서버 권한을 빼앗기면 같은 이름으로 덮어써 백업을 망가뜨릴 수 있습니다. 덮어쓰기 전 내용은 이전 버전으로 남고 서버 권한으로는 지울 수 없지만, 7일이 지나면 사라집니다. 그 안에 [이전 버전을 받습니다](#덮어쓰거나-지워진-백업-받기).
 - 서버를 빼앗긴 뒤에 만들어졌거나 바뀐 백업은 복원하지 않습니다.
 - AWS 밖에는 사본을 두지 않습니다(2027-01-01 개발자 결정). AWS 계정을 잃으면 백업도 잃습니다.
