@@ -69,7 +69,76 @@ bash release.sh compose up -d nginx
 
 ## 화면 파일 올리기
 
-화면이 새 API를 쓰면 앱을 먼저 배포한다. 개발자의 Mac에서 정한 SHA로 빌드해 묶는다.
+화면 코드(`frontend/`)나 `.github/workflows/frontend.yml`이 바뀐 PR을 `main`에 병합하면 GitHub Actions의 `frontend`가 빌드와 테스트를 한 뒤 S3에 올린다. 실패하면 올리지 않아 이전 화면이 남는다.
+
+- **화면이 새 API를 쓰면 앱을 먼저 배포하고 화면 PR을 병합한다.** 앱은 저절로 배포되지 않는다.
+- 병합이 겹치면 하나씩 실행하고, 기다리던 실행은 더 새 병합이 오면 취소된다. 취소된 커밋의 내용은 새 실행에 들어 있다.
+
+**되돌리기**: Actions > frontend에서 되돌아갈 커밋의 실행을 열고 `deploy` job만 다시 실행한다(job 이름 옆의 Re-run 단추). 그때 만든 파일을 그대로 올린다.
+
+- `Re-run all jobs`는 빌드와 취약점 검사를 지금 기준으로 다시 해서 실패할 수 있으니 쓰지 않는다.
+- 첫 실행부터 [30일까지, 50번까지](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) 다시 실행할 수 있다. 그보다 오래됐거나 자동 배포 전의 버전이면 되돌리는 PR을 병합하거나 아래처럼 손으로 올린다.
+- 다음 화면 병합 때 `main`의 내용이 다시 올라간다. 계속 되돌려 두려면 되돌리는 PR도 병합한다.
+
+### 처음 한 번: 자동 배포 권한
+
+자동 배포를 병합하기 전에 순서대로 끝낸다. AWS 계정을 옮기면 새 계정에서 2번과 3번을 다시 한다.
+
+1. GitHub 저장소의 Settings > Environments에서 `frontend-production`을 만든다. Deployment branches and tags를 Selected branches and tags로 바꾸고 브랜치 `main`만 추가한다.
+2. CloudShell에서 아래를 통째로 붙여 넣는다. GitHub가 쓸 IAM 역할을 만들고 화면 파일을 올리는 권한만 준다. 실패하면 고친 뒤 다시 실행해도 된다.
+3. 나온 두 값을 1번 환경의 Environment secrets에 `AWS_ROLE_ARN`, `WEB_BUCKET`으로 등록한다. **값을 채팅, 이슈, PR에 붙이지 않는다.**
+
+```bash
+# AWS 미실행
+(
+set -euo pipefail
+export AWS_PAGER="" AWS_REGION=ap-southeast-2
+ROLE=market-leaders-web-deploy
+ISSUER=token.actions.githubusercontent.com
+SUB="repo:softcatch@268078210/market-leaders@1507342272:environment:frontend-production"
+tmp=$(mktemp -d)
+trap 'r=$?; rm -rf "$tmp"; [ $r = 0 ] && echo "완료" || echo "실패: 위 오류를 확인한다"; printf -- "-----\n%.0s" 1 2 3 4 5' EXIT
+
+origins=$(aws cloudfront list-distributions --query "DistributionList.Items[].Origins.Items[].DomainName" --output text)
+BUCKET=$(tr -s '[:space:]' '\n' <<< "$origins" | sed -n 's/\.s3\.ap-southeast-2\.amazonaws\.com$//p' | sort -u)
+[[ $BUCKET =~ ^[a-z0-9.-]+$ ]] || { echo "화면 버킷이 하나가 아니라 멈춘다"; exit 1; }
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+PROVIDER="arn:aws:iam::$ACCOUNT:oidc-provider/$ISSUER"
+
+cat > "$tmp/trust.json" <<JSON
+{"Version": "2012-10-17", "Statement": [{
+  "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": {"Federated": "$PROVIDER"},
+  "Condition": {"StringEquals": {"$ISSUER:aud": "sts.amazonaws.com", "$ISSUER:sub": "$SUB"}}}]}
+JSON
+cat > "$tmp/upload.json" <<JSON
+{"Version": "2012-10-17", "Statement": [{
+  "Effect": "Allow", "Action": "s3:PutObject",
+  "Resource": ["arn:aws:s3:::$BUCKET/index.html", "arn:aws:s3:::$BUCKET/assets/*"]}]}
+JSON
+
+found=$(aws iam list-open-id-connect-providers --query "OpenIDConnectProviderList[?Arn=='$PROVIDER'].Arn" --output text)
+if [[ $found == *"$PROVIDER"* ]]; then
+  aws iam add-client-id-to-open-id-connect-provider --open-id-connect-provider-arn "$PROVIDER" --client-id sts.amazonaws.com
+else
+  aws iam create-open-id-connect-provider --url "https://$ISSUER" --client-id-list sts.amazonaws.com > /dev/null
+fi
+found=$(aws iam list-roles --query "Roles[?RoleName=='$ROLE'].RoleName" --output text)
+if [[ $found == *"$ROLE"* ]]; then
+  aws iam update-assume-role-policy --role-name "$ROLE" --policy-document "file://$tmp/trust.json"
+else
+  aws iam create-role --role-name "$ROLE" --assume-role-policy-document "file://$tmp/trust.json" > /dev/null
+fi
+aws iam put-role-policy --role-name "$ROLE" --policy-name upload-web --policy-document "file://$tmp/upload.json"
+echo "AWS_ROLE_ARN: arn:aws:iam::$ACCOUNT:role/$ROLE"
+echo "WEB_BUCKET: $BUCKET"
+)
+```
+
+`SUB`는 GitHub가 이 저장소에서 보내는 이름이다. 저장소 이름이나 소유자를 바꾸면 `gh api repos/<소유자>/<저장소>/actions/oidc/customization/sub`의 `sub_claim_prefix`에 맞춰 고치고 다시 실행한다.
+
+### 자동 배포가 안 될 때
+
+개발자의 Mac에서 정한 SHA로 빌드해 묶는다.
 
 ```shell
 SHA=<커밋 SHA>
