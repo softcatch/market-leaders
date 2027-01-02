@@ -9,7 +9,8 @@ map $http_x_forwarded_for $client_ip {
 
 limit_req_zone $client_ip zone=api:10m rate=10r/s;
 limit_req_zone $client_ip zone=screener:10m rate=2r/s;
-limit_conn_zone $client_ip zone=screener_ip:10m;
+limit_conn_zone $client_ip zone=api_ip:10m;
+limit_conn_zone $http_screenerclient zone=screener_ip:10m;
 limit_conn_zone $server_name zone=screener_total:1m;
 
 # 5초마다 오는 상태 확인이 로그를 채우지 않게, 성공한 것은 남기지 않는다.
@@ -21,6 +22,15 @@ map "$remote_addr $status" $write_log {
 # 요청 헤더는 비밀 헤더가 들어 있으므로 남기지 않는다. conn은 Nginx에 실제로 연결한 주소다.
 log_format api '$client_ip conn=$remote_addr [$time_iso8601] "$request" $status $body_bytes_sent '
                '$request_time app=$upstream_addr $upstream_status $upstream_response_time';
+
+# 아래 두 server에 함께 적용된다.
+# 연결과 응답 대기를 더해도 CloudFront의 30초보다 짧다. 여기서 끊어도 앱의 쿼리는 계속 돈다.
+proxy_connect_timeout 3s;
+proxy_send_timeout 10s;
+proxy_read_timeout 20s;
+limit_conn_status 429;
+# 앱 컨테이너가 다시 만들어져 주소가 바뀌어도 따라가게 요청 때 이름을 찾는다.
+resolver 127.0.0.11 valid=5s ipv6=off;
 
 server {
     listen 80;
@@ -38,17 +48,12 @@ server {
     client_header_timeout 10s;
     client_body_timeout 10s;
 
-    # 연결과 응답 대기를 더해도 CloudFront의 30초보다 짧다. 여기서 끊어도 앱의 쿼리는 계속 돈다.
-    proxy_connect_timeout 3s;
-    proxy_send_timeout 10s;
-    proxy_read_timeout 20s;
     proxy_set_header ${ORIGIN_SECRET_HEADER} "";
 
     limit_req_status 429;
-    limit_conn_status 429;
+    # 한 사람이 연결을 많이 차지하지 못하게 한다. /api의 burst와 같은 수라 정상 사용은 걸리지 않는다.
+    limit_conn api_ip 40;
 
-    # 앱 컨테이너가 다시 만들어져 주소가 바뀌어도 따라가게 요청 때 이름을 찾는다.
-    resolver 127.0.0.11 valid=5s ipv6=off;
     set $app ${ACTIVE_APP};
 
     if ($http_${ORIGIN_SECRET_HEADER} != "${ORIGIN_SECRET}") {
@@ -74,16 +79,36 @@ server {
         proxy_pass http://$app:8080;
     }
 
+    # 본문을 다 받은 뒤에 아래 server로 넘긴다. 동시 요청 수는 거기서 센다.
     location = /api/screener {
         limit_req zone=screener burst=10 nodelay;
+        # 정상 요청은 1,000바이트를 넘지 않는다.
+        client_max_body_size 2k;
+        # 여기에 proxy_set_header를 쓰면 위의 것이 적용되지 않으므로 비밀 헤더를 지우는 줄도 다시 쓴다.
+        proxy_set_header ${ORIGIN_SECRET_HEADER} "";
+        # 사용자가 같은 이름의 헤더를 보내도 이 값으로 바뀐다.
+        proxy_set_header ScreenerClient $client_ip;
+        proxy_pass http://127.0.0.1:8081;
+    }
+}
+
+# 조건 검색의 동시 요청 수를 센다. 컨테이너 안에서만 연결된다.
+server {
+    listen 127.0.0.1:8081;
+    server_name screener;
+    server_tokens off;
+    # 위 server가 이미 남긴다.
+    access_log off;
+
+    set $app ${ACTIVE_APP};
+
+    location / {
         limit_conn screener_ip 2;
         # DB 연결은 앱마다 10개다. 조건 검색이 다 차지해 다른 조회가 막히지 않게 한다.
         limit_conn screener_total 4;
         # 연결이 끊겨도 앱의 쿼리는 계속 돌므로, 앱이 답할 때까지 동시 요청 수에 넣어 둔다.
         proxy_ignore_client_abort on;
-        # 본문을 받는 동안에도 자리를 차지하므로 다른 주소보다 짧게 둔다. 정상 요청은 1,000바이트를 넘지 않는다.
-        client_max_body_size 2k;
-        client_body_timeout 3s;
+        proxy_set_header ScreenerClient "";
         proxy_pass http://$app:8080;
     }
 }

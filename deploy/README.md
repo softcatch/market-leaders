@@ -1,6 +1,6 @@
 # 배포와 되돌리기
 
-명령은 서버의 `deploy/`에서 실행한다. AWS에서 하는 일(SSM에서 비밀값 받기, S3에 올리기, CloudShell)은 아직 AWS에서 확인하지 않았다.
+명령은 서버의 `deploy/`에서 실행한다. AWS에서 하는 일(SSM에서 비밀값 받기, S3에 올리기, CloudShell)은 자동 배포 권한 등록을 빼고 아직 AWS에서 확인하지 않았다.
 
 ## 처음 준비
 
@@ -23,7 +23,7 @@ bash release.sh deploy <커밋 SHA 40자>
 - 매일 배치나 운영 명령이 실행 중이면 거절한다. 확인한 뒤 앱을 바꾸기까지 몇 초의 틈은 있다.
 - 접속이 끊겨 결과를 못 봤으면 같은 명령을 다시 실행한다.
 - 앱이 멈춰 있으면(`bash release.sh compose ps`에 `app-blue`가 없으면) 먼저 `bash release.sh compose up -d --no-recreate`로 켠 뒤 배포한다. 멈춘 채 배포하면 직전 버전이 기록되지 않아, 되돌릴 때 그보다 더 이전 버전으로 간다.
-- `compose.yaml`이나 Nginx 설정이 바뀌어도 DB와 Nginx는 다시 만들지 않는다.
+- `compose.yaml`이나 Nginx 설정이 바뀌어도 DB와 Nginx는 다시 만들지 않는다. Nginx는 [아래](#nginx-설정-반영)처럼 직접 반영한다.
 
 이미지는 `backend/`나 `.github/workflows/backend.yml`이 바뀐 `main` 커밋에만 있다. 그래서 `main`의 마지막 SHA에는 없을 수 있다. 저장소에서 후보를 찾고, 내려받을 수 있는지 확인한다.
 
@@ -67,12 +67,27 @@ docker logs -f <출력된 컨테이너 이름>
 bash release.sh compose up -d nginx
 ```
 
+## Nginx 설정 반영
+
+`nginx/`가 바뀐 PR을 병합한 뒤 서버의 `deploy/`에서 실행한다. 검사를 통과할 때만 Nginx를 다시 만들고, 그동안 `/api`가 몇 초 끊긴다. 앱과 DB는 그대로다.
+
+```shell
+git rev-parse HEAD   # 되돌릴 때 쓸 지금 커밋
+git fetch origin && git checkout --detach <커밋 SHA 40자> &&
+  bash release.sh compose run --rm nginx nginx -t &&
+  bash release.sh compose up -d --no-deps --force-recreate --wait nginx
+```
+
+- `syntax is ok`, `test is successful`이 나오고 마지막에 `Healthy`여야 한다. Nginx가 앱까지 닿아야 `Healthy`다.
+- 되돌릴 때는 처음에 나온 커밋으로 둘째 줄부터 다시 실행한다.
+- 저장소를 git으로 받지 않았으면 `git` 대신 그 커밋의 `deploy/nginx/default.conf.template`만 바꾼다. 파일만 바꾸거나 `--force-recreate`를 빼면 반영되지 않는다.
+
 ## 화면 파일 올리기
 
 화면 코드(`frontend/`)나 `.github/workflows/frontend.yml`이 바뀐 PR을 `main`에 병합하면 GitHub Actions의 `frontend`가 빌드와 테스트를 한 뒤 S3에 올린다. 실패하면 올리지 않아 이전 화면이 남는다.
 
 - **화면이 새 API를 쓰면 앱을 먼저 배포하고 화면 PR을 병합한다.** 앱은 저절로 배포되지 않는다.
-- 병합이 겹치면 하나씩 실행하고, 기다리던 실행은 더 새 병합이 오면 취소된다. 취소된 커밋의 내용은 새 실행에 들어 있다.
+- 병합이 겹치면 하나씩 실행하고, 기다리던 실행은 더 새 병합이 오면 취소된다. 앞 배포가 끝난 뒤 다음 화면 PR을 병합한다.
 
 **되돌리기**: Actions > frontend에서 되돌아갈 커밋의 실행을 열고 `deploy` job만 다시 실행한다(job 이름 옆의 Re-run 단추). 그때 만든 파일을 그대로 올린다.
 
@@ -94,7 +109,6 @@ bash release.sh compose up -d nginx
 3. 나온 두 값을 1번 환경의 Environment secrets에 `AWS_ROLE_ARN`, `WEB_BUCKET`으로 등록한다. **값을 채팅, 이슈, PR에 붙이지 않는다.**
 
 ```bash
-# AWS 미실행
 (
 set -euo pipefail
 export AWS_PAGER="" AWS_REGION=ap-southeast-2
