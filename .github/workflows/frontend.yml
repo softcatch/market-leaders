@@ -19,7 +19,8 @@ permissions:
   contents: read
 
 # PR은 번호로 묶어 이전 실행을 취소한다. 주간 실행은 실행마다 그룹이 달라 취소되지 않는다.
-# main push는 한 번에 하나만 실행한다. 실행 중인 배포는 끊지 않고, 기다리는 실행은 가장 새 것만 남아 옛 화면이 새 화면을 덮지 않는다.
+# main push는 한 번에 하나만 실행한다. 실행 중인 배포는 끊지 않고, 기다리는 실행은 나중에 들어온 것만 남긴다.
+# 거의 동시에 병합하면 GitHub가 순서를 보장하지 않아 옛 화면이 나중에 올라갈 수 있다.
 concurrency:
   group: frontend-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

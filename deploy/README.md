@@ -82,9 +82,14 @@ bash release.sh compose up -d nginx
 
 ### 처음 한 번: 자동 배포 권한
 
-자동 배포를 병합하기 전에 순서대로 끝낸다. AWS 계정을 옮기면 새 계정에서 2번과 3번을 다시 한다.
+자동 배포를 병합하기 전에 순서대로 끝낸다. AWS 계정을 옮기면 새 계정에서 2번과 3번을 다시 한다. 그 뒤 `main` push로 돈 마지막 실행의 `deploy`를 다시 실행하거나 손으로 올려야 새 계정에 화면이 올라간다.
 
-1. GitHub 저장소의 Settings > Environments에서 `frontend-production`을 만든다. Deployment branches and tags를 Selected branches and tags로 바꾸고 브랜치 `main`만 추가한다.
+1. GitHub 저장소의 Settings > Environments에서 `frontend-production`을 만든다. Deployment branches and tags를 Selected branches and tags로 바꾸고 브랜치 `main`만 추가한다. 아래 결과가 `[["branch","main"]]` 하나면 정상이다.
+
+   ```shell
+   gh api repos/softcatch/market-leaders/environments/frontend-production/deployment-branch-policies --jq '[.branch_policies[]|[.type,.name]]'
+   ```
+
 2. CloudShell에서 아래를 통째로 붙여 넣는다. GitHub가 쓸 IAM 역할을 만들고 화면 파일을 올리는 권한만 준다. 실패하면 고친 뒤 다시 실행해도 된다.
 3. 나온 두 값을 1번 환경의 Environment secrets에 `AWS_ROLE_ARN`, `WEB_BUCKET`으로 등록한다. **값을 채팅, 이슈, PR에 붙이지 않는다.**
 
@@ -108,7 +113,7 @@ PROVIDER="arn:aws:iam::$ACCOUNT:oidc-provider/$ISSUER"
 cat > "$tmp/trust.json" <<JSON
 {"Version": "2012-10-17", "Statement": [{
   "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity", "Principal": {"Federated": "$PROVIDER"},
-  "Condition": {"StringEquals": {"$ISSUER:aud": "sts.amazonaws.com", "$ISSUER:sub": "$SUB"}}}]}
+  "Condition": {"StringEquals": {"$ISSUER:aud": "sts.amazonaws.com", "$ISSUER:sub": "$SUB", "$ISSUER:ref": "refs/heads/main"}}}]}
 JSON
 cat > "$tmp/upload.json" <<JSON
 {"Version": "2012-10-17", "Statement": [{
