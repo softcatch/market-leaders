@@ -53,6 +53,7 @@ test('정렬, 신고가만 보기, 시장, 날짜는 함께 요청되고, 하나
   expect(requests[0]).toMatchObject({ sort: 'rs' })
 
   const steps: [() => Promise<unknown>, Record<string, string>][] = [
+    [async () => fireEvent.click(await button('신고가까지')), { sort: 'highGapPct', dir: 'asc' }],
     [async () => fireEvent.click(await button('산업군')), { sort: 'sector', dir: 'asc' }],
     [async () => fireEvent.click(screen.getByRole('checkbox', { name: '52주 신고가만 보기' })), { newHigh: 'true' }],
     [async () => fireEvent.click(await button('코스닥')), { market: 'KOSDAQ' }],

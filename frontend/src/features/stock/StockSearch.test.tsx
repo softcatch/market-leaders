@@ -9,7 +9,7 @@ import { StockSearch } from './StockSearch.tsx'
 const stock = (code: string, name: string): StockListItem => ({
   code, name, market: 'KOSDAQ', sector: { id: 1, name: '조선' },
   closePrice: 1000, changeRate: 1, rs: 50, isDelisted: false, volumeRatio: 1,
-  volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
+  volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false, highGapPct: 5,
 })
 
 const THREE = [stock('T1', '달빛하나'), stock('T2', '달빛둘'), stock('T3', '달빛셋')]
