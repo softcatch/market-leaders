@@ -1,0 +1,4 @@
+.privacy a{text-decoration:underline;text-underline-offset:3px}
+.privacy h2{font-size:var(--fs-l);font-weight:600;margin:30px 0 10px}
+.privacy p{margin:0 0 10px}
+.privacy ul{margin:0 0 10px;padding-left:20px}.privacy li{margin:0 0 4px}
