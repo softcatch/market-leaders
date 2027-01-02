@@ -43,8 +43,10 @@ class ScreenerController {
                 streak(request.bullishStreak),
                 streak(request.risingStreak),
                 psychology(request.psychology),
-                request.aboveMa50 == null ? null : interval(request.aboveMa50.interval),
+                aboveMa50(request.aboveMa50),
+                daysWithin(request.minRsWithin, request.minRs),
                 range(request.maxGap, 0, 100),
+                daysWithin(request.maxGapWithin, request.maxGap),
                 goldenCross(request.goldenCross));
         StockListCondition condition = new StockListCondition(
                 RequestValues.market(request.market),
@@ -94,19 +96,37 @@ class ScreenerController {
     }
 
     private static ScreenCondition.Streak streak(Streak request) {
-        return request == null ? null
-                : new ScreenCondition.Streak(interval(request.interval), required(range(request.min, 2, 20)));
+        if (request == null) {
+            return null;
+        }
+        BarInterval interval = interval(request.interval);
+        return new ScreenCondition.Streak(interval, withinOrOne(request.within, interval),
+                required(range(request.min, 2, 20)));
     }
 
     private static ScreenCondition.Psychology psychology(Psychology request) {
         if (request == null) {
             return null;
         }
+        BarInterval interval = interval(request.interval);
         Integer min = range(request.min, 0, 100);
         Integer max = range(request.max, 0, 100);
         require(min != null || max != null);
         require(min == null || max == null || min <= max);
-        return new ScreenCondition.Psychology(interval(request.interval), min, max);
+        return new ScreenCondition.Psychology(interval, withinOrOne(request.within, interval), min, max);
+    }
+
+    /** 50은 평균 기간을 고를 수 없던 예전 요청을 위해 여기서만 받는다. */
+    private static ScreenCondition.AboveMa50 aboveMa50(AboveMa50 request) {
+        if (request == null) {
+            return null;
+        }
+        BarInterval interval = interval(request.interval);
+        int average = request.average == null ? 50 : request.average;
+        if (average != 50) {
+            requireAverage(average, interval);
+        }
+        return new ScreenCondition.AboveMa50(interval, withinOrOne(request.within, interval), average);
     }
 
     private static ScreenCondition.GoldenCross goldenCross(GoldenCross request) {
@@ -141,6 +161,16 @@ class ScreenerController {
 
     private static int within(Integer value, BarInterval interval) {
         return required(range(value, 1, maxWithin(interval)));
+    }
+
+    private static int withinOrOne(Integer value, BarInterval interval) {
+        return value == null ? 1 : within(value, interval);
+    }
+
+    /** 기준값(condition) 없이 기간만 보내면 거절한다. */
+    private static int daysWithin(Integer value, Integer condition) {
+        require(value == null || condition != null);
+        return withinOrOne(value, BarInterval.DAY);
     }
 
     private static int maxWithin(BarInterval interval) {
@@ -184,7 +214,8 @@ class ScreenerController {
 
     record Conditions(String date, String market, Integer sectorId, Candle candle, Volume volume, Change change,
             Streak bullishStreak, Streak risingStreak, Psychology psychology, AboveMa50 aboveMa50, Integer minRs,
-            Integer maxGap, GoldenCross goldenCross, String sort, String dir, Integer page) {
+            Integer minRsWithin, Integer maxGap, Integer maxGapWithin, GoldenCross goldenCross, String sort,
+            String dir, Integer page) {
     }
 
     record Candle(String interval, Integer within, String type, Integer minCount) {
@@ -197,13 +228,13 @@ class ScreenerController {
     record Change(String interval, Integer within, BigDecimal minRate, Integer minCount) {
     }
 
-    record Streak(String interval, Integer min) {
+    record Streak(String interval, Integer within, Integer min) {
     }
 
-    record Psychology(String interval, Integer min, Integer max) {
+    record Psychology(String interval, Integer within, Integer min, Integer max) {
     }
 
-    record AboveMa50(String interval) {
+    record AboveMa50(String interval, Integer within, Integer average) {
     }
 
     /** short와 long은 자바 예약어라 이름을 따로 정한다. */

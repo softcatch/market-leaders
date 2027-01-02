@@ -5,14 +5,15 @@ import java.math.BigDecimal;
 /**
  * 조건 검색에만 있는 조건. null이면 거르지 않고, 값이 없는 종목은 그 조건을 만족하지 않는다.
  *
- * @param aboveMa50 종가가 50봉 평균보다 위인지 볼 봉 단위
+ * @param minRsWithin  StockListCondition의 minRs를 만족한 날을 찾을 최근 거래일 수. 1이면 기준일만 본다
+ * @param maxGapWithin maxGap을 만족한 날을 찾을 최근 거래일 수. 1이면 기준일만 본다
  */
 public record ScreenCondition(Candle candle, Volume volume, Change change, Streak bullishStreak, Streak risingStreak,
-        Psychology psychology, BarInterval aboveMa50, Integer maxGap, GoldenCross goldenCross) {
+        Psychology psychology, AboveMa50 aboveMa50, int minRsWithin, Integer maxGap, int maxGapWithin,
+        GoldenCross goldenCross) {
 
     /** 투자심리도에 쓰는 봉 수. StockListMapper.xml의 12와 같다. */
     private static final int PSYCHOLOGY_BARS = 12;
-    private static final int MA_BARS = 50;
 
     /** 최근 within봉 중 양봉(bullish가 false면 음봉)이 minCount번 이상. */
     public record Candle(BarInterval interval, int within, boolean bullish, int minCount) {
@@ -31,12 +32,21 @@ public record ScreenCondition(Candle candle, Volume volume, Change change, Strea
     public record Change(BarInterval interval, int within, BigDecimal minRate, int minCount) {
     }
 
-    /** 기준일이 든 봉부터 min봉 이상 연속. */
-    public record Streak(BarInterval interval, int min) {
+    /** 최근 within봉 중 그 봉까지 min봉 이상 이어진 봉이 있다. 기간보다 먼저 시작한 연속도 센다. */
+    public record Streak(BarInterval interval, int within, int min) {
     }
 
-    /** min과 max 중 하나는 null일 수 있다. */
-    public record Psychology(BarInterval interval, Integer min, Integer max) {
+    /** 최근 within봉 중 거래가 있고 투자심리도가 min 이상 max 이하인 봉이 있다. min과 max 중 하나는 null일 수 있다. */
+    public record Psychology(BarInterval interval, int within, Integer min, Integer max) {
+    }
+
+    /** 최근 within봉 중 종가가 average봉 평균보다 위인 봉이 있다. */
+    public record AboveMa50(BarInterval interval, int within, int average) {
+
+        /** 봉을 읽지 않고 기준일에 저장된 is_above_ma50으로 거르는지. */
+        public boolean stored() {
+            return interval == BarInterval.DAY && within == 1 && average == 50;
+        }
     }
 
     /**
@@ -76,17 +86,16 @@ public record ScreenCondition(Candle candle, Volume volume, Change change, Strea
             count = Math.max(count, change.within + 1);
         }
         if (bullishStreak != null && bullishStreak.interval == interval) {
-            count = Math.max(count, bullishStreak.min);
+            count = Math.max(count, bullishStreak.within + bullishStreak.min - 1);
         }
         if (risingStreak != null && risingStreak.interval == interval) {
-            count = Math.max(count, risingStreak.min + 1);
+            count = Math.max(count, risingStreak.within + risingStreak.min);
         }
         if (psychology != null && psychology.interval == interval) {
-            count = Math.max(count, PSYCHOLOGY_BARS + 1);
+            count = Math.max(count, psychology.within + PSYCHOLOGY_BARS);
         }
-        // 일봉은 저장된 is_above_ma50으로 거른다.
-        if (aboveMa50 == interval && interval != BarInterval.DAY) {
-            count = Math.max(count, MA_BARS);
+        if (aboveMa50 != null && aboveMa50.interval == interval && !aboveMa50.stored()) {
+            count = Math.max(count, aboveMa50.within + aboveMa50.average - 1);
         }
         if (goldenCross != null && goldenCross.interval == interval) {
             count = Math.max(count, goldenCross.barCount());
@@ -94,8 +103,11 @@ public record ScreenCondition(Candle candle, Volume volume, Change change, Strea
         return count;
     }
 
-    /** 저장된 값만으로 거를 수 없어 봉을 읽어야 하는지. */
-    public boolean readsBars() {
+    /** 기준일에 저장된 값만으로 거를 수 없어 봉이나 지난 날의 값을 읽어야 하는지. */
+    public boolean readsPast() {
+        if (minRsWithin > 1 || maxGapWithin > 1) {
+            return true;
+        }
         for (BarInterval interval : BarInterval.values()) {
             if (barCount(interval) > 0) {
                 return true;

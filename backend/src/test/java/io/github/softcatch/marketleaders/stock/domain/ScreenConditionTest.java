@@ -2,6 +2,7 @@ package io.github.softcatch.marketleaders.stock.domain;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.softcatch.marketleaders.stock.domain.ScreenCondition.AboveMa50;
 import io.github.softcatch.marketleaders.stock.domain.ScreenCondition.Candle;
 import io.github.softcatch.marketleaders.stock.domain.ScreenCondition.Change;
 import io.github.softcatch.marketleaders.stock.domain.ScreenCondition.GoldenCross;
@@ -25,20 +26,24 @@ class ScreenConditionTest {
         Volume volume = new Volume(interval, 4, 5, BigDecimal.TWO, null, 1);
         // 가장 오래된 봉도 직전 봉과 비교한다.
         Change change = new Change(interval, 6, BigDecimal.ONE, 1);
-        Streak streak = new Streak(interval, 7);
+        // 4봉 중 가장 오래된 봉부터 7봉을 거슬러 센다. 연속 상승은 그 직전 봉도 필요하다.
+        Streak streak = new Streak(interval, 4, 7);
         // 12봉이 저마다 직전 봉보다 올랐는지 본다.
-        Psychology psychology = new Psychology(interval, 75, null);
-        // 일봉의 50일선은 저장된 값으로 거른다.
+        Psychology psychology = new Psychology(interval, 4, 75, null);
+        AboveMa50 above20 = new AboveMa50(interval, 3, 20);
+        AboveMa50 above50 = new AboveMa50(interval, 1, 50);
+        // 기준일의 50일선은 저장된 값으로 거른다.
         int ma50 = interval == BarInterval.DAY ? 0 : 50;
 
-        assertBars(interval, 3, new ScreenCondition(candle, null, null, null, null, null, null, null, null));
-        assertBars(interval, 9, new ScreenCondition(null, volume, null, null, null, null, null, null, null));
-        assertBars(interval, 7, new ScreenCondition(null, null, change, null, null, null, null, null, null));
-        assertBars(interval, 7, new ScreenCondition(null, null, null, streak, null, null, null, null, null));
-        assertBars(interval, 8, new ScreenCondition(null, null, null, null, streak, null, null, null, null));
-        assertBars(interval, 13, new ScreenCondition(null, null, null, null, null, psychology, null, null, null));
-        assertBars(interval, ma50, new ScreenCondition(null, null, null, null, null, null, interval, null, null));
-        assertBars(interval, 9, new ScreenCondition(candle, volume, change, streak, streak, null, null, null, null));
+        assertBars(interval, 3, screen(candle, null, null, null, null, null, null, null));
+        assertBars(interval, 9, screen(null, volume, null, null, null, null, null, null));
+        assertBars(interval, 7, screen(null, null, change, null, null, null, null, null));
+        assertBars(interval, 10, screen(null, null, null, streak, null, null, null, null));
+        assertBars(interval, 11, screen(null, null, null, null, streak, null, null, null));
+        assertBars(interval, 16, screen(null, null, null, null, null, psychology, null, null));
+        assertBars(interval, 22, screen(null, null, null, null, null, null, above20, null));
+        assertBars(interval, ma50, screen(null, null, null, null, null, null, above50, null));
+        assertBars(interval, 11, screen(candle, volume, change, streak, streak, null, null, null));
     }
 
     /** 5번째 봉에서 넘었는지 보려면 그 직전 봉의 60봉 평균까지 필요하다. */
@@ -61,16 +66,22 @@ class ScreenConditionTest {
 
     @Test
     void 봉_단위가_다른_조건은_따로_센다() {
-        ScreenCondition mixed = new ScreenCondition(new Candle(BarInterval.DAY, 20, true, 1),
+        ScreenCondition mixed = screen(new Candle(BarInterval.DAY, 20, true, 1),
                 new Volume(BarInterval.WEEK, 5, 20, BigDecimal.TWO, null, 1), null, null,
-                new Streak(BarInterval.DAY, 5), null, BarInterval.MONTH, null, null);
+                new Streak(BarInterval.DAY, 1, 5), null, new AboveMa50(BarInterval.MONTH, 1, 50), null);
 
         assertThat(Stream.of(BarInterval.values()).map(mixed::barCount)).containsExactly(20, 25, 50);
     }
 
     private static ScreenCondition goldenCross(BarInterval interval, Integer min, Integer max) {
-        return new ScreenCondition(null, null, null, null, null, null, null, null,
-                new GoldenCross(interval, 20, 60, min, max));
+        return screen(null, null, null, null, null, null, null, new GoldenCross(interval, 20, 60, min, max));
+    }
+
+    /** RS와 신고가까지는 봉을 읽지 않는다. */
+    private static ScreenCondition screen(Candle candle, Volume volume, Change change, Streak bullishStreak,
+            Streak risingStreak, Psychology psychology, AboveMa50 aboveMa50, GoldenCross goldenCross) {
+        return new ScreenCondition(candle, volume, change, bullishStreak, risingStreak, psychology, aboveMa50,
+                250, 5, 250, goldenCross);
     }
 
     private static void assertBars(BarInterval interval, int expected, ScreenCondition condition) {

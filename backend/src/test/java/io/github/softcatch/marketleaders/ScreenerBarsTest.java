@@ -139,6 +139,60 @@ class ScreenerBarsTest {
     }
 
     /**
+     * 정한 수 이상 이어진 날이 1은 3봉째뿐이고 그 연속은 기간 전에 시작했다. 2는 1봉째뿐이다. 3은 끊겨서 기간 안의 양봉을 모두 세야 3개다.
+     * 4는 음봉으로 오른다. 5는 상장 첫 봉부터 양봉이라 오른 봉은 둘뿐이다.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"day", "week", "month"})
+    void 기간_전에_시작했어도_기간_안에_정한_봉_수_이상_이어진_날이_있으면_나온다(String interval) {
+        past(interval, "v ^ ^ ^ v v", "v ^ ^ ^", "v ^ ^ v ^ ^ v", "100>100 120>110 130>120 140>130 v v", "^ ^ ^ v v");
+
+        check("'bullishStreak': {$, 'min': 3, 'within': 3}", "125");
+        check("'bullishStreak': {$, 'min': 3, 'within': 2}", "2");
+        check("'risingStreak': {$, 'min': 3, 'within': 3}", "124");
+        check("'risingStreak': {$, 'min': 3, 'within': 2}", "2");
+    }
+
+    /**
+     * 9/12인 봉이 1은 2봉째, 2는 3봉째뿐이고 나머지 봉은 그보다 낮다. 3은 2봉째에 직전 봉이 11개다. 4는 기준일에, 5는 9/12인 2봉째에
+     * 거래가 없다. 6은 9/12인 2봉째의 마지막 날만, 7은 9/12인 기준일만 거래가 없다. 일봉에는 둘째 날이 없어 6과 7도 거래가 있다.
+     */
+    @ParameterizedTest
+    @CsvSource({"day, 1467, 12467", "week, 146, 1246", "month, 146, 1246"})
+    void 투자심리도는_기간_안의_거래가_있던_봉에서_찾는다(String interval, String within2, String within3) {
+        past(interval, "= 9#^ 3#v v", "= 9#^ 3#v v v", "9#^ 3#v v", "= 9#^ 3#v -", "= 9#^ v v - v", "= 9#^ v v h:v v",
+                "= 3#v 8#^ h:^");
+
+        check("'psychology': {$, 'min': 75, 'within': 2}", within2);
+        check("'psychology': {$, 'min': 75, 'within': 3}", within3);
+        // 1은 2봉째가 75%, 1봉째가 66.7%다. 하한과 상한을 다른 봉에서 만족하면 안 된다.
+        check("'psychology': {$, 'min': 70, 'max': 74, 'within': 2}", "");
+    }
+
+    /**
+     * 선보다 위인 봉이 1과 7은 1봉째, 4는 2봉째, 5는 3봉째뿐이다. 2와 6은 그 봉에서 봉이 하나 모자라고, 3은 종가가 평균과 같다.
+     * 7은 액면분할이라 고치지 않으면 아래가 되고, 8은 합병 첫 봉이다.
+     */
+    @ParameterizedTest
+    @CsvSource({"day, 5", "day, 50", "day, 120", "week, 20", "week, 50", "month, 60"})
+    void 기간_안에_종가가_고른_이동평균선보다_위인_봉이_있는_종목만_나온다(String interval, int average) {
+        String flat = (average - 1) + "#= ";
+        String oneShort = (average - 2) + "#= ";
+        past(interval, flat + "^", oneShort + "^", flat + "=", flat + "^ v", flat + "^ v v", oneShort + "^ v",
+                (average - 1) + "#1900>1900 @950:950>960", flat + "M:950>960");
+        if (interval.equals("day") && average == 50) {
+            // 일봉의 50일선은 저장된 값으로 걸러도 되므로 시세와 같은 값을 둔다.
+            jdbc.update("UPDATE daily_indicator SET is_above_ma50 = stock_code IN ('000010', '000070')");
+            jdbc.update("INSERT INTO daily_indicator (stock_code, trade_date, is_above_ma50)"
+                    + " VALUES ('000040', ?, true), ('000050', ?, true)", DAY.minusDays(1), DAY.minusDays(2));
+        }
+
+        check("'aboveMa50': {$, 'average': " + average + "}", "17");
+        check("'aboveMa50': {$, 'average': " + average + ", 'within': 2}", "147");
+        check("'aboveMa50': {$, 'average': " + average + ", 'within': 3}", "1457");
+    }
+
+    /**
      * 정상은 끝난 봉만 저장한 때다. 보류와 지난 날짜는 DAY 뒤에 폭락, 거래량 급증, 기준가 변경이 있고, DAY가 든 봉도 그 값으로 저장돼 있다.
      *
      * <p>2는 그 주 둘째 날 액면분할해 시가 50, 종가 52, 거래량 200이고 직전 평균도 200이다. 3은 그 주 첫날 1030으로 3% 오르고 둘째 날

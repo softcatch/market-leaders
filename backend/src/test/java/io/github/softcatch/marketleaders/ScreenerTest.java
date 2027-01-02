@@ -173,6 +173,38 @@ class ScreenerTest {
         assertThat(order(search(conditions))).isEqualTo(expected);
     }
 
+    /**
+     * 기준에 딱 걸치는 날이 1은 3일째, 2는 4일째, 3은 기준일 다음 날, 6은 기준일뿐이다. 4는 4일째뿐인데 2일째의 시세가 없어 일봉으로는
+     * 3일째다. 5는 값이 없다. 7은 RS가 3일째, 신고가까지가 2일째다.
+     */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            "minRs": 80                                                    | 6
+            "minRs": 80, "minRsWithin": 3                                  | 167
+            "minRs": 80, "minRsWithin": 4                                  | 12467
+            "maxGap": 5                                                    | 6
+            "maxGap": 5, "maxGapWithin": 3                                 | 167
+            "maxGap": 5, "maxGapWithin": 4                                 | 12467
+            "minRs": 80, "minRsWithin": 3, "maxGap": 5, "maxGapWithin": 2  | 67
+            """)
+    void RS와_신고가까지는_지수의_날짜로_센_기간_안에_그날_값이_만족한_종목만_나온다(String conditions, String expected) {
+        for (int n = 1; n <= 7; n++) {
+            bars(code(n), "^^^^^", "^");
+        }
+        jdbc.update("UPDATE daily_indicator SET rs_rating = 79, high_gap_pct = 5.004 WHERE stock_code <> ?", code(5));
+        int[][] rsAndGapDaysAgo = {{1, 2, 2}, {2, 3, 3}, {3, -1, -1}, {4, 3, 3}, {6, 0, 0}, {7, 2, 1}};
+        for (int[] row : rsAndGapDaysAgo) {
+            String where = " WHERE stock_code = ? AND trade_date = ?";
+            jdbc.update("UPDATE daily_indicator SET rs_rating = 80" + where, code(row[0]), DAY.minusDays(row[1]));
+            jdbc.update("UPDATE daily_indicator SET high_gap_pct = 5" + where, code(row[0]), DAY.minusDays(row[2]));
+        }
+        for (String table : List.of("daily_indicator", "daily_price")) {
+            jdbc.update("DELETE FROM " + table + " WHERE stock_code = ? AND trade_date = ?", code(4), DAY.minusDays(1));
+        }
+
+        assertThat(order(search(conditions))).isEqualTo(expected);
+    }
+
     /** 60개 중 55개만 분류했다. 시가총액은 모두 다르고, 신고가까지의 거리는 일곱 값 중 하나이거나 없다. */
     @Test
     void 응답과_정렬은_종목_목록과_같고_산업군이_있어도_50개씩_나눈다() {
@@ -282,6 +314,16 @@ class ScreenerTest {
             "'psychology': {}", "'psychology': {'min': null, 'max': null}",
             "'psychology': {'min': -1}", "'psychology': {'min': 101}", "'psychology': {'min': 74.5}",
             "'psychology': {'max': -1}", "'psychology': {'max': 101}", "'psychology': {'min': 76, 'max': 75}",
+            "'bullishStreak': {'min': 2, 'within': 0}", "'bullishStreak': {'min': 2, 'within': 251}",
+            "'bullishStreak': {'interval': 'week', 'min': 2, 'within': 53}",
+            "'bullishStreak': {'interval': 'month', 'min': 2, 'within': 13}",
+            "'risingStreak': {'min': 2, 'within': 251}",
+            "'psychology': {'interval': 'week', 'min': 75, 'within': 53}",
+            "'aboveMa50': {'interval': 'month', 'within': 13}",
+            "'aboveMa50': {'average': 10}", "'aboveMa50': {'interval': 'month', 'average': 120}",
+            "'volume': {'within': 5, 'average': 50, 'minRatio': 2}", "'goldenCross': {'short': 50, 'long': 60}",
+            "'minRsWithin': 5", "'minRs': 80, 'minRsWithin': 0", "'minRs': 80, 'minRsWithin': 251",
+            "'maxGapWithin': 5", "'maxGap': 5, 'maxGapWithin': 0", "'maxGap': 5, 'maxGapWithin': 251",
             "'aboveMa50': {'interval': 'year'}", "'aboveMa50': {'unknownField': 1}"})
     void 빠진_값과_모르는_필드와_틀린_형식과_범위를_벗어난_값은_COMMON_001이다(String field) {
         assertFailure("COMMON-001", field.replace('\'', '"'));
@@ -329,6 +371,16 @@ class ScreenerTest {
                     + " 'volume': {'within': 1, 'average': 5, 'minRatio': 1, 'candle': null},"
                     + " 'goldenCross': {'interval': null, 'short': 5, 'long': 20, 'min': null, 'max': null},"
                     + " 'psychology': {'min': null, 'max': 0}, 'aboveMa50': {'interval': null}",
+            "'bullishStreak': {'min': 20, 'within': 250}, 'risingStreak': {'min': 20, 'within': 250},"
+                    + " 'psychology': {'min': 0, 'within': 250}, 'aboveMa50': {'average': 120, 'within': 250},"
+                    + " 'minRs': 1, 'minRsWithin': 250, 'maxGap': 0, 'maxGapWithin': 250",
+            "'bullishStreak': {'interval': 'week', 'min': 20, 'within': 52},"
+                    + " 'risingStreak': {'interval': 'month', 'min': 20, 'within': 12},"
+                    + " 'psychology': {'interval': 'week', 'min': 0, 'within': 52},"
+                    + " 'aboveMa50': {'interval': 'month', 'average': 60, 'within': 12},"
+                    + " 'minRs': 1, 'minRsWithin': 1, 'maxGap': 0, 'maxGapWithin': 1",
+            "'bullishStreak': {'min': 2, 'within': null}, 'psychology': {'min': 0, 'within': null},"
+                    + " 'aboveMa50': {'average': null, 'within': null}, 'minRsWithin': null, 'maxGapWithin': null",
             "'volume': {'within': 1, 'average': 5, 'minRatio': 0.0001}, 'change': {'within': 1, 'minRate': 1000000}",
             "'volume': {'within': 1, 'average': 5, 'minRatio': 1000000}, 'change': {'within': 1, 'minRate': -1000000}"})
     void 범위의_양_끝과_null은_받는다(String fields) {
