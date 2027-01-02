@@ -26,22 +26,36 @@ const renderApp = (initialEntries = ['/stocks']) => {
   return router
 }
 
-test('모든 화면의 틀에 검색, 출처 표시, 안내가 하나씩 있다', async () => {
+test('모든 화면의 틀에 검색, 출처와 방문 통계와 저작권 표시, 안내가 있다', async () => {
   renderApp()
 
   expect(within(await screen.findByRole('banner')).getByRole('combobox', { name: '종목 검색' })).toBeTruthy()
   const footer = screen.getByRole('contentinfo')
-  expect(footer.textContent).toBe(
+  expect(footer.textContent).toContain(
     '출처: 금융위원회 주식시세정보, KRX상장종목정보, 지수시세정보(공공데이터포털, 공공누리 제1유형). 원자료를 가공했습니다.' +
       '투자 권유가 아니며 데이터가 지연되거나 틀릴 수 있습니다.',
   )
+  expect(footer.textContent).toContain('Google Analytics')
+  expect(footer.textContent).toContain('© 2027 마켓리더스')
   expect(within(footer).getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
     ['주식시세정보', 'https://www.data.go.kr/data/15094808/openapi.do'],
     ['KRX상장종목정보', 'https://www.data.go.kr/data/15094775/openapi.do'],
     ['지수시세정보', 'https://www.data.go.kr/data/15094807/openapi.do'],
+    ['개인정보처리방침', '/privacy'],
   ])
   act(() => showToast('시험 안내'))
   expect(screen.getAllByText('시험 안내')).toHaveLength(1)
+})
+
+test('맨 아래 링크로 연 처리방침에서 문의 메일을 보낼 수 있다', async () => {
+  renderApp()
+
+  fireEvent.click(await screen.findByRole('link', { name: '개인정보처리방침' }))
+
+  expect(await screen.findByRole('heading', { level: 1, name: '개인정보처리방침' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'rldmlgmfma1@gmail.com' }).getAttribute('href')).toBe(
+    'mailto:rldmlgmfma1@gmail.com',
+  )
 })
 
 test('localStorage가 막혀 있어도 화면이 열린다', async () => {

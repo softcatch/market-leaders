@@ -15,6 +15,7 @@ test.each([
   ['/stocks/x', '볼 수 없는 종목입니다.'],
   ['/sectors', '산업군'],
   ['/sectors/1', '산업군 상세'],
+  ['/privacy', '개인정보처리방침'],
 ])('%s 경로에 "%s" 문구가 보인다', async (path, text) => {
   render(
     <QueryClientProvider client={new QueryClient()}>
