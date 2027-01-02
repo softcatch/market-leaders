@@ -1,9 +1,5 @@
+import { moveFocusToMain } from './moveFocusToMain.ts'
 import { hideToast, useToast } from './toast.ts'
-
-// 돌려준 함수는 버튼이 DOM에서 빠지기 직전에 불린다. 그릴 때마다 불리지 않도록 컴포넌트 밖에 둔다
-const moveFocusToMain = (button: HTMLButtonElement) => () => {
-  if (button === document.activeElement) document.querySelector('main')?.focus({ preventScroll: true })
-}
 
 export function Toast() {
   const toast = useToast()

@@ -31,15 +31,28 @@ td.rs{font-size:var(--fs-l);font-weight:600}
   .msort{display:flex;align-items:center;justify-content:flex-end;gap:10px;width:max-content;height:32px;margin:0 0 12px auto}
   .msort button{height:32px;font-weight:500}
   .msort button:hover,th button:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
-  .bar:has(+ .msort){padding-right:260px}
+  .bar:has(+ .msort){padding-right:350px}
   .bar + .msort{margin-top:-45px;margin-bottom:13px}
   h2 + .msort{margin-top:-40px;margin-bottom:8px}
 }
-/* 자리가 모자라면 열을 줄인다. 숨길 열로 정렬하는 동안에는 그 열을 거래대금 자리에 보인다 */
-@media (max-width:1060px){.stk .nm .sub{display:block}.stk .c-sec,.stk .volume:not(.on),.stk:has(th.volume.on) .tradingValue{display:none}}
-@media (max-width:860px){.stk .volumeRatio:not(.on),.stk:has(th.volumeRatio.on) .tradingValue{display:none}}
+/* 신고가 표시는 PC에서 신고가까지 칸에만, 휴대폰에서 이름 옆에만 보인다 */
+.stk td.highGapPct .nh{margin-right:4px}
+@media (min-width:721px){.stk .nm .nh{display:none}}
+/* 사용자가 켠 열은 폭이 좁아도 숨기지 않는다. 넘치면 표만 옆으로 민다 */
+@media (max-width:1060px){.stk .nm .sub{display:block}.stk .c-sec{display:none}}
+@media (min-width:721px){.stk .off,.stk .nm .sub.off{display:none}.tw{overflow-x:auto}.stk .nm{min-width:150px}}
+/* 열 선택. h2는 화면마다 있는 h2 모양보다 앞서도록 .pop까지 적는다 */
+.cols{position:relative}
+.msort .cols button{padding:0 10px;border:1px solid var(--line);border-radius:2px}
+.msort .cols button[aria-expanded=true]{border-color:var(--ink)}
+.cols .pop{position:absolute;right:0;top:40px;z-index:10;width:270px;background:var(--paper);border:1px solid #b8bec2;border-radius:4px;padding:14px;text-align:left}
+.cols .pop h2{font-size:var(--fs-m);font-weight:600;margin:0 0 6px}
+.cols label{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer}
+.cols small{margin-left:auto;font-size:var(--fs-s);color:var(--ink-2)}
+.cols p{margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-s);color:var(--ink-2)}
 @media (max-width:720px){
-  .stk .c-ch,.stk .m,.stk .mark{display:none}
+  .cols{display:none}
+  .stk td.highGapPct .nh,.stk .c-ch,.stk .m,.stk .mark{display:none}
   .stk .m.on,.stk th.m.on{display:table-cell}
   .stk td.st,.stk th.st{width:34px}
   .stk .sub{display:block}

@@ -285,6 +285,7 @@ function stockList(params: URLSearchParams, data: Stock[]): StockList {
       tradingValue: s.tradingValue,
       marketCap: s.marketCap,
       isNewHigh: s.isNewHigh,
+      highGapPct: s.highGapPct,
     })),
   }
 }
