@@ -72,7 +72,7 @@ test('검색 결과가 열린 채 메뉴로 다른 화면에 가면 목록이 �
   const found = {
     code: 'T1', name: '달빛하나', market: 'KOSDAQ', sector: { id: 1, name: '조선' },
     closePrice: 1000, changeRate: 1, rs: 50, isDelisted: false, volumeRatio: 1,
-    volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false,
+    volume: 1, tradingValue: 1000, marketCap: 1000, isNewHigh: false, highGapPct: 5,
   }
   vi.stubGlobal('fetch', async () =>
     Response.json({ success: true, asOf: '2026-12-24', data: { totalCount: 1, totalPages: 1, stocks: [found], dates: ['2026-12-24'] } }),

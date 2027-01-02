@@ -10,7 +10,7 @@ export const reverse = <K extends string>({ key, dir }: SortOf<K>): SortOf<K> =>
 
 // 서버가 받는 market은 화면에서 쓰지 않는다
 export const STOCK_SORTS: readonly StockSort[] = [
-  'name', 'sector', 'closePrice', 'changeRate', 'rs', 'volumeRatio', 'volume', 'tradingValue', 'marketCap',
+  'name', 'sector', 'closePrice', 'changeRate', 'rs', 'highGapPct', 'volumeRatio', 'volume', 'tradingValue', 'marketCap',
 ]
 
 const valueOf = (stock: StockListItem, key: StockSort) => (key === 'sector' ? (stock.sector?.name ?? null) : stock[key])

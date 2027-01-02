@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { tradingDatesQuery } from './api/queries.ts'
+import { moveFocusToMain } from './moveFocusToMain.ts'
 
 type RetryProps = { onRetry: () => void }
 
@@ -14,11 +15,6 @@ export const Loading = () => (
     불러오는 중입니다.
   </div>
 )
-
-// 돌려준 함수는 상자가 DOM에서 빠지기 직전에 불린다. 그릴 때마다 불리지 않도록 컴포넌트 밖에 둔다
-const moveFocusToMain = (box: HTMLDivElement) => () => {
-  if (box.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true })
-}
 
 export const LoadError = ({
   onRetry,

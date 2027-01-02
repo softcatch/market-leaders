@@ -26,6 +26,7 @@ export type StockListItem = StockBase & {
   tradingValue: number
   marketCap: number
   isNewHigh: boolean | null
+  highGapPct: number | null
 }
 
 export type StockList = { totalCount: number; totalPages: number; stocks: StockListItem[] }
@@ -37,6 +38,7 @@ export type StockSort =
   | 'closePrice'
   | 'changeRate'
   | 'rs'
+  | 'highGapPct'
   | 'volumeRatio'
   | 'volume'
   | 'tradingValue'
