@@ -189,7 +189,7 @@ aws cloudwatch put-metric-alarm --alarm-name "$NAME-error" \
    else rm -f before.sha256; echo "해시를 남기지 못해 기준을 바꾸지 않았습니다. 멈춥니다."; fi
    ```
 
-2. 요청을 60번 보냅니다. 비밀번호 없이 보내 모두 401이지만 요청으로 셉니다.
+2. 요청을 60번 보냅니다.
 
    ```bash
    DOMAIN=$(aws cloudfront get-distribution --id "$DISTRIBUTION_ID" --query Distribution.DomainName --output text)
@@ -251,7 +251,7 @@ aws cloudwatch describe-alarms --alarm-name-prefix "$NAME" --query "MetricAlarms
 
 ## 3. 다시 켜기
 
-원인은 Nginx 로그에서 찾습니다. 거기 없으면 비밀번호에 막힌 요청이나 화면 파일 요청처럼 CloudFront에서 끝난 것이니 CloudFront 지표(4xx 비율 등)를 봅니다.
+원인은 Nginx 로그에서 찾습니다. 거기 없으면 화면 파일 요청처럼 CloudFront에서 끝난 것이니 CloudFront 지표(4xx 비율 등)를 봅니다.
 
 원인을 막은 뒤에 켭니다. 0번을 먼저 실행합니다.
 
