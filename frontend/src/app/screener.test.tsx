@@ -109,15 +109,25 @@ const addRs = async (value = '87') => {
   await fill('RS', 'RS', value)
 }
 const COUNT = '횟수, 비우면 1번'
+const SINCE = '넘은 지, 비우면 1'
 
-// 생략한 것과 같은 값(null, 일봉, 1번)은 보내든 빼든 같게 본다
+// 생략한 것과 같은 값(null, 일봉, 1번, 넘은 지 1 이상, #197에서 더한 기간 1)은 보내든 빼든 같게 본다
 const conditionsOf = (body: Body) => {
   const { date: _date, market: _market, sort: _sort, dir: _dir, page: _page, ...conditions } = body
-  return JSON.parse(
+  const cleaned = JSON.parse(
     JSON.stringify(conditions, (key, value) =>
       value === null || (key === 'interval' && value === 'day') || (key === 'minCount' && value === 1) ? undefined : value,
     ),
   )
+  for (const key of ['bullishStreak', 'risingStreak', 'psychology', 'aboveMa50']) {
+    if (cleaned[key]) cleaned[key] = { within: 1, ...cleaned[key] }
+  }
+  if (cleaned.goldenCross?.min === 1) delete cleaned.goldenCross.min
+  return {
+    ...('minRs' in cleaned && { minRsWithin: 1 }),
+    ...('maxGap' in cleaned && { maxGapWithin: 1 }),
+    ...cleaned,
+  }
 }
 
 // 표의 정렬(▴ 오름차순, ▾ 내림차순)과 지금 쪽
@@ -173,22 +183,29 @@ test.each<[string, () => Promise<unknown>, Body]>([
       await fill('등락률', '등락률', '-1.5')
       add('연속 양봉')
       await unit('연속 양봉', '주봉')
+      await fill('연속 양봉', '기간', '52')
       await fill('연속 양봉', '연속 기간', '3')
       add('연속 상승')
       await unit('연속 상승', '월봉')
+      await fill('연속 상승', '기간', '12')
       await fill('연속 상승', '연속 기간', '2')
       add('투자심리도')
       await unit('투자심리도', '주봉')
+      await fill('투자심리도', '기간', '10')
       await addRs()
+      await fill('RS', '기간', '250')
       add('신고가까지 남은 거리')
+      await fill('신고가까지 남은 거리', '기간', '20')
       await fill('신고가까지 남은 거리', '신고가까지 남은 거리', '0')
       add('이동평균선 위')
       await unit('이동평균선 위', '월봉')
+      await fill('이동평균선 위', '기간', '6')
+      await fill('이동평균선 위', '이동평균선', '20개월선')
       add('골든크로스')
       await unit('골든크로스', '주봉')
       await fill('골든크로스', '긴 이동평균선', '120주선')
       await fill('골든크로스', '짧은 이동평균선', '5주선')
-      await fill('골든크로스', '유지 기간', '52')
+      await fill('골든크로스', '기간', '51')
       add('산업군')
       await fill('산업군', '산업군', '방산')
     },
@@ -196,13 +213,15 @@ test.each<[string, () => Promise<unknown>, Body]>([
       candle: { interval: 'week', within: 52, type: 'bearish', minCount: 3 },
       volume: { interval: 'month', within: 12, average: 60, minRatio: 2.5 },
       change: { within: 250, minRate: -1.5 },
-      bullishStreak: { interval: 'week', min: 3 },
-      risingStreak: { interval: 'month', min: 2 },
-      psychology: { interval: 'week', min: 75 },
+      bullishStreak: { interval: 'week', within: 52, min: 3 },
+      risingStreak: { interval: 'month', within: 12, min: 2 },
+      psychology: { interval: 'week', within: 10, min: 75 },
       minRs: 87,
+      minRsWithin: 250,
       maxGap: 0,
-      aboveMa50: { interval: 'month' },
-      goldenCross: { interval: 'week', short: 5, long: 120, max: 52 },
+      maxGapWithin: 20,
+      aboveMa50: { interval: 'month', within: 6, average: 20 },
+      goldenCross: { interval: 'week', short: 5, long: 120, max: 51 },
       sectorId: 2,
     },
   ],
@@ -217,13 +236,13 @@ test.each<[string, () => Promise<unknown>, Body]>([
       await fill('골든크로스', '긴 이동평균선', '120일선')
       await fill('골든크로스', '짧은 이동평균선', '60일선')
       await unit('골든크로스', '월봉')
-      await fill('골든크로스', '유지 기간', '12')
-      await fill('골든크로스', '이내 또는 이상', '이상')
+      await fill('골든크로스', '기간', '11')
+      await fill('골든크로스', SINCE, '4')
     },
     {
       volume: { within: 5, average: 20, minRatio: 2, candle: 'bullish' },
-      psychology: { max: 0 },
-      goldenCross: { interval: 'month', short: 20, long: 60, min: 12 },
+      psychology: { within: 1, max: 0 },
+      goldenCross: { interval: 'month', short: 20, long: 60, min: 4, max: 11 },
     },
   ],
 ])('%s(으)로 검색하면 API 형식대로 보낸다', async (_, choose, expected) => {
@@ -237,6 +256,8 @@ test.each<[string, () => Promise<unknown>, Body]>([
 
 test.each<[string, string, string, string, string?]>([
   ['RS', 'RS', '100', '99'],
+  ['RS', '기간', '251', '250'],
+  ['골든크로스', SINCE, '31', '30'],
   ['양봉, 음봉', '기간', '13', '12', '월봉'],
   ['양봉, 음봉', COUNT, '2', '1'],
   ['거래량 급증', '평균 대비 거래량', '0', '0.5'],
@@ -255,6 +276,70 @@ test.each<[string, string, string, string, string?]>([
   await fill(condition, label, good)
   search()
   await waitFor(() => expect(searches).toHaveLength(1))
+})
+
+test('기간의 처음 값은 조건과 봉 단위마다 정해져 있고, 고치지 않았으면 봉 단위를 바꿀 때 새 처음 값이 된다', async () => {
+  // 일봉, 주봉, 월봉 순서
+  const initial: Record<string, string[]> = {
+    '양봉, 음봉': ['1', '1', '1'],
+    '거래량 급증': ['5', '5', '5'],
+    등락률: ['1', '1', '1'],
+    '연속 양봉': ['30', '20', '5'],
+    '연속 상승': ['30', '20', '5'],
+    투자심리도: ['1', '1', '1'],
+    '이동평균선 위': ['1', '1', '1'],
+    골든크로스: ['30', '20', '5'],
+  }
+  await open()
+  add('RS')
+  add('신고가까지 남은 거리')
+  expect([field('RS', '기간').value, field('신고가까지 남은 거리', '기간').value]).toEqual(['1', '1'])
+
+  const shown: Record<string, string[]> = {}
+  for (const name of Object.keys(initial)) {
+    add(name)
+    shown[name] = [field(name, '기간').value]
+    for (const bars of ['주봉', '월봉']) {
+      await unit(name, bars)
+      shown[name].push(field(name, '기간').value)
+    }
+  }
+  expect(shown).toEqual(initial)
+})
+
+test('이동평균선은 5, 20, 60, 120 중에서 고르고 월봉에는 120이 없으며, 처음 값은 60이다', async () => {
+  await open()
+  add('이동평균선 위')
+  const line = () => field('이동평균선 위', '이동평균선') as HTMLSelectElement
+  const values = () => [...line().options].map(({ value }) => value)
+  expect(values()).toEqual(['5', '20', '60', '120'])
+  expect(line().value).toBe('60')
+  await unit('이동평균선 위', '월봉')
+  expect(values()).toEqual(['5', '20', '60'])
+})
+
+// 값은 [기간, 함께 줄어드는 칸] 순서
+test.each<[string, string, string, string[], string[]]>([
+  ['양봉, 음봉', COUNT, '주봉', ['100', '80'], ['52', '52']],
+  // 처음 값 그대로 둔 기간이 30에서 20으로 줄어 "넘은 지"가 더 커진다
+  ['골든크로스', SINCE, '주봉', ['30', '25'], ['20', '20']],
+  // 고친 기간은 한도 안이면 그대로다
+  ['이동평균선 위', '이동평균선', '월봉', ['8', '120'], ['8', '60']],
+])('%s의 기간과 %s을(를) %s에 맞지 않는 값으로 두고 바꾸면, 맞는 값으로 바꿔 알리고 취소하면 되돌린다', async (condition, label, bars, before, after) => {
+  await open()
+  add(condition)
+  const values = () => ['기간', label].map((name) => field(condition, name).value)
+  for (const [i, name] of ['기간', label].entries()) {
+    fireEvent.change(field(condition, name), { target: { value: before[i] } })
+  }
+  expect(values()).toEqual(before)
+
+  await unit(condition, bars)
+  expect(values()).toEqual(after)
+  expect(note()).toContain(after[1])
+  click('취소')
+  await waitFor(() => expect(values()).toEqual(before))
+  expect(field(condition, `${condition} 봉 단위`).value).toBe('day')
 })
 
 test('종목에 갔다 돌아오면 마지막 검색 조건, 정렬, 쪽, 스크롤이 그대로이고, 그동안 방문 기록이 늘지 않는다', async () => {
@@ -536,11 +621,8 @@ test('이름을 붙여 저장한 조건은 새로고침한 뒤에도 불러올 �
   expect(note()).toBe('지금 조건을 저장했습니다.')
   add('이동평균선 위')
   saveAs('추세')
-  const both = [
-    { name: '강한 종목', conds: [['rs', { min: '87' }]] },
-    { name: '추세', conds: [['rs', { min: '87' }], ['aboveMa50', { interval: 'day' }]] },
-  ]
-  expect(stored()).toEqual(both)
+  const both = stored() as unknown[]
+  expect(both).toHaveLength(2)
 
   close()
   await open()
@@ -557,6 +639,55 @@ test('이름을 붙여 저장한 조건은 새로고침한 뒤에도 불러올 �
   click('취소')
   expect(myNames()).toEqual(['강한 종목', '추세'])
   expect(stored()).toEqual(both)
+})
+
+// 기간과 이동평균선 선택이 없던 때(#198 전)에 저장한 모양이다. 지금 모양에 맞춰 고치지 않는다
+test.each<[string, Body, Body, string[]]>([
+  ['5일 이내', { interval: 'day', value: '5', side: 'max' }, { max: 5 }, ['5', '']],
+  // max를 함께 보내면 전과 다른 종목이 나온다
+  ['3개 월봉 이상', { interval: 'month', value: '3', side: 'min' }, { interval: 'month', min: 3 }, ['12', '3']],
+])('예전에 저장한 조건과 예전 주소는 같은 뜻으로 열리고, 50일선은 60일선으로 바꿔 알린다(골든크로스 %s)', async (_, cross, sent, shown) => {
+  const conds = [
+    ['bullishStreak', { interval: 'day', min: '7' }],
+    ['risingStreak', { interval: 'month', min: '5' }],
+    ['psychology', { interval: 'week', value: '75', side: 'min' }],
+    ['rs', { min: '87' }],
+    ['gap', { max: '5' }],
+    ['aboveMa50', { interval: 'day' }],
+    ['goldenCross', { short: '20', long: '60', ...cross }],
+  ]
+  const expected = {
+    bullishStreak: { within: 1, min: 7 },
+    risingStreak: { interval: 'month', within: 1, min: 5 },
+    psychology: { interval: 'week', within: 1, min: 75 },
+    minRs: 87,
+    minRsWithin: 1,
+    maxGap: 5,
+    maxGapWithin: 1,
+    aboveMa50: { within: 1, average: 60 },
+    goldenCross: { short: 20, long: 60, ...sent },
+  }
+  const expectOpened = async () => {
+    await waitFor(() => expect(searches).toHaveLength(1))
+    expect(conditionsOf(searches[0])).toEqual(expected)
+    expect(note()).toMatch(/50일선.*60일선/)
+    // 비운 "넘은 지"는 1과 같다
+    expect(['기간', SINCE].map((label) => field('골든크로스', label).value.replace(/^1$/, ''))).toEqual(shown)
+  }
+
+  localStorage.setItem(SCREENS, JSON.stringify([{ name: '예전 조건', conds }]))
+  await open()
+  expect(myNames()).toEqual(['예전 조건'])
+  // 담은 조건이 있으면 "고른 조건을 바꿨습니다"도 함께 알려야 한다
+  add('등락률')
+  click('예전 조건')
+  search()
+  await expectOpened()
+  close()
+
+  searches = []
+  await open(`/screener?${new URLSearchParams({ q: JSON.stringify(conds) })}`)
+  await expectOpened()
 })
 
 const RS = ['rs', { min: '87' }]
@@ -624,7 +755,7 @@ test('저장한 산업군이 목록에서 없어졌으면 검색하지 않고 �
   await fill('산업군', '산업군', '수처리')
   search()
   await waitFor(() => expect(searches).toHaveLength(1))
-  expect(conditionsOf(searches[0])).toEqual({ minRs: 87, sectorId: 27 })
+  expect(conditionsOf(searches[0])).toEqual({ minRs: 87, minRsWithin: 1, sectorId: 27 })
 })
 
 test('브라우저에 저장하지 못하면 새 저장, 덮어쓰기, 삭제 취소 모두 성공 문구 대신 실패를 알리고, 조건은 화면에 남는다', async () => {

@@ -97,7 +97,8 @@ test('화면을 옮길 때만 방문을 1건씩 보내고, 어떤 이벤트에�
   expect(JSON.stringify(gtag.mock.calls)).not.toContain('?')
 })
 
-const RS = { condition: 'rs', detail: 'min=80' }
+// 값끼리의 순서는 정하지 않았다
+const RS = { condition: 'rs', detail: expect.stringMatching(/^(within=1,min=80|min=80,within=1)$/) }
 const VOLUME = { condition: 'volume', detail: 'interval=day,within=5,average=20,ratio=2,candle=bullish,minCount=1' }
 
 test.each([
