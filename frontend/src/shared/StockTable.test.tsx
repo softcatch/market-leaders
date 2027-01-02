@@ -40,6 +40,15 @@ test('열 제목과 정렬 메뉴는 고른 기준과 방향을 알리고, aria-
   rerender(table({ sort: { key: 'name', dir: 'asc' } }))
   expect(header('종목').getAttribute('aria-sort')).toBe('ascending')
   expect(header('RS').hasAttribute('aria-sort')).toBe(false)
+  expect(screen.getByRole<HTMLSelectElement>('combobox', { name: '정렬' }).selectedOptions[0].textContent).toBe('이름')
+})
+
+test('시장은 종목명과 같은 칸에 한 번만 보이고, 열 제목과 정렬 목록에는 없다', () => {
+  render(table())
+  const nameCell = screen.getByRole('link', { name: '달빛중공업' }).closest('td')
+  expect(screen.getAllByText('코스피').map((badge) => badge.closest('td'))).toEqual([nameCell])
+  expect(screen.queryByRole('columnheader', { name: '시장' })).toBeNull()
+  expect(screen.queryByRole('option', { name: '시장' })).toBeNull()
 })
 
 test('받은 순서를 바꾸지 않는다', () => {

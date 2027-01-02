@@ -157,7 +157,8 @@ test('등락률이 없으면 "-", 산업군이 없으면 링크 없는 "미정"�
   const row = async (name: string) => (await screen.findByRole('link', { name })).closest('tr')!
   expect((await row('서강디펜스')).querySelector('.track i')).toBeTruthy()
   const stopped = await row('멈춘상사')
-  expect(within(stopped).getByText('-')).toBeTruthy()
+  // 등락률 열과 현재가 아래 보조 줄
+  expect(within(stopped).getAllByText('-')).toHaveLength(2)
   expect(within(stopped).getByText('4.5%')).toBeTruthy()
   expect(stopped.querySelector('.track')).toBeNull()
   expect(within(stopped).getAllByText('미정')).toHaveLength(2)
@@ -171,6 +172,35 @@ test('등락률이 없으면 "-", 산업군이 없으면 링크 없는 "미정"�
       '서강디펜스', '멈춘상사',
     ])
   }
+})
+
+test('정렬 목록과 열 제목은 어느 쪽으로 바꿔도 같은 기준과 방향을 가리키고, 산업군은 그 기준일 때만 목록에 있다', async () => {
+  renderPage()
+  const menu = await screen.findByRole<HTMLSelectElement>('combobox', { name: '정렬' })
+  const options = () => within(menu).getAllByRole('option').map((option) => option.textContent)
+  const expectSort = (option: string, direction: string, header: string) => {
+    expect(menu.selectedOptions[0].textContent).toBe(option)
+    expect(screen.getByRole('button', { name: direction })).toBeTruthy()
+    const sorted = screen.getAllByRole('columnheader').filter((th) => th.hasAttribute('aria-sort'))
+    expect(sorted.map((th) => [th.textContent, th.getAttribute('aria-sort')])).toEqual([
+      /낮은 순|가나다순/.test(direction) ? [`${header}▴`, 'ascending'] : [`${header}▾`, 'descending'],
+    ])
+  }
+  const MENU = ['RS', '등락률', '신고가까지', '평균 대비 거래량', '현재가', '이름']
+  expect(options()).toEqual(MENU)
+  expectSort('RS', '높은 순', 'RS')
+
+  const { value } = within(menu).getByRole<HTMLOptionElement>('option', { name: '신고가까지' })
+  fireEvent.change(menu, { target: { value } })
+  expectSort('신고가까지', '낮은 순', '신고가까지')
+  fireEvent.click(screen.getByRole('button', { name: '낮은 순' }))
+  expectSort('신고가까지', '높은 순', '신고가까지')
+
+  fireEvent.click(screen.getByRole('button', { name: '종목' }))
+  expectSort('이름', '가나다순', '종목')
+  fireEvent.click(screen.getByRole('button', { name: '산업군' }))
+  expectSort('산업군', '가나다순', '산업군')
+  expect(options()).toEqual([...MENU, '산업군'])
 })
 
 test('공개된 날짜가 없어 거래일 목록과 주도주가 모두 DATE-002로 실패하면 "다시 시도"가 보인다', async () => {

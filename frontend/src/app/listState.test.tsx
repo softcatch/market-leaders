@@ -138,6 +138,7 @@ test.each([
   ['틀린 값', '/?tab=bad&sort=constructor&dir=bad', LEADERS],
   ['이 화면에 없는 정렬', '/?sort=marketCap&dir=desc', LEADERS],
   ['틀린 값', '/stocks?newHigh=bad&sort=constructor&dir=bad&page=bad', STOCKS],
+  ['없앤 시장 정렬', '/stocks?sort=market&dir=asc', STOCKS],
   ['0쪽', '/stocks?page=0', STOCKS],
   ['음수 쪽', '/stocks?page=-1', STOCKS],
   ['소수 쪽', '/stocks?page=1.5', STOCKS],
@@ -149,5 +150,5 @@ test.each([
 
   await expectChosen(expected)
   if (path.startsWith('/sectors')) await screen.findByRole('link', { name: '조선' })
-  expect(requests.filter((url) => /=(bad|constructor|0|-1|1\.5)(&|$)/.test(url))).toEqual([])
+  expect(requests.filter((url) => /=(bad|constructor|market|0|-1|1\.5)(&|$)/.test(url))).toEqual([])
 })
