@@ -17,6 +17,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -81,7 +82,7 @@ class DartReportTest {
         dart.delayMillis = 0;
         dart.requests.clear();
         stock = "%05d0".formatted(++used);
-        if (used > 1) {
+        if (jdbc.queryForObject("SELECT count(*) FROM stock", Integer.class) > 0) {
             return;
         }
         // 회사 번호를 한 번에 저장하는 구현에서도 모든 테스트가 같은 조건이 되게 처음에 다 넣는다.
@@ -278,6 +279,35 @@ class DartReportTest {
         assertThat(output.getAll()).doesNotContain(FakeDart.KEY);
     }
 
+    /** 요청마다 재는 제한은 넘지 않아도 모두 더하면 전체 제한인 4초를 넘는다. */
+    @Test
+    void 여러_번_받느라_전체_시간을_넘기면_REPORT_002이고_다시_열면_이어_받는다() {
+        filed(TWO_SECTIONS, StandardCharsets.UTF_8);
+        for (String date : List.of("20260410", "20260411", "20260412", "20260413")) {
+            dart.file(stock, "[첨부정정]사업보고서 (2025.12)", receipt(date));
+        }
+        String latest = receipt("20260413");
+        ok("");
+
+        dart.delayMillis = 1200;
+        assertUnavailableSoon("/" + latest);
+        dart.delayMillis = 0;
+
+        assertThat(texts(latest)).containsExactlyElementsOf(TWO_SECTION_TEXTS);
+        assertThat(dart.requests).filteredOn(request -> latest.equals(request.query().get("rcept_no"))).hasSize(1);
+    }
+
+    @Test
+    void 형식이_깨진_본문도_몇_초_안에_답한다() {
+        String no = filed(section("1. 사업의 개요", "<COMMENT>".repeat(30_000) + "<P>첫 글</P>"), StandardCharsets.UTF_8);
+        ok("");
+        long start = System.nanoTime();
+
+        assertThat(texts(no)).containsExactly("첫글");
+
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(10));
+    }
+
     @Test
     void 압축을_풀면_지나치게_큰_원본은_저장하지_않고_REPORT_002다() {
         String no = receipt("20260320");
@@ -381,6 +411,21 @@ class DartReportTest {
     void 없는_종목은_STOCK_001이고_DART를_부르지_않는다(String path) {
         assertError(404, "STOCK-001", "999999", path);
         assertThat(dart.requests).isEmpty();
+    }
+
+    @Nested
+    class 주소_설정이_틀린_앱 {
+
+        @DynamicPropertySource
+        static void wrongUrl(DynamicPropertyRegistry registry) {
+            registry.add("market-leaders.dart.base-url", () -> dart.url() + "/a b");
+        }
+
+        @Test
+        void REPORT_002이고_인증키가_새지_않는다(CapturedOutput output) {
+            assertError(503, "REPORT-002", stock, "");
+            assertThat(output.getAll()).contains("base-url").doesNotContain(FakeDart.KEY);
+        }
     }
 
     // ---- 도구

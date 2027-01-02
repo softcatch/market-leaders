@@ -34,7 +34,7 @@ class FakeDart implements AutoCloseable {
     static final String KEY = "notARealDartKey";
 
     /** 오류 본문은 요청 주소를 인증키까지 되돌려 보낸다. STALLED는 절반만 보내고 연결을 붙잡는다. */
-    enum Mode { NORMAL, HTTP_500, LIMIT_020, TRUNCATED, STALLED }
+    enum Mode { NORMAL, HTTP_500, LIMIT_020, TRUNCATED, STALLED, EMPTY_ZIP }
 
     record Request(String path, Map<String, String> query) {
     }
@@ -110,6 +110,7 @@ class FakeDart implements AutoCloseable {
         boolean json = path.endsWith(".json");
         byte[] body = mode == Mode.HTTP_500 ? echo.getBytes(StandardCharsets.UTF_8)
                 : mode == Mode.LIMIT_020 ? status(json, "020", "요청 제한을 초과했습니다. " + echo)
+                : mode == Mode.EMPTY_ZIP ? zip(Map.of())
                 : !KEY.equals(query.get("crtfc_key")) ? status(json, "010", "등록되지 않은 키입니다.")
                 : switch (path) {
                     case "/api/corpCode.xml" -> corpCodes();
