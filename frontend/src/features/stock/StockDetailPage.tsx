@@ -86,36 +86,49 @@ function Stock({ stock: s, asOf }: { stock: StockDetail; asOf: string }) {
   const sign = s.priceChange > 0 ? '+' : s.priceChange < 0 ? '−' : ''
   return (
     <>
-      <div className="title">
-        <div className="who">
-          <BackButton />
-          <StockMark name={s.name} />
-          <h1>{s.name}</h1>
+      <div className="head">
+        <div>
+          <div className="title">
+            <div className="who">
+              <BackButton />
+              <StockMark name={s.name} />
+              <h1>{s.name}</h1>
+            </div>
+            <span className="dim">{s.code}</span>
+            <MarketBadge market={s.market} />
+            <NewListing rs={s.rs} />
+            {s.rs === null && <span className="dim">RS는 상장하고 1년 뒤부터 나옵니다</span>}
+            <div className="who">
+              {s.sector ? (
+                <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
+                  {s.sector.name}
+                </Link>
+              ) : (
+                <span className="dim">미정</span>
+              )}
+              <StarButton code={s.code} name={s.name} />
+            </div>
+          </div>
+          <div className="price">
+            <b>{count(s.closePrice)}원</b>
+            <span className={sign === '+' ? 'up' : sign ? 'down' : 'dim'}>
+              {sign}
+              {count(Math.abs(s.priceChange))}원 ({s.changeRate === null ? '-' : `${Math.abs(s.changeRate).toFixed(2)}%`})
+            </span>
+            <span className="dim">
+              {month}월 {day}일 종가
+            </span>
+          </div>
         </div>
-        <span className="dim">{s.code}</span>
-        <MarketBadge market={s.market} />
-        <NewListing rs={s.rs} />
-        {s.rs === null && <span className="dim">RS는 상장하고 1년 뒤부터 나옵니다</span>}
-        <div className="who">
-          {s.sector ? (
-            <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
-              {s.sector.name}
-            </Link>
-          ) : (
-            <span className="dim">미정</span>
-          )}
-          <StarButton code={s.code} name={s.name} />
-        </div>
-      </div>
-      <div className="price">
-        <b>{count(s.closePrice)}원</b>
-        <span className={sign === '+' ? 'up' : sign ? 'down' : 'dim'}>
-          {sign}
-          {count(Math.abs(s.priceChange))}원 ({s.changeRate === null ? '-' : `${Math.abs(s.changeRate).toFixed(2)}%`})
-        </span>
-        <span className="dim">
-          {month}월 {day}일 종가
-        </span>
+        <a
+          className="dart"
+          href={`https://dart.fss.or.kr/dsab007/main.do?autoSearch=Y&option=corp&textCrpNm=${s.code}&publicType=A001&publicType=A002&publicType=A003&publicType=A004&publicType=A005`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          정기공시 보기 <small>DART</small> <span aria-hidden="true">↗</span>
+          <span className="sr">(새 창)</span>
+        </a>
       </div>
       <dl className="facts">
         <Fact name="1일 범위">

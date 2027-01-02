@@ -361,6 +361,21 @@ test('거래가 없는 날은 1일 범위가 "-"이고, RS가 있으면 신규 �
   expect(screen.getByText('미정').closest('a')).toBeNull()
 })
 
+test('"정기공시 보기"는 보고 있는 종목의 정기공시만 거른 DART 검색을 새 창으로 열고, 새 창임을 이름으로 알린다', async () => {
+  await openChart('/stocks/T00415')
+  const link = screen.getByRole('link', { name: /정기공시 보기.*\(새 창\)/ }) as HTMLAnchorElement
+  const { origin, pathname, searchParams } = new URL(link.href)
+  expect(origin + pathname).toBe('https://dart.fss.or.kr/dsab007/main.do')
+  expect([...searchParams].map((pair) => pair.join('=')).sort()).toEqual([
+    'autoSearch=Y',
+    'option=corp',
+    ...['A001', 'A002', 'A003', 'A004', 'A005'].map((type) => `publicType=${type}`),
+    'textCrpNm=T00415',
+  ])
+  expect(link.target).toBe('_blank')
+  expect(link.rel.split(' ')).toEqual(expect.arrayContaining(['noopener', 'noreferrer']))
+})
+
 test.each([
   ['STOCK-001을 받으면', '/stocks/T99999', true],
   ['종목코드가 영문과 숫자 6자리가 아니면 요청하지 않고', '/stocks/T00001-', false],
