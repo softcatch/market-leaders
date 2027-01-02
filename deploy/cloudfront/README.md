@@ -393,7 +393,7 @@ aws cloudfront get-distribution --id "$DIST_ID" --query 'Distribution.[Distribut
 몇 분 뒤 개발자의 Mac에서 확인합니다. 차례로 `200`, `200`, `404`여야 합니다.
 
 ```shell
-for path in / /stocks/T00001 /api/stocks/T00001; do curl -s -o /dev/null -w '%{http_code}\n' "https://www.<도메인>$path"; done
+for p in / /stocks/T00001 /api/stocks/T00001; do curl -s -o /dev/null -w '%{http_code}\n' "https://www.<도메인>$p"; done
 ```
 
 ## 다시 비밀번호 걸기
