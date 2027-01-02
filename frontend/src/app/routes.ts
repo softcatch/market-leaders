@@ -7,6 +7,7 @@ import { StockDetailPage } from '../features/stock/StockDetailPage.tsx'
 import { StockListPage } from '../features/stock/StockListPage.tsx'
 import { WatchlistPage } from '../features/stock/WatchlistPage.tsx'
 import { Layout } from './Layout.tsx'
+import { PrivacyPage } from './PrivacyPage.tsx'
 
 export const routes: RouteObject[] = [
   {
@@ -19,6 +20,7 @@ export const routes: RouteObject[] = [
       { path: '/stocks/:code', Component: StockDetailPage },
       { path: '/sectors', Component: SectorListPage },
       { path: '/sectors/:id', Component: SectorDetailPage },
+      { path: '/privacy', Component: PrivacyPage },
     ],
   },
 ]

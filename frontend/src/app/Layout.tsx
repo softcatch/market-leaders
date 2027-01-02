@@ -48,6 +48,10 @@ export function Layout() {
             <a href="https://www.data.go.kr/data/15094807/openapi.do">지수시세정보</a>(공공데이터포털, 공공누리 제1유형). 원자료를 가공했습니다.
           </p>
           <p>투자 권유가 아니며 데이터가 지연되거나 틀릴 수 있습니다.</p>
+          <p>
+            방문 통계에 Google Analytics를 씁니다. <Link to={withDate('/privacy')}>개인정보처리방침</Link>
+          </p>
+          <p>© 2027 마켓리더스</p>
         </div>
       </footer>
       <Toast />
