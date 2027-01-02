@@ -35,6 +35,10 @@ final class DartDocument {
     private static final long MAX_UNZIPPED_BYTES = 100L << 20;
     /** "사업의 내용"의 글자 수. 확인한 것 중 가장 큰 것이 2MB다. 넘으면 힙을 지키려고 받지 않는다. */
     private static final int MAX_CHAPTER_CHARS = 4 << 20;
+    /** 정리한 제목과 HTML의 글자 수의 합. 확인한 것 중 가장 큰 것이 55만 자다. */
+    private static final int MAX_HTML_CHARS = 2 << 20;
+    /** 확인한 것 중 가장 많은 것이 13개다. */
+    private static final int MAX_SECTIONS = 200;
     /** 사업, 반기, 분기보고서의 본문. 감사보고서 같은 첨부는 번호가 다르다. */
     private static final Pattern BODY = Pattern.compile("<DOCUMENT-NAME\\s+ACODE=\"110\\d\\d\"");
     private static final Pattern BUSINESS = Pattern.compile("(?:II|Ⅱ)\\s*\\.?\\s*사업의\\s*내용.*", Pattern.DOTALL);
@@ -53,14 +57,18 @@ final class DartDocument {
             "LIBRARY", "LIBRARYLIST", "INSERTION", "COMMENT", "FILENAME", "SPAN", "A", "TABLE-GROUP", "COLGROUP", "COL",
             "PGBRK", "IMAGE", "IMG", "IMG-CAPTION");
     /** 작성 도구가 넣은 안내. 안의 글까지 버린다. */
-    private static final Pattern TOOL_TEXT =
-            Pattern.compile("<(COMMENT|LIBRARYLIST|FILENAME)\\b[^>]*+>.*?</\\1>", Pattern.DOTALL);
-    private static final Pattern IMAGE = Pattern.compile("<IMAGE\\b[^>]*+>(.*?)</IMAGE>", Pattern.DOTALL);
-    private static final Pattern CAPTION = Pattern.compile("<IMG-CAPTION\\b[^>]*+>(.*?)</IMG-CAPTION>", Pattern.DOTALL);
+    private static final Pattern TOOL_TEXT = element("COMMENT|LIBRARYLIST|FILENAME");
+    private static final Pattern IMAGE = element("IMAGE");
+    private static final Pattern CAPTION = element("IMG-CAPTION");
     /** PostgreSQL이나 JSON에 넣을 수 없는 글자. 숫자로 적은 엔티티에서 나올 수 있다. */
     private static final Pattern UNSTORABLE = Pattern.compile("[\\p{Cc}\\p{Cs}&&[^\\t\\n\\r]]");
 
     private DartDocument() {
+    }
+
+    /** 2번 그룹이 태그 안의 글이다. 같은 이름의 태그가 또 나오면 멈추므로 글 길이에 비례한 시간에 끝난다. */
+    private static Pattern element(String names) {
+        return Pattern.compile("<(" + names + ")\\b[^<>]*+>((?:(?!</?\\1\\b).)*+)</\\1>", Pattern.DOTALL);
     }
 
     static boolean isZip(byte[] body) {
@@ -88,13 +96,13 @@ final class DartDocument {
                             new SequenceInputStream(new ByteArrayInputStream(head), in), decoder)));
                 }
             }
-            // 잘린 ZIP을 본문이 없는 것으로 저장하지 않게, 끝에 적힌 파일 수와 맞는지 본다.
+            // 비었거나 잘린 ZIP을 본문이 없는 것으로 저장하지 않게, 끝에 적힌 파일 수와 맞는지 본다.
             ByteBuffer bytes = ByteBuffer.wrap(zip).order(ByteOrder.LITTLE_ENDIAN);
             int end = zip.length - 22;
             while (end >= 0 && bytes.getInt(end) != 0x06054b50) {
                 end--;
             }
-            if (end < 0 || (bytes.getShort(end + 10) & 0xffff) != entries) {
+            if (entries == 0 || end < 0 || (bytes.getShort(end + 10) & 0xffff) != entries) {
                 throw new ZipException();
             }
             return null;
@@ -137,14 +145,22 @@ final class DartDocument {
     }
 
     /** 소제목 태그가 없는 예전 양식은 한 조각이다. 첫 소제목 앞에 글이 있으면 머리글 조각으로 둔다. */
-    static List<Section> sections(String chapter) {
+    static List<Section> sections(String chapter) throws IOException {
         String[] parts = Titled.of(chapter).rest.split("(?=<SECTION-2\\b)");
+        if (parts.length > MAX_SECTIONS) {
+            throw new IOException();
+        }
+        int chars = 0;
         List<Section> sections = new ArrayList<>();
         for (String part : parts) {
             boolean subtitled = part.startsWith("<SECTION-2");
             Titled titled = subtitled ? Titled.of(part)
                     : new Titled(parts.length == 1 ? "사업의 내용" : "머리글", part);
             String html = html(titled.rest);
+            chars += titled.title.length() + html.length();
+            if (chars > MAX_HTML_CHARS) {
+                throw new IOException();
+            }
             if (subtitled || parts.length == 1 || !plain(part).isEmpty()) {
                 sections.add(new Section(sections.size() + 1, titled.title, html));
             }
@@ -167,14 +183,14 @@ final class DartDocument {
 
     /** 태그를 뺀 한 줄의 글. */
     private static String plain(String text) {
-        return UNSTORABLE.matcher(HtmlUtils.htmlUnescape(html(text).replaceAll("<[^>]*>", " ")))
-                .replaceAll("").replaceAll("[\\s\\u00a0]+", " ").strip();
+        return HtmlUtils.htmlUnescape(html(text).replaceAll("<[^>]*>", " "))
+                .replaceAll("[\\s\\u00a0]+", " ").strip();
     }
 
     /** 허용한 태그만 새로 쓰고, 나머지는 모두 이스케이프한 글이다. 원본의 속성은 칸 병합의 숫자만 옮긴다. */
     private static String html(String text) {
         text = TOOL_TEXT.matcher(text).replaceAll("");
-        text = IMAGE.matcher(text).replaceAll(image -> Matcher.quoteReplacement("<P>그림: " + imageName(image.group(1))
+        text = IMAGE.matcher(text).replaceAll(image -> Matcher.quoteReplacement("<P>그림: " + imageName(image.group(2))
                 + "(원문에서 보기)</P>"));
         StringBuilder html = new StringBuilder();
         Matcher tag = TAG.matcher(text);
@@ -207,7 +223,7 @@ final class DartDocument {
     /** 설명이 없으면 파일 이름. 결과는 다시 이스케이프를 거친다. */
     private static String imageName(String image) {
         Matcher caption = CAPTION.matcher(image);
-        String name = caption.find() ? caption.group(1).strip() : "";
+        String name = caption.find() ? caption.group(2).strip() : "";
         return name.isEmpty() ? image : name;
     }
 

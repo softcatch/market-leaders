@@ -73,9 +73,9 @@ class DartClient implements ReportSource {
     }
 
     @Override
-    public Map<String, String> fetchCorpCodes() {
+    public Map<String, String> fetchCorpCodes(long deadline) {
         String label = "회사 번호";
-        byte[] body = get(label, "corpCode.xml", "");
+        byte[] body = get(label, "corpCode.xml", "", deadline);
         if (!DartDocument.isZip(body)) {
             throw unavailable(label, "응답 코드 " + errorStatus(body));
         }
@@ -111,13 +111,14 @@ class DartClient implements ReportSource {
     }
 
     @Override
-    public List<Report> fetchReports(String corpCode, LocalDate until) {
+    public List<Report> fetchReports(String corpCode, LocalDate until, long deadline) {
         String label = "목록 " + corpCode;
         List<Report> reports = new ArrayList<>();
         int pages = 1;
         for (int page = 1; page <= pages; page++) {
             byte[] body = get(label, "list.json", "&corp_code=" + corpCode + "&bgn_de=" + FIRST_RECEIVED_ON + "&end_de="
-                    + until.format(BASIC_ISO_DATE) + "&pblntf_ty=A&last_reprt_at=N&page_count=100&page_no=" + page);
+                    + until.format(BASIC_ISO_DATE) + "&pblntf_ty=A&last_reprt_at=N&page_count=100&page_no=" + page,
+                    deadline);
             try {
                 JsonNode root = json.readTree(body);
                 String status = root.path("status").asString("");
@@ -160,43 +161,53 @@ class DartClient implements ReportSource {
     }
 
     @Override
-    public List<Section> fetchSections(String receiptNo) {
+    public List<Section> fetchSections(String receiptNo, long deadline) {
         String label = "본문 " + receiptNo;
-        byte[] body = get(label, "document.xml", "&rcept_no=" + receiptNo);
+        byte[] body = get(label, "document.xml", "&rcept_no=" + receiptNo, deadline);
         if (!DartDocument.isZip(body)) {
             String status = errorStatus(body);
-            if (status.equals("014")) { // 원본이 없다.
-                return List.of();
+            if (status.equals("014")) {
+                return noBody(receiptNo, "원본이 없다");
             }
             throw unavailable(label, "응답 코드 " + status);
         }
-        String chapter;
         try {
-            chapter = DartDocument.businessChapter(body);
+            String chapter = DartDocument.businessChapter(body);
+            if (chapter == null) {
+                return noBody(receiptNo, "ZIP에 본문 파일이 없다");
+            }
+            return chapter.isEmpty() ? noBody(receiptNo, "\"사업의 내용\" 제목이 없다") : DartDocument.sections(chapter);
         } catch (IOException | IllegalArgumentException e) {
             throw unavailable(label, "읽을 수 없다 " + e.getClass().getSimpleName());
         }
-        if (chapter == null) {
-            return List.of();
-        }
-        if (chapter.isEmpty()) {
-            log.warn("DART 본문에 \"사업의 내용\"이 없다. 접수번호 {}", receiptNo);
-            return List.of();
-        }
-        return DartDocument.sections(chapter);
     }
 
-    private byte[] get(String label, String api, String query) {
+    /** 본문이 없다고 저장하면 다시 받지 않으므로 이유를 남긴다. */
+    private static List<Section> noBody(String receiptNo, String reason) {
+        log.warn("DART 본문이 없는 것으로 저장한다. 접수번호 {}: {}", receiptNo, reason);
+        return List.of();
+    }
+
+    private byte[] get(String label, String api, String query, long deadline) {
         if (key.isBlank()) {
             throw unavailable(label, "인증키가 없다. 환경 변수 DART_API_KEY를 넣는다");
         }
-        URI uri = URI.create(baseUrl + "/api/" + api + "?crtfc_key=" + URLEncoder.encode(key, StandardCharsets.UTF_8)
-                + query);
-        var future = http.sendAsync(HttpRequest.newBuilder(uri).build(),
+        long wait = Math.min(timeout.toNanos(), deadline - System.nanoTime());
+        if (wait <= 0) {
+            throw unavailable(label, "전체 시간 초과");
+        }
+        HttpRequest request;
+        try {
+            request = HttpRequest.newBuilder(URI.create(baseUrl + "/api/" + api + "?crtfc_key="
+                    + URLEncoder.encode(key, StandardCharsets.UTF_8) + query)).build();
+        } catch (IllegalArgumentException e) { // 메시지에 주소가 들어 있다.
+            throw unavailable(label, "주소 형식이 틀렸다. market-leaders.dart.base-url을 확인한다");
+        }
+        var future = http.sendAsync(request,
                 info -> new LimitedBody<>(BodySubscribers.ofByteArray(), MAX_BODY_BYTES));
         try {
             // HttpRequest.timeout은 본문이 멈춘 경우를 막지 못하므로 본문까지 받는 시간을 여기서 잰다.
-            HttpResponse<byte[]> response = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            HttpResponse<byte[]> response = future.get(wait, TimeUnit.NANOSECONDS);
             if (response.statusCode() != 200) {
                 throw unavailable(label, "HTTP " + response.statusCode());
             }

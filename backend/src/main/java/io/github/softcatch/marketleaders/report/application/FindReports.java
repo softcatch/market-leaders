@@ -58,7 +58,7 @@ public class FindReports {
         Company company = store.findCompany(stockCode);
         if (!isCheckedToday(company)) {
             try {
-                refresh(stockCode);
+                refresh(stockCode, deadline());
             } catch (ApiException e) {
                 if (company == null || company.reportsCheckedAt() == null) {
                     throw e;
@@ -88,13 +88,14 @@ public class FindReports {
         if (!receiptNo.matches("[0-9]{14}")) {
             throw new ApiException(ErrorCode.REPORT_001);
         }
+        long deadline = deadline();
         List<Report> reports = findUpTo(stockCode, receiptNo);
         if (reports.isEmpty() && !isCheckedToday(store.findCompany(stockCode))) {
-            refresh(stockCode);
+            refresh(stockCode, deadline);
             reports = findUpTo(stockCode, receiptNo);
         }
         for (Report report : reports) {
-            if (report.hasBody() == null ? fetchBody(report.receiptNo()) : report.hasBody()) {
+            if (report.hasBody() == null ? fetchBody(report.receiptNo(), deadline) : report.hasBody()) {
                 return report;
             }
         }
@@ -116,8 +117,8 @@ public class FindReports {
                 && today.equals(company.reportsCheckedAt().atZoneSameInstant(clock.getZone()).toLocalDate());
     }
 
-    private void refresh(String stockCode) {
-        lockDart();
+    private void refresh(String stockCode, long deadline) {
+        lockDart(deadline);
         try {
             Company company = store.findCompany(stockCode);
             if (isCheckedToday(company)) { // 기다리는 동안 다른 요청이 받았다.
@@ -125,7 +126,7 @@ public class FindReports {
             }
             OffsetDateTime now = OffsetDateTime.now(clock);
             if (company == null) {
-                Map<String, String> corpCodes = dart.fetchCorpCodes();
+                Map<String, String> corpCodes = dart.fetchCorpCodes(deadline);
                 store.saveCompanies(corpCodes.keySet().toArray(String[]::new),
                         corpCodes.values().toArray(String[]::new));
                 corpCodesFetchedOn = now.toLocalDate();
@@ -134,7 +135,7 @@ public class FindReports {
                     return;
                 }
             }
-            List<Report> reports = dart.fetchReports(company.corpCode(), now.toLocalDate());
+            List<Report> reports = dart.fetchReports(company.corpCode(), now.toLocalDate(), deadline);
             transaction.executeWithoutResult(status -> {
                 if (!reports.isEmpty()) {
                     store.saveReports(reports);
@@ -147,14 +148,14 @@ public class FindReports {
     }
 
     /** @return 본문이 있으면 true */
-    private boolean fetchBody(String receiptNo) {
-        lockDart();
+    private boolean fetchBody(String receiptNo, long deadline) {
+        lockDart(deadline);
         try {
             Boolean saved = store.hasBody(receiptNo);
             if (saved != null) { // 기다리는 동안 다른 요청이 받았다.
                 return saved;
             }
-            List<Section> sections = dart.fetchSections(receiptNo);
+            List<Section> sections = dart.fetchSections(receiptNo, deadline);
             // 배포 중에는 앱이 둘이라 잠금만으로는 부족하다. 먼저 표시한 쪽만 조각을 넣는다.
             transaction.executeWithoutResult(status -> {
                 if (store.markBodyFetched(receiptNo, OffsetDateTime.now(clock)) && !sections.isEmpty()) {
@@ -167,10 +168,16 @@ public class FindReports {
         }
     }
 
-    private void lockDart() {
+    /** 한 번 여는 동안 잠금을 기다리고 DART에서 받는 시간을 모두 더해 timeout의 두 배까지다. */
+    private long deadline() {
+        return System.nanoTime() + 2 * timeout.toNanos();
+    }
+
+    private void lockDart(long deadline) {
         try {
             if (dartLock.getQueueLength() < MAX_WAITING
-                    && dartLock.tryLock(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+                    && dartLock.tryLock(Math.min(timeout.toNanos(), deadline - System.nanoTime()),
+                            TimeUnit.NANOSECONDS)) {
                 return;
             }
         } catch (InterruptedException e) {
