@@ -20,7 +20,7 @@ import { showToast } from '../../shared/toast.ts'
 import { ConditionRow } from './ConditionRow.tsx'
 import { SaveForm } from './SaveForm.tsx'
 import {
-  changeField, type Condition, DEFINITIONS, errorsOf, type Key, KEYS, loadScreens, parseConditions, SAVE_FAILED,
+  changeField, type Condition, DEFINITIONS, errorsOf, type Key, KEYS, loadScreens, ma50Notice, parseConditions, periodOf, SAVE_FAILED,
   type SavedScreen, SCREENS_FULL, SCREENS_MAX, saveScreens, toRequest, useScreens, type Values,
 } from './screenConditions.ts'
 import './screener.css'
@@ -31,9 +31,9 @@ const isSame = (a: readonly Condition[], b: readonly Condition[]) => hashKey([to
 const has = (conditions: readonly Condition[], key: Key) => conditions.some(([picked]) => picked === key)
 const isValid = (condition: Condition) => errorsOf(condition).length === 0
 
-// 표의 등락률과 평균 대비 거래량이 조건을 만족한 봉의 값과 다를 수 있는 조건
-const differsFromTable = ([key, { interval, within, average = '20' }]: Condition) =>
-  (key === 'volume' || key === 'change') && (Number(within) > 1 || interval !== 'day' || average !== '20')
+// 표의 숫자가 조건을 만족한 날의 값과 다를 수 있는 조건
+const differsFromTable = ([key, { interval = 'day', within, average = '20' }]: Condition) =>
+  ['volume', 'change', 'rs', 'gap'].includes(key) && (Number(within) > 1 || interval !== 'day' || average !== '20')
 
 export function ScreenerPage() {
   const root = useRef<HTMLDivElement>(null)
@@ -52,6 +52,11 @@ export function ScreenerPage() {
     setSeenQ(q)
     if (draft && JSON.stringify(draft) !== q) setDraft(undefined)
   }
+
+  const askedNotice = ma50Notice(q)
+  useEffect(() => {
+    if (askedNotice) showToast(askedNotice)
+  }, [askedNotice])
 
   const asked = parseConditions(q)
   const askedSector = asked?.find(([key]) => key === 'sector')?.[1].id
@@ -119,13 +124,18 @@ export function ScreenerPage() {
     has(picked, key) ? remove(key) : update([...picked, [key, DEFINITIONS[key].initial]])
 
   // 담은 조건을 통째로 바꾼다. 취소하면 바꾸기 전으로 되돌리고 검색은 하지 않는다
-  const replaceAll = (next: Condition[], message: string) => {
+  const replaceAll = (next: Condition[], message: string, notice = '') => {
     update(next, [])
-    if (picked.length === 0 || isSame(picked, next)) return
-    showToast(message, () => {
+    if (picked.length === 0 || isSame(picked, next)) return notice && showToast(notice)
+    showToast(`${message} ${notice}`.trim(), () => {
       flushSync(() => update(picked, []))
       focusOn('[data-clear]')
     })
+  }
+
+  const openScreen = ({ conds }: SavedScreen) => {
+    const text = JSON.stringify(conds)
+    replaceAll(parseConditions(text) ?? NONE, '고른 조건을 바꿨습니다.', ma50Notice(text))
   }
 
   const removeScreen = (screen: SavedScreen) => {
@@ -151,7 +161,7 @@ export function ScreenerPage() {
       field === 'interval' ? [...flagged, key] : flagged,
     )
     if (!notice) return
-    const fields = ['interval', 'average', 'short', 'long'].filter((name) => name in values)
+    const fields = Object.keys(values).filter((name) => values[name] !== before[name])
     showToast(notice, () => {
       // 그 사이 조건을 빼거나 이 값들을 바꿨으면 그대로 둔다
       setDraft((now) =>
@@ -161,6 +171,7 @@ export function ScreenerPage() {
             : condition,
         ),
       )
+      if (!isValid([key, before])) setFlagged((now) => [...now, key])
       focusOn(`[data-key=${key}] select`)
     })
   }
@@ -179,8 +190,9 @@ export function ScreenerPage() {
     if (!check()) return
     gtag('event', 'screener_search', { conditions: picked.map(([key]) => key).toSorted().join('+') || 'none' })
     for (const [condition, values] of picked) {
-      const detail = Object.entries({ ...values, ...(values.minCount === '' && { minCount: '1' }) })
-      gtag('event', 'screener_condition', { condition, detail: detail.map((pair) => pair.join('=')).join(',') })
+      // 비울 수 있는 칸은 횟수와 넘은 지이고, 비운 것은 1과 같다
+      const detail = Object.entries(values).map(([field, value]) => `${field}=${value || 1}`)
+      gtag('event', 'screener_condition', { condition, detail: detail.join(',') })
     }
     set({ q: JSON.stringify(picked) })
     // 같은 요청이면 주소를 바꿔도 다시 보내지 않으므로, 실패했을 때만 직접 보낸다
@@ -202,7 +214,8 @@ export function ScreenerPage() {
       </div>
       <p className="basis">
         <b>일봉, 주봉, 월봉은 조건마다 고릅니다.</b> 기준일은 위에서 고른 날짜이고, 기간은 기준일이 든 봉을 1로 셉니다.
-        끝나지 않은 주와 달은 기준일까지의 값으로 계산합니다. 기간은 일봉 250, 주봉 52, 월봉 12까지 넣을 수 있습니다.
+        끝나지 않은 주와 달은 기준일까지의 값으로 계산합니다. 기간 안에 한 번이라도 만족하면 찾고, 조건마다 만족한 날은
+        서로 달라도 됩니다. 기간은 일봉 250, 주봉 52, 월봉 12까지 넣을 수 있습니다.
       </p>
       <section className="choose" aria-labelledby="choose-title">
         <h2 id="choose-title">조건 고르기</h2>
@@ -221,7 +234,7 @@ export function ScreenerPage() {
             <div className="my">
               {screens.map((screen) => (
                 <span key={screen.name}>
-                  <button type="button" onClick={() => replaceAll(screen.conds, '고른 조건을 바꿨습니다.')}>
+                  <button type="button" onClick={() => openScreen(screen)}>
                     {screen.name}
                   </button>
                   <button type="button" aria-label={`${screen.name} 삭제`} onClick={() => removeScreen(screen)}>
@@ -314,13 +327,22 @@ export function ScreenerPage() {
           </span>
         </div>
       </form>
+      {result && searched.some(([, { within }]) => within) && (
+        <p className="basis">
+          <b>찾은 기간</b>{' '}
+          {searched
+            .filter(([, { within }]) => within)
+            .map((condition) => `${DEFINITIONS[condition[0]].name.replace(', ', '·')} ${periodOf(condition)}`)
+            .join(', ')}
+        </p>
+      )}
       <p className="past" role="status" hidden={!changed}>
         {changed && '조건이 바뀌었습니다. 검색을 눌러 주세요. 아래는 바꾸기 전 조건의 결과입니다.'}
       </p>
       {total > 0 && searched?.some(differsFromTable) && (
         <p className="basis">
-          표의 등락률과 평균 대비 거래량은 기준일의 일봉 값이고, 거래량 평균은 직전 20일입니다. 조건을 만족한 봉의 값과
-          다를 수 있습니다.
+          표의 숫자는 모두 기준일의 일봉 값이고, 평균 대비 거래량의 평균은 직전 20일입니다. 조건을 만족한 날의 값과 다를 수
+          있습니다.
         </p>
       )}
       {!searched ? (
