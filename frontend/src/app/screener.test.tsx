@@ -7,6 +7,7 @@ import { shouldRetry } from '../shared/api/client.ts'
 import { mockResponse } from '../shared/api/mock.ts'
 import type { StockList } from '../shared/api/types.ts'
 import { save } from '../shared/storage.ts'
+import { hideToast } from '../shared/toast.ts'
 import { routes } from './routes.ts'
 
 // jsdom은 차트를 그리지 못한다
@@ -685,6 +686,7 @@ test.each<[string, Body, Body, string[]]>([
   await expectOpened()
   close()
 
+  hideToast()
   searches = []
   await open(`/screener?${new URLSearchParams({ q: JSON.stringify(conds) })}`)
   await expectOpened()
