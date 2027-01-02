@@ -173,13 +173,14 @@ class ScreenerTest {
         assertThat(order(search(conditions))).isEqualTo(expected);
     }
 
-    /** 60개 중 55개만 분류했다. 시가총액은 모두 다르다. */
+    /** 60개 중 55개만 분류했다. 시가총액은 모두 다르고, 신고가까지의 거리는 일곱 값 중 하나이거나 없다. */
     @Test
     void 응답과_정렬은_종목_목록과_같고_산업군이_있어도_50개씩_나눈다() {
         long sector = sector("가짜반도체");
         for (int n = 1; n <= 60; n++) {
             bars(code(n), "^", "^");
             change("daily_price", n, "listed_shares = " + (n * 7 % 61));
+            change("daily_indicator", n, "high_gap_pct = " + (n % 8 == 0 ? "NULL" : n % 8 + ".125"));
             jdbc.update("INSERT INTO stock_sector VALUES (?, ?)", code(n), n <= 55 ? sector : null);
         }
 
@@ -189,6 +190,9 @@ class ScreenerTest {
                     .expectBody().json(list("sort=marketCap&dir=asc&page=" + page), JsonCompareMode.STRICT);
         }
         post("\"date\": \"" + DAY + "\"").expectBody().json(list(""), JsonCompareMode.STRICT);
+        // 방향을 생략한다.
+        post("\"date\": \"" + DAY + "\", \"sort\": \"highGapPct\"").expectStatus().isOk()
+                .expectBody().json(list("sort=highGapPct"), JsonCompareMode.STRICT);
         // {}는 공개된 최근 날짜의 전체 종목이다.
         post("").expectStatus().isOk().expectBody()
                 .jsonPath("$.asOf").isEqualTo(DAY.plusDays(1).toString())

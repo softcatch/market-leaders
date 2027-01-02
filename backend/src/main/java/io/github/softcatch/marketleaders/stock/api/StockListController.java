@@ -94,11 +94,11 @@ class StockListController {
     }
 
     record StockItem(@JsonUnwrapped StockFields fields, long volume, long tradingValue, BigDecimal marketCap,
-            Boolean isNewHigh) {
+            Boolean isNewHigh, BigDecimal highGapPct) {
 
         static StockItem of(ListedStockQuote stock, boolean isDelisted) {
             return new StockItem(StockFields.of(stock, isDelisted), stock.volume(), stock.tradingValue(),
-                    stock.marketCap(), stock.isNewHigh());
+                    stock.marketCap(), stock.isNewHigh(), StockFields.round(stock.highGapPct()));
         }
     }
 }
