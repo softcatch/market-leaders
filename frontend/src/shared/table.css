@@ -22,14 +22,24 @@ td.st,th.st{width:36px;padding:0}
 .sub{display:none;font-size:var(--fs-s);color:var(--ink-2)}
 .nh{font-size:11px;font-weight:600;border-bottom:2px solid var(--up);line-height:1.2;white-space:nowrap}
 td.rs{font-size:var(--fs-l);font-weight:600}
-.msort{display:none}
 .pages{display:flex;color:var(--ink-2);align-items:center;justify-content:center;gap:2px;margin-top:18px;flex-wrap:wrap}
 .pages button{min-width:34px;height:34px;padding:0 8px;color:var(--ink-2)}
 .pages button[aria-current]{color:var(--ink);font-weight:600;border-bottom:3px solid var(--rule)}
 .pages button:disabled{color:#b3b9bd;cursor:default}
-@media (max-width:1060px){.stk .c-sec,.stk .volume{display:none}}
+/* PC에서는 정렬 목록을 바로 위 줄의 빈 오른쪽에 올린다. 윗줄은 그만큼 오른쪽을 비운다 */
+@media (min-width:721px){
+  .msort{display:flex;align-items:center;justify-content:flex-end;gap:10px;width:max-content;height:32px;margin:0 0 12px auto}
+  .msort button{height:32px;font-weight:500}
+  .msort button:hover,th button:hover{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+  .bar:has(+ .msort){padding-right:260px}
+  .bar + .msort{margin-top:-45px;margin-bottom:13px}
+  h2 + .msort{margin-top:-40px;margin-bottom:8px}
+}
+/* 자리가 모자라면 열을 줄인다. 숨길 열로 정렬하는 동안에는 그 열을 거래대금 자리에 보인다 */
+@media (max-width:1060px){.stk .nm .sub{display:block}.stk .c-sec,.stk .volume:not(.on),.stk:has(th.volume.on) .tradingValue{display:none}}
+@media (max-width:860px){.stk .volumeRatio:not(.on),.stk:has(th.volumeRatio.on) .tradingValue{display:none}}
 @media (max-width:720px){
-  .stk .c-mk,.stk .c-ch,.stk .m,.stk .mark{display:none}
+  .stk .c-ch,.stk .m,.stk .mark{display:none}
   .stk .m.on,.stk th.m.on{display:table-cell}
   .stk td.st,.stk th.st{width:34px}
   .stk .sub{display:block}

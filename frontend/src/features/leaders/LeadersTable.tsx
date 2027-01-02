@@ -5,23 +5,32 @@ import { Delisted } from '../../shared/Delisted.tsx'
 import { count, rate } from '../../shared/format.ts'
 import { useListParams } from '../../shared/listParams.ts'
 import { MarketBadge } from '../../shared/MarketBadge.tsx'
+import { SortMenu } from '../../shared/SortMenu.tsx'
+import { firstDir, reverse, type SortOf } from '../../shared/sortStocks.ts'
 import { StarButton } from '../../shared/StarButton.tsx'
 import { StockMark } from '../../shared/StockMark.tsx'
 
 type SortKey = 'name' | 'sector' | 'closePrice' | 'changeRate' | 'rs' | 'highGapPct' | 'volumeRatio'
-type LeaderSort = { key: SortKey; dir: 'asc' | 'desc' }
+type LeaderSort = SortOf<SortKey>
 
-const COLUMNS: [SortKey, string, string?][] = [
+const COLUMNS: [SortKey, string, string][] = [
   ['name', '종목', 'l'],
   ['sector', '산업군', 'l c-sec'],
   ['closePrice', '현재가', 'c-px'],
-  ['changeRate', '등락률'],
+  ['changeRate', '등락률', 'c-ch'],
+  ['rs', 'RS', 'm'],
+  ['highGapPct', '신고가까지', 'm c-gap'],
+  ['volumeRatio', '평균 대비 거래량', 'm c-vol'],
+]
+const MENU: [SortKey, string][] = [
   ['rs', 'RS'],
-  ['highGapPct', '신고가까지', 'c-gap'],
-  ['volumeRatio', '평균 대비 거래량', 'c-vol'],
+  ['changeRate', '등락률'],
+  ['highGapPct', '신고가까지'],
+  ['volumeRatio', '평균 대비 거래량'],
+  ['closePrice', '현재가'],
+  ['name', '이름'],
 ]
 const SORT_KEYS = COLUMNS.map(([key]) => key)
-const firstDir = (key: SortKey) => (['name', 'sector', 'highGapPct'].includes(key) ? 'asc' : 'desc')
 
 const valueOf = (stock: LeaderStock, key: SortKey) => (key === 'sector' ? (stock.sector?.name ?? null) : stock[key])
 
@@ -50,84 +59,94 @@ export function LeadersTable({ stocks, near }: Props) {
   if (stocks.length === 0)
     return <div className="none">조건에 맞는 종목이 없습니다. 거리를 늘리거나 시장을 전체로 바꿔 보세요.</div>
 
+  // 휴대폰에서는 이 가운데 하나만 보인다
+  const shownMetric = sort.key === 'highGapPct' || sort.key === 'volumeRatio' ? sort.key : 'rs'
+  const on = (key: SortKey) => (key === shownMetric ? ' on' : '')
+
   return (
-    <table>
-      <thead>
-        <tr>
-          <th className="st">
-            <span className="sr">관심</span>
-          </th>
-          {COLUMNS.map(([key, label, className]) => {
-            const active = key === sort.key
-            const next = active ? (sort.dir === 'asc' ? 'desc' : 'asc') : firstDir(key)
+    <>
+      <SortMenu sort={sort} options={MENU} onSort={setSort} />
+      <table>
+        <thead>
+          <tr>
+            <th className="st">
+              <span className="sr">관심</span>
+            </th>
+            {COLUMNS.map(([key, label, className]) => {
+              const active = key === sort.key
+              return (
+                <th
+                  key={key}
+                  className={`${className}${on(key)}`}
+                  aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
+                >
+                  <button type="button" onClick={() => setSort(active ? reverse(sort) : { key, dir: firstDir(key) })}>
+                    {label}
+                    <span className="a" aria-hidden="true">
+                      {active && (sort.dir === 'asc' ? '▴' : '▾')}
+                    </span>
+                  </button>
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {sorted(stocks, sort).map((s) => {
+            const change = rate(s.changeRate)
+            const color = change[0] === '+' ? 'up' : change[0] === '−' ? 'down' : 'dim'
             return (
-              <th
-                key={key}
-                className={className}
-                aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}
-              >
-                <button type="button" onClick={() => setSort({ key, dir: next })}>
-                  {label}
-                  <span className="a" aria-hidden="true">
-                    {active && (sort.dir === 'asc' ? '▴' : '▾')}
+              <tr key={s.code} className={s.isDelisted ? 'ended' : undefined}>
+                <td className="st">{!s.isDelisted && <StarButton code={s.code} name={s.name} />}</td>
+                <td className="l">
+                  <div className="nm">
+                    <StockMark name={s.name} />
+                    <div>
+                      {s.isDelisted ? (
+                        <span className="endn">{s.name}</span>
+                      ) : (
+                        <Link to={withDate(`/stocks/${s.code}`)}>{s.name}</Link>
+                      )}{' '}
+                      <MarketBadge market={s.market} /> <Delisted isDelisted={s.isDelisted} />
+                      <span className="sub">{s.sector?.name ?? '미정'}</span>
+                    </div>
+                  </div>
+                </td>
+                <td className="l c-sec">
+                  {s.sector && !s.isDelisted ? (
+                    <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
+                      {s.sector.name}
+                    </Link>
+                  ) : (
+                    (s.sector?.name ?? '미정')
+                  )}
+                </td>
+                <td className="c-px">
+                  {count(s.closePrice)}
+                  <span className="sub">
+                    <span className={color}>{change}</span>
                   </span>
-                </button>
-              </th>
+                </td>
+                <td className={`c-ch ${color}`}>{change}</td>
+                <td className={`m rs${on('rs')}`}>{s.rs}</td>
+                <td className={`m c-gap${on('highGapPct')}`}>
+                  <div className="rail">
+                    {near && s.low52w !== null && (
+                      <span className="track" title="왼쪽 끝은 52주 최저가, 오른쪽 끝은 최고가">
+                        <i style={{ left: `${position(s, s.low52w)}%` }} />
+                      </span>
+                    )}
+                    <b>{s.highGapPct.toFixed(1)}%</b>
+                  </div>
+                </td>
+                <td className={`m c-vol${on('volumeRatio')}${s.volumeRatio !== null && s.volumeRatio >= 2 ? ' hot' : ''}`}>
+                  {s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`}
+                </td>
+              </tr>
             )
           })}
-        </tr>
-      </thead>
-      <tbody>
-        {sorted(stocks, sort).map((s) => {
-          const change = rate(s.changeRate)
-          const gap = `${s.highGapPct.toFixed(1)}%`
-          return (
-            <tr key={s.code} className={s.isDelisted ? 'ended' : undefined}>
-              <td className="st">{!s.isDelisted && <StarButton code={s.code} name={s.name} />}</td>
-              <td className="l">
-                <div className="nm">
-                  <StockMark name={s.name} />
-                  <div>
-                    {s.isDelisted ? (
-                      <span className="endn">{s.name}</span>
-                    ) : (
-                      <Link to={withDate(`/stocks/${s.code}`)}>{s.name}</Link>
-                    )}{' '}
-                    <MarketBadge market={s.market} /> <Delisted isDelisted={s.isDelisted} />
-                    <span className="sub">{s.sector?.name ?? '미정'}</span>
-                  </div>
-                </div>
-              </td>
-              <td className="l c-sec">
-                {s.sector && !s.isDelisted ? (
-                  <Link className="dim" to={withDate(`/sectors/${s.sector.id}`)}>
-                    {s.sector.name}
-                  </Link>
-                ) : (
-                  (s.sector?.name ?? '미정')
-                )}
-              </td>
-              <td className="c-px">{count(s.closePrice)}</td>
-              <td className={change[0] === '+' ? 'up' : change[0] === '−' ? 'down' : 'dim'}>{change}</td>
-              <td className="rs">{s.rs}</td>
-              <td className="c-gap">
-                <div className="rail">
-                  {near && s.low52w !== null && (
-                    <span className="track" title="왼쪽 끝은 52주 최저가, 오른쪽 끝은 최고가">
-                      <i style={{ left: `${position(s, s.low52w)}%` }} />
-                    </span>
-                  )}
-                  <b>{gap}</b>
-                </div>
-              </td>
-              <td className={s.volumeRatio !== null && s.volumeRatio >= 2 ? 'c-vol hot' : 'c-vol'}>
-                {s.volumeRatio === null ? '-' : `${s.volumeRatio.toFixed(1)}배`}
-                <span className="sub">신고가까지 {gap}</span>
-              </td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    </>
   )
 }

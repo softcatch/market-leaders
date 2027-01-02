@@ -5,8 +5,10 @@ import { useDateLink } from './date/useAsOf.ts'
 import { Delisted } from './Delisted.tsx'
 import { count, rate, won } from './format.ts'
 import { MarketBadge } from './MarketBadge.tsx'
+import { moveFocusToMain } from './moveFocusToMain.ts'
 import { NewListing } from './NewListing.tsx'
-import type { Sort } from './sortStocks.ts'
+import { SortMenu } from './SortMenu.tsx'
+import { firstDir, reverse, type Sort } from './sortStocks.ts'
 import { StarButton } from './StarButton.tsx'
 import { StockMark } from './StockMark.tsx'
 import './table.css'
@@ -36,24 +38,10 @@ const MENU: (readonly [StockSort, string])[] = [
   ['closePrice', '현재가'],
   ['name', '이름'],
 ]
-// 메뉴에는 없고 열 제목으로만 고르는 기준. 이 기준으로 정렬 중일 때만 메뉴에 보인다
-const HEADER_ONLY: (readonly [StockSort, string])[] = [
-  ['market', '시장'],
-  ['sector', '산업군'],
-]
-
-const isText = (key: StockSort) => ['name', 'market', 'sector'].includes(key)
-const firstDir = (key: StockSort): Sort['dir'] => (isText(key) ? 'asc' : 'desc')
-const reverse = ({ key, dir }: Sort): Sort => ({ key, dir: dir === 'asc' ? 'desc' : 'asc' })
 
 function Rate({ value }: { value: number | null }) {
   const text = rate(value)
   return <span className={text[0] === '+' ? 'up' : text[0] === '−' ? 'down' : 'dim'}>{text}</span>
-}
-
-// 돌려준 함수는 상자가 DOM에서 빠지기 직전에 불린다. 그릴 때마다 불리지 않도록 컴포넌트 밖에 둔다
-const moveFocusToMain = (box: HTMLElement | null) => () => {
-  if (box?.contains(document.activeElement)) document.querySelector('main')?.focus({ preventScroll: true })
 }
 
 // 받은 순서 그대로 그린다. 정렬은 서버나 sortStocks가 한다
@@ -63,7 +51,6 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
 
   const shownMetric = METRICS.some(([key]) => key === sort.key) ? sort.key : 'rs'
   const metricClass = (key: StockSort) => `m ${key}${key === shownMetric ? ' on' : ''}`
-  const directions = isText(sort.key) ? ['가나다순', '가나다 역순'] : ['낮은 순', '높은 순']
 
   const header = (key: StockSort, label: string, className: string) => {
     const active = key === sort.key
@@ -81,27 +68,7 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
 
   return (
     <>
-      <div className="msort" ref={moveFocusToMain}>
-        <label>
-          정렬{' '}
-          <select
-            value={sort.key}
-            onChange={(e) => {
-              const key = e.target.value as StockSort
-              onSort({ key, dir: firstDir(key) })
-            }}
-          >
-            {[...MENU, ...HEADER_ONLY.filter(([key]) => key === sort.key)].map(([key, label]) => (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" onClick={() => onSort(reverse(sort))}>
-          {directions[sort.dir === 'asc' ? 0 : 1]}
-        </button>
-      </div>
+      <SortMenu sort={sort} options={MENU} onSort={onSort} />
       <table className="stk" ref={moveFocusToMain}>
         <thead>
           <tr>
@@ -109,7 +76,6 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
               <span className="sr">관심</span>
             </th>
             {header('name', '종목', 'l')}
-            {header('market', '시장', 'l c-mk')}
             {sector && header('sector', '산업군', 'l c-sec')}
             {header('closePrice', '현재가', 'c-px')}
             {header('changeRate', '등락률', 'c-ch')}
@@ -129,16 +95,12 @@ export function StockTable({ stocks, sort, onSort, empty, sector = true, onRemov
                     ) : (
                       <Link to={withDate(`/stocks/${s.code}`)}>{s.name}</Link>
                     )}{' '}
-                    {s.isNewHigh && <span className="nh">신고가</span>} <NewListing rs={s.rs} />{' '}
+                    <MarketBadge market={s.market} /> {s.isNewHigh && <span className="nh">신고가</span>}{' '}
+                    <NewListing rs={s.rs} />{' '}
                     <Delisted isDelisted={s.isDelisted} />
-                    <span className="sub">
-                      <MarketBadge market={s.market} /> {sector && (s.sector?.name ?? '미정')}
-                    </span>
+                    {sector && <span className="sub">{s.sector?.name ?? '미정'}</span>}
                   </div>
                 </div>
-              </td>
-              <td className="l c-mk">
-                <MarketBadge market={s.market} />
               </td>
               {sector && (
                 <td className="l c-sec">
