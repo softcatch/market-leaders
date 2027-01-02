@@ -14,7 +14,8 @@ public enum StockSort {
     MARKET("market"),
     NAME("name"),
     SECTOR("sector"),
-    CLOSE_PRICE("closePrice");
+    CLOSE_PRICE("closePrice"),
+    HIGH_GAP_PCT("highGapPct");
 
     private final String parameter;
 
@@ -29,6 +30,6 @@ public enum StockSort {
 
     /** 방향을 생략했을 때 오름차순인지. */
     public boolean ascendingByDefault() {
-        return this == NAME || this == SECTOR || this == MARKET;
+        return this == NAME || this == SECTOR || this == MARKET || this == HIGH_GAP_PCT;
     }
 }
