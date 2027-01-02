@@ -17,19 +17,22 @@
 .leaders .hot{font-weight:600}
 .leaders .none{padding:48px 0}
 .leaders .c-sec a:hover{text-decoration:none}
+@media (min-width:721px){
+  .leaders .bar{justify-content:flex-start}
+  .leaders .bar:has(+ div > .msort){padding-right:260px}
+  .leaders .bar + div > .msort{margin-top:-41px;margin-bottom:9px}
+}
 @media (max-width:960px){
-  .leaders .c-sec,.leaders .c-px{display:none}
+  .leaders .c-sec{display:none}
   .leaders .nm .sub{display:block}
   .leaders .track{width:90px}
 }
 @media (max-width:720px){
-  .leaders .c-gap,.leaders .mark,.leaders .st{display:none}
+  .leaders .c-ch,.leaders .m:not(.on),.leaders .mark,.leaders .st,.leaders .track{display:none}
+  .leaders .c-px .sub{display:block}
+  .leaders thead th button{pointer-events:none}
+  .leaders td{height:56px}
   .leaders .nm .badge{margin-top:1px}
   .leaders .near{width:100%}
   .leaders .near input[type=range]{flex:1;width:auto;min-width:0}
-  .leaders .c-vol .sub{display:block}
-}
-/* 아주 좁은 화면에서는 보조 문구도 두 줄로 내려 종목명 자리를 넓힌다 */
-@media (max-width:359px){
-  .leaders .c-vol .sub{width:min-content;margin-left:auto;white-space:normal}
 }

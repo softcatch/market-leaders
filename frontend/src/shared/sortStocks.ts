@@ -1,9 +1,16 @@
 import type { StockListItem, StockSort } from './api/types.ts'
 
-export type Sort = { key: StockSort; dir: 'asc' | 'desc' }
+export type SortOf<K extends string> = { key: K; dir: 'asc' | 'desc' }
+export type Sort = SortOf<StockSort>
 
+export const isText = (key: string) => key === 'name' || key === 'sector'
+// 처음 고를 때의 방향. 신고가까지는 가까운 종목이 먼저다
+export const firstDir = (key: string) => (isText(key) || key === 'highGapPct' ? 'asc' : 'desc')
+export const reverse = <K extends string>({ key, dir }: SortOf<K>): SortOf<K> => ({ key, dir: dir === 'asc' ? 'desc' : 'asc' })
+
+// 서버가 받는 market은 화면에서 쓰지 않는다
 export const STOCK_SORTS: readonly StockSort[] = [
-  'name', 'sector', 'market', 'closePrice', 'changeRate', 'rs', 'volumeRatio', 'volume', 'tradingValue', 'marketCap',
+  'name', 'sector', 'closePrice', 'changeRate', 'rs', 'volumeRatio', 'volume', 'tradingValue', 'marketCap',
 ]
 
 const valueOf = (stock: StockListItem, key: StockSort) => (key === 'sector' ? (stock.sector?.name ?? null) : stock[key])
