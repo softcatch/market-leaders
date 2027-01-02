@@ -49,12 +49,13 @@ class StockListTest {
                 + " VALUES (?, 'COMPLETED', now()), (?, 'COMPLETED', now())", FRI, MON);
     }
 
-    /** 0.125%와 2.345배는 0.13과 2.35가 된다. 시가총액은 801 × 30억이고, 저장된 market_cap은 모두 1이다. 000020은 기준가가 0이다. */
+    /** 0.125%와 2.345배는 0.13과 2.35가, 신고가까지 1.235%는 주도주 보드처럼 1.24가 된다. 시가총액은 801 × 30억이고, 저장된 market_cap은 모두 1이다. 000020은 기준가가 0이다. */
     @Test
     void 모든_필드가_문서와_같고_구할_수_없는_값은_null이다() {
         stock("000010", "가짜중공업", "KOSPI");
         price("000010", MON, "KOSPI", 801, 1, 1_840_000, 94_760_000_000L, 3_000_000_000L);
         indicator("000010", MON, 97, true, "2.345");
+        gap("000010", "1.235");
         stock("000020", "가짜바이오", "KOSDAQ");
         price("000020", MON, "KOSDAQ", 8150, 8150, 0, 0, 1000);
         indicator("000020", MON, null, null, null);
@@ -70,11 +71,11 @@ class StockListTest {
                            "sector": {"id": %d, "name": "조선"},
                            "closePrice": 801, "changeRate": 0.13, "rs": 97, "isDelisted": false, "volumeRatio": 2.35,
                            "volume": 1840000, "tradingValue": 94760000000, "marketCap": 2403000000000,
-                           "isNewHigh": true},
+                           "isNewHigh": true, "highGapPct": 1.24},
                           {"code": "000020", "name": "가짜바이오", "market": "KOSDAQ", "sector": null,
                            "closePrice": 8150, "changeRate": null, "rs": null, "isDelisted": false,
                            "volumeRatio": null, "volume": 0, "tradingValue": 0, "marketCap": 8150000,
-                           "isNewHigh": null}]}}
+                           "isNewHigh": null, "highGapPct": null}]}}
                         """.formatted(sector), JsonCompareMode.STRICT);
     }
 
@@ -185,14 +186,15 @@ class StockListTest {
 
     /**
      * 열마다 순서가 다르다. 000010과 000020의 등락률은 1.001%와 1.004%로, 반올림하면 같아져 RS 순으로 뒤집힌다.
-     * 000040은 기준가가 0이라 등락률이 없다.
+     * 신고가까지 1.001%와 1.004%도 마찬가지다. 000040은 기준가가 0이라 등락률이 없고 신고가까지의 거리도 없다.
      */
     @ParameterizedTest
     @CsvSource({"'', 1324", "sort=rs, 1324", "sort=rs&dir=asc, 2314", "sort=changeRate, 2134",
             "sort=changeRate&dir=asc, 3124", "sort=tradingValue, 4123", "sort=volume, 3412", "sort=volumeRatio, 3214",
             "sort=volumeRatio&dir=asc, 1234", "sort=marketCap, 4231", "sort=market, 2413", "sort=name, 4321",
-            "sort=name&dir=desc, 1234", "sort=closePrice, 1432"})
-    void 허용한_열마다_반올림하기_전의_값으로_정렬하고_dir을_생략하면_이름과_시장만_asc다(String query, String expected) {
+            "sort=name&dir=desc, 1234", "sort=closePrice, 1432",
+            "sort=highGapPct, 3214", "sort=highGapPct&dir=desc, 1234"})
+    void 허용한_열마다_반올림하기_전의_값으로_정렬하고_dir을_생략하면_이름과_시장과_신고가까지의_거리만_asc다(String query, String expected) {
         네_종목을_둔다();
 
         assertThat(order(get(query))).isEqualTo(expected);
@@ -357,12 +359,15 @@ class StockListTest {
         stock("000010", "SK가나", "KOSPI");
         price("000010", MON, "KOSPI", 101_001, 1001, 200, 3000, 1);
         indicator("000010", MON, 90, false, "1");
+        gap("000010", "1.004");
         stock("000020", "하늘", "KOSPI");
         price("000020", MON, "KOSDAQ", 50_502, 502, 100, 2000, 100);
         indicator("000020", MON, 70, true, "2");
+        gap("000020", "1.001");
         stock("000030", "나라", "KOSPI");
         price("000030", MON, "KOSPI", 58_800, -1200, 400, 1000, 50);
         indicator("000030", MON, 80, true, "3");
+        gap("000030", "0");
         stock("000040", "가나다라", "KOSPI");
         price("000040", MON, "KOSDAQ", 80_000, 80_000, 300, 4000, 100);
         indicator("000040", MON, null, null, null);
@@ -407,6 +412,11 @@ class StockListTest {
     private void indicator(String code, LocalDate day, Integer rs, Boolean newHigh, String volumeRatio) {
         jdbc.update("INSERT INTO daily_indicator (stock_code, trade_date, rs_rating, is_new_high, volume_ratio)"
                 + " VALUES (?, ?, ?, ?, ?::numeric)", code, day, rs, newHigh, volumeRatio);
+    }
+
+    /** 부르지 않은 종목은 신고가까지의 거리가 없다. */
+    private void gap(String code, String highGapPct) {
+        jdbc.update("UPDATE daily_indicator SET high_gap_pct = ?::numeric WHERE stock_code = ?", highGapPct, code);
     }
 
     /** sectorId가 null이면 확인했지만 미정인 종목이다. 부르지 않은 종목은 분류표에 없다. */
