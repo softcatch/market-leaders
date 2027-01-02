@@ -2,7 +2,6 @@ package io.github.softcatch.marketleaders.stock.application;
 
 import io.github.softcatch.marketleaders.collector.application.FindTradingDates;
 import io.github.softcatch.marketleaders.stock.domain.ListedStockQuote;
-import io.github.softcatch.marketleaders.stock.domain.ScreenCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockListCondition;
 import io.github.softcatch.marketleaders.stock.domain.StockListStore;
 import io.github.softcatch.marketleaders.stock.domain.StockSearch;
@@ -48,8 +47,8 @@ public class FindStockList {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public StockList find(String date, StockListCondition condition, StockSearch search, boolean bySearchRank) {
         LocalDate asOf = tradingDates.resolve(date);
-        if (condition.screen() != null && condition.screen().readsBars()) {
-            condition = condition.withCodes(codesByBars(asOf, condition.screen()));
+        if (condition.screen() != null && condition.screen().readsPast()) {
+            condition = condition.withCodes(codesByBars(asOf, condition));
         }
         long offset = (condition.page() - 1L) * PAGE_SIZE;
         int totalCount;
@@ -66,12 +65,12 @@ public class FindStockList {
         return new StockList(asOf, totalCount, totalPages, page, delistedStocks.on(tradingDates.latest()));
     }
 
-    /** 봉을 읽는 조건은 느리므로 개수와 목록에서 되풀이하지 않게 종목코드로 먼저 바꾼다. */
-    private String[] codesByBars(LocalDate asOf, ScreenCondition screen) {
+    /** 봉이나 지난 날의 값을 읽는 조건은 느리므로 개수와 목록에서 되풀이하지 않게 종목코드로 먼저 바꾼다. */
+    private String[] codesByBars(LocalDate asOf, StockListCondition condition) {
         Map<String, LocalDate> mergers = mergerDates.on(serviceStocks.on(asOf), asOf);
         String[] codes = mergers.keySet().toArray(String[]::new);
         String[] dates = Arrays.stream(codes).map(code -> mergers.get(code).toString()).toArray(String[]::new);
-        return stocks.findCodesByBars(asOf, screen, codes, dates).toArray(String[]::new);
+        return stocks.findCodesByBars(asOf, condition, codes, dates).toArray(String[]::new);
     }
 
     /** 초성은 SQL로 찾기 어려워 그날 종목을 정렬된 채 모두 읽고 거른다. sorted는 순위가 같은 종목의 순서를 바꾸지 않는다. */

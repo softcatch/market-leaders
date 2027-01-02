@@ -13,14 +13,23 @@
         WHERE trade_date = #{date}
         <if test="condition.market != 'ALL'">AND price.market = #{condition.market}</if>
         <if test="condition.sectorId != null">AND sector_id = #{condition.sectorId}</if>
-        <if test="condition.minRs != null">AND indicator.rs_rating >= #{condition.minRs}</if>
         <if test="condition.newHighOnly">AND indicator.is_new_high</if>
         <if test="condition.codes != null">
             AND stock_code = ANY (#{condition.codes,typeHandler=org.apache.ibatis.type.ArrayTypeHandler})
         </if>
+        <include refid="matchedOnDate"/>
+    </sql>
+
+    <!-- 기준일에 저장된 값으로 거르는 조건. 기간이 2일 이상인 minRs와 maxGap은 findCodesByBars가 거른다. -->
+    <sql id="matchedOnDate">
+        <if test="condition.minRs != null and (condition.screen == null or condition.screen.minRsWithin == 1)">
+            AND indicator.rs_rating >= #{condition.minRs}
+        </if>
         <if test="condition.screen != null">
-            <if test="condition.screen.maxGap != null">AND indicator.high_gap_pct &lt;= #{condition.screen.maxGap}</if>
-            <if test="condition.screen.aboveMa50 != null and condition.screen.aboveMa50.name() == 'DAY'">AND indicator.is_above_ma50</if>
+            <if test="condition.screen.maxGap != null and condition.screen.maxGapWithin == 1">
+                AND indicator.high_gap_pct &lt;= #{condition.screen.maxGap}
+            </if>
+            <if test="condition.screen.aboveMa50 != null and condition.screen.aboveMa50.stored()">AND indicator.is_above_ma50</if>
         </if>
     </sql>
 
@@ -50,8 +59,12 @@
          weight는 기준가 변경을 반영할 때 곱하는 값이다. 계수(base_price / prev_close)를 그대로 곱하면 나눗셈에서 반올림되므로,
          종목마다 분모를 모두 곱한 값을 양변에 곱해 둔다. 그래서 값은 실제 가격이나 거래량이 아니고 같은 종목의 봉끼리 비교할 때만 쓴다.
          starts의 n번째 날부터 다음 날짜 전까지 n번째 값을 곱한다. 기준가 변경이 없는 종목은 행이 없다.
+         기준일에 저장된 값으로 거르는 조건은 count와 find에도 있지만, 봉을 읽을 종목을 줄이려고 여기서도 먼저 거른다.
+         지난 날의 RS와 신고가까지를 종목마다 EXISTS로 찾으면 100배 넘게 느려져, 맞는 종목을 한 번에 모은다.
          JIT 컴파일에만 0.25초쯤 걸려 조회 자체보다 길 때가 많으므로 이 트랜잭션에서만 끈다. -->
     <select id="findCodesByBars" resultType="string">
+        <bind name="screen" value="condition.screen"/>
+        <bind name="barsMa" value="screen.aboveMa50 == null or screen.aboveMa50.stored() ? null : screen.aboveMa50"/>
         <bind name="dayCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@DAY)"/>
         <bind name="weekCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@WEEK)"/>
         <bind name="monthCount" value="screen.barCount(@io.github.softcatch.marketleaders.stock.domain.BarInterval@MONTH)"/>
@@ -94,19 +107,47 @@
             <include refid="matchedBars"><property name="interval" value="MONTH"/><property name="source" value="recentPeriods"/><property name="barCount" value="monthCount"/></include>
         </if>
         WHERE indicator.trade_date = #{date}
-        <if test="screen.psychology != null">
-            AND EXISTS (SELECT 1 FROM daily_price
-                        WHERE stock_code = indicator.stock_code AND trade_date = #{date} AND open_price IS NOT NULL)
+        <include refid="matchedOnDate"/>
+        <if test="condition.minRs != null and screen.minRsWithin > 1">
+            AND stock_code IN (SELECT stock_code FROM daily_indicator
+                               WHERE rs_rating >= #{condition.minRs}
+                                 AND <include refid="recentDates"><property name="within" value="screen.minRsWithin"/></include>)
+        </if>
+        <if test="screen.maxGap != null and screen.maxGapWithin > 1">
+            AND stock_code IN (SELECT stock_code FROM daily_indicator
+                               WHERE high_gap_pct &lt;= #{screen.maxGap}
+                                 AND <include refid="recentDates"><property name="within" value="screen.maxGapWithin"/></include>)
         </if>
     </select>
 
+    <!-- 시세가 빠진 날이 있는 종목도 똑같이 세도록 종목의 날짜가 아니라 지수의 날짜로 센다. -->
+    <sql id="recentDates">
+        trade_date &lt;= #{date}
+        AND trade_date >= (SELECT min(trade_date)
+                           FROM (SELECT trade_date FROM market_index_daily
+                                 WHERE index_code = 'KOSPI' AND trade_date &lt;= #{date}
+                                 ORDER BY trade_date DESC LIMIT #{${within}}) recent)
+    </sql>
+
     <!-- 이 봉 단위를 쓰는 조건에 모두 맞으면 한 행, 아니면 0행이다. nth는 기준일이 든 봉이 1이고 과거로 갈수록 커진다.
          직전 봉이 없으면 previous_close가 NULL이라, 상장 첫 봉과 스팩 합병 첫 봉은 오른 것으로 세지 않는다.
-         12와 50은 ScreenCondition의 PSYCHOLOGY_BARS, MA_BARS와 같다. -->
+         연속과 투자심리도는 직전 봉과 비교한 결과를 봉마다 다시 거슬러 세야 해서 한 번 더 감싼다.
+         12는 ScreenCondition의 PSYCHOLOGY_BARS와 같고 11은 그 봉을 뺀 수다. -->
     <sql id="matchedBars">
         CROSS JOIN LATERAL (
             SELECT 1
-            FROM (SELECT open_price, close_price, volume, row_number() OVER recent AS nth,
+            FROM (SELECT *
+                <if test="screen.bullishStreak != null and screen.bullishStreak.interval.name() == '${interval}'">,
+                    count(*) FILTER (WHERE close_price > open_price) OVER bullish AS bullish_count
+                </if>
+                <if test="screen.risingStreak != null and screen.risingStreak.interval.name() == '${interval}'">,
+                    count(*) FILTER (WHERE close_price > previous_close) OVER rising AS rising_count
+                </if>
+                <if test="screen.psychology != null and screen.psychology.interval.name() == '${interval}'">,
+                    count(previous_close) OVER twelve AS twelve_count,
+                    count(*) FILTER (WHERE close_price > previous_close) OVER twelve AS twelve_rising_count
+                </if>
+            FROM (SELECT last_trade_date, open_price, close_price, volume, row_number() OVER recent AS nth,
                       lead(close_price) OVER recent AS previous_close
                       <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">,
                           count(*) OVER before AS before_count, sum(volume) OVER before AS before_volume
@@ -117,6 +158,9 @@
                               AND sum(close_price) OVER shorter * #{screen.goldenCross.longAverage}
                                   &lt;= sum(close_price) OVER longer * #{screen.goldenCross.shortAverage} AS is_not_above
                       </if>
+                      <if test="barsMa != null and barsMa.interval.name() == '${interval}'">,
+                          count(*) OVER average AS average_count, sum(close_price) OVER average AS average_sum
+                      </if>
                   FROM (<include refid="${source}"/>) bar
                   WINDOW recent AS (ORDER BY last_trade_date DESC)
                       <if test="screen.volume != null and screen.volume.interval.name() == '${interval}'">,
@@ -125,7 +169,20 @@
                       <if test="screen.goldenCross != null and screen.goldenCross.interval.name() == '${interval}'">,
                           shorter AS (recent ROWS BETWEEN CURRENT ROW AND #{screen.goldenCross.shortAverage} - 1 FOLLOWING),
                           longer AS (recent ROWS BETWEEN CURRENT ROW AND #{screen.goldenCross.longAverage} - 1 FOLLOWING)
-                      </if>) numbered
+                      </if>
+                      <if test="barsMa != null and barsMa.interval.name() == '${interval}'">,
+                          average AS (recent ROWS BETWEEN CURRENT ROW AND #{barsMa.average} - 1 FOLLOWING)
+                      </if>) compared
+            WINDOW recent AS (ORDER BY last_trade_date DESC)
+                <if test="screen.bullishStreak != null and screen.bullishStreak.interval.name() == '${interval}'">,
+                    bullish AS (recent ROWS BETWEEN CURRENT ROW AND #{screen.bullishStreak.min} - 1 FOLLOWING)
+                </if>
+                <if test="screen.risingStreak != null and screen.risingStreak.interval.name() == '${interval}'">,
+                    rising AS (recent ROWS BETWEEN CURRENT ROW AND #{screen.risingStreak.min} - 1 FOLLOWING)
+                </if>
+                <if test="screen.psychology != null and screen.psychology.interval.name() == '${interval}'">,
+                    twelve AS (recent ROWS BETWEEN CURRENT ROW AND 11 FOLLOWING)
+                </if>) numbered
             HAVING true
             <if test="screen.candle != null and screen.candle.interval.name() == '${interval}'">
                 AND count(*) FILTER (WHERE nth &lt;= #{screen.candle.within}
@@ -145,23 +202,24 @@
                     AND (close_price - previous_close) * 100 >= previous_close * #{screen.change.minRate}) >= #{screen.change.minCount}
             </if>
             <if test="screen.bullishStreak != null and screen.bullishStreak.interval.name() == '${interval}'">
-                AND count(*) FILTER (WHERE nth &lt;= #{screen.bullishStreak.min} AND close_price > open_price) = #{screen.bullishStreak.min}
+                AND bool_or(bullish_count = #{screen.bullishStreak.min}) FILTER (WHERE nth &lt;= #{screen.bullishStreak.within})
             </if>
             <if test="screen.risingStreak != null and screen.risingStreak.interval.name() == '${interval}'">
-                AND count(*) FILTER (WHERE nth &lt;= #{screen.risingStreak.min} AND close_price > previous_close) = #{screen.risingStreak.min}
+                AND bool_or(rising_count = #{screen.risingStreak.min}) FILTER (WHERE nth &lt;= #{screen.risingStreak.within})
             </if>
             <if test="screen.psychology != null and screen.psychology.interval.name() == '${interval}'">
-                AND count(previous_close) FILTER (WHERE nth &lt;= 12) = 12
-                <if test="screen.psychology.min != null">
-                    AND count(*) FILTER (WHERE nth &lt;= 12 AND close_price > previous_close) * 100 >= #{screen.psychology.min} * 12
-                </if>
-                <if test="screen.psychology.max != null">
-                    AND count(*) FILTER (WHERE nth &lt;= 12 AND close_price > previous_close) * 100 &lt;= #{screen.psychology.max} * 12
-                </if>
+                <!-- 기준일이 든 봉은 기준일에, 앞선 봉은 그 봉 안에 거래가 있어야 한다. -->
+                AND bool_or(true
+                    <if test="screen.psychology.min != null">AND twelve_rising_count * 100 >= #{screen.psychology.min} * 12</if>
+                    <if test="screen.psychology.max != null">AND twelve_rising_count * 100 &lt;= #{screen.psychology.max} * 12</if>
+                    ) FILTER (WHERE nth &lt;= #{screen.psychology.within} AND twelve_count = 12 AND open_price IS NOT NULL
+                        AND (nth > 1 OR EXISTS (SELECT 1 FROM daily_price
+                                                WHERE stock_code = indicator.stock_code AND trade_date = #{date}
+                                                  AND open_price IS NOT NULL)))
             </if>
-            <if test="'${interval}' != 'DAY' and screen.aboveMa50 != null and screen.aboveMa50.name() == '${interval}'">
-                AND count(*) FILTER (WHERE nth &lt;= 50) = 50
-                AND max(close_price) FILTER (WHERE nth = 1) * 50 > sum(close_price) FILTER (WHERE nth &lt;= 50)
+            <if test="barsMa != null and barsMa.interval.name() == '${interval}'">
+                AND bool_or(close_price * #{barsMa.average} > average_sum)
+                    FILTER (WHERE nth &lt;= #{barsMa.within} AND average_count = #{barsMa.average})
             </if>
             <!-- 단기선이 위가 아닌 가장 최근 봉의 바로 다음 봉에서 발생했으므로, 그 봉의 nth에서 1을 빼면 유지 봉 수다.
                  그 봉이 기준일이 든 봉이면(nth = 1) 지금 위가 아니고, 그런 봉이 없으면 발생일을 모른다.
