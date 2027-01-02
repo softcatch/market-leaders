@@ -1,5 +1,5 @@
 import type { SectorGroup } from '../../shared/api/queries.ts'
-import { averagesOf, type Condition, DEFINITIONS, errorsOf, UNITS, unitOf } from './screenConditions.ts'
+import { averagesOf, barOf, type Condition, DEFINITIONS, errorsOf, UNITS, unitOf } from './screenConditions.ts'
 
 type Props = {
   number: number
@@ -17,7 +17,7 @@ const BEARISH = ['bearish', '음봉'] as const
 
 export function ConditionRow({ number, condition, showErrors, sectorGroups, onChange, onRemove }: Props) {
   const [key, values] = condition
-  const { name, atDate, tip } = DEFINITIONS[key]
+  const { name, tip } = DEFINITIONS[key]
   const unit = unitOf(values)
   const errors = showErrors ? errorsOf(condition) : []
   const errorId = `error-${key}`
@@ -43,9 +43,9 @@ export function ConditionRow({ number, condition, showErrors, sectorGroups, onCh
   )
   const averages = (list: string[], end = ''): Options => list.map((value) => [value, `${value}${unit.average}${end}`])
 
-  const within = (end = '') => (
+  const within = (
     <span>
-      최근 {input('within', '기간')} {unit.period} 이내{end}
+      최근 {input('within', '기간')} {unit.period} 이내에
     </span>
   )
   const minCount = () => <span>{input('minCount', '횟수, 비우면 1번', 'numeric', '1')} 번 이상</span>
@@ -55,7 +55,6 @@ export function ConditionRow({ number, condition, showErrors, sectorGroups, onCh
       case 'candle':
         return (
           <>
-            {within()}
             <span>{select('candle', '캔들', [BULLISH, BEARISH])} 이</span>
             {minCount()}
           </>
@@ -63,7 +62,6 @@ export function ConditionRow({ number, condition, showErrors, sectorGroups, onCh
       case 'volume':
         return (
           <>
-            {within(',')}
             <span>거래량이 직전 {select('average', '평균 기간', averages(averagesOf(values)))} 평균의</span>
             <span>
               {input('ratio', '평균 대비 거래량', 'decimal')} 배 이상인{' '}
@@ -75,49 +73,53 @@ export function ConditionRow({ number, condition, showErrors, sectorGroups, onCh
       case 'change':
         return (
           <>
-            {within()}
             <span>
-              {input('rate', '등락률', 'text')} % 이상인 {values.interval === 'day' ? '날' : unit.name}이
+              {input('rate', '등락률', 'text')} % 이상인 {barOf(values)}이
             </span>
             {minCount()}
           </>
         )
       case 'bullishStreak':
+        return (
+          <span>
+            양봉이 {input('min', '연속 기간')} {unit.count} 이상 이어진 적이 있음
+          </span>
+        )
       case 'risingStreak':
         return (
-          <>
-            {input('min', '연속 기간')}
-            {unit.count} 이상
-          </>
+          <span>
+            종가가 {input('min', '연속 기간')} {unit.count} 이상 연속으로 오른 적이 있음
+          </span>
         )
       case 'psychology':
         return (
-          <>
-            {input('value', '투자심리도')}%{' '}
+          <span>
+            투자심리도가 {input('value', '투자심리도')} %{' '}
             {select('side', '이상 또는 이하', [
               ['min', '이상'],
               ['max', '이하'],
-            ])}
-          </>
+            ])}{' '}
+            인 {barOf(values)}이 있음
+          </span>
         )
       case 'rs':
-        return <>{input('min', 'RS')}이상</>
+        return <span>RS가 {input('min', 'RS')} 이상인 날이 있음</span>
       case 'gap':
-        return <>{input('max', '신고가까지 남은 거리')}% 이하</>
+        return <span>신고가까지 {input('max', '신고가까지 남은 거리')} % 이하로 남은 날이 있음</span>
       case 'aboveMa50':
-        return `종가가 50${unit.average}선보다 위`
+        return (
+          <span>
+            종가가 {select('average', '이동평균선', averages(averagesOf(values), '선'))} 보다 위인 {barOf(values)}이 있음
+          </span>
+        )
       case 'goldenCross': {
         const longs = averagesOf(values).filter((average) => Number(average) > Number(values.short))
         return (
           <>
             <span>{select('short', '짧은 이동평균선', averages(averagesOf(values).slice(0, -1), '선'))} 이</span>
-            <span>{select('long', '긴 이동평균선', averages(longs, '선'))} 을 위로 넘은 지</span>
+            <span>{select('long', '긴 이동평균선', averages(longs, '선'))} 을 위로 넘음,</span>
             <span>
-              {input('value', '유지 기간')} {unit.count}{' '}
-              {select('side', '이내 또는 이상', [
-                ['max', '이내'],
-                ['min', '이상'],
-              ])}
+              넘은 지 {input('min', '넘은 지, 비우면 1', 'numeric', '1')} {unit.count} 이상
             </span>
           </>
         )
@@ -143,9 +145,11 @@ export function ConditionRow({ number, condition, showErrors, sectorGroups, onCh
         {values.interval
           ? select('interval', `${name} 봉 단위`, Object.entries(UNITS).map(([value, { name: label }]) => [value, label]))
           : key !== 'sector' && <span className="badge">일봉</span>}
-        {atDate && <small>기준일 기준</small>}
       </div>
-      <div className="ctl">{controls()}</div>
+      <div className="ctl">
+        {values.within !== undefined && within}
+        {controls()}
+      </div>
       <button type="button" className="x" aria-label={`${name} 조건 빼기`} onClick={onRemove}>
         빼기
       </button>

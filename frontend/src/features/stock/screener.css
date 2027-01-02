@@ -25,7 +25,7 @@
 .screener .cond li{display:grid;grid-template-columns:230px 1fr auto;align-items:center;gap:2px 16px;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--ink)}
 .screener .cond b{font-weight:500}
 .screener .name{display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px}
-.screener .name small{font-size:11px;color:var(--ink-2)}.screener .name .badge{color:var(--ink-2);border-color:var(--line)}
+.screener .name .badge{color:var(--ink-2);border-color:var(--line)}
 .screener .ctl,.screener .ctl span{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .screener .ctl input{width:56px;height:32px;border:1px solid var(--line);border-radius:2px;background:var(--paper);padding:0 8px;text-align:right}
 .screener .ctl :is(input,select)[aria-invalid=true]{border-color:var(--ink);border-width:2px}
@@ -38,6 +38,7 @@
   .screener .pick{grid-template-columns:1fr;gap:6px}.screener .pick dd+dt{margin-top:8px}
   .screener .cond li{grid-template-columns:1fr auto}
   .screener .ctl,.screener .cond p{grid-column:1/-1}.screener .ctl{order:1}.screener .cond p{order:2}
+  .screener .ctl>span:first-child{flex-basis:100%}
   .screener .go button{width:100%}
   .screener .tools div{flex-basis:100%}
 }
