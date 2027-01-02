@@ -18,10 +18,12 @@ on:
 permissions:
   contents: read
 
-# PR은 번호로 묶어 이전 실행을 취소한다. main push와 주간 실행은 실행마다 그룹이 달라 취소되지 않는다.
+# PR은 번호로 묶어 이전 실행을 취소한다. 주간 실행은 실행마다 그룹이 달라 취소되지 않는다.
+# main push는 한 번에 하나만 실행한다. 실행 중인 배포는 끊지 않고, 기다리는 실행은 나중에 들어온 것만 남긴다.
+# 거의 동시에 병합하면 GitHub가 순서를 보장하지 않아 옛 화면이 나중에 올라갈 수 있다.
 concurrency:
-  group: frontend-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: frontend-${{ github.event.pull_request.number || (github.event_name == 'push' && 'main') || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -63,3 +65,56 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # deploy는 index.html과 assets만 올린다. 다른 파일이 생기면 빠뜨리지 않고 여기서 실패한다.
+      - name: Check build output
+        run: |
+          files=$(ls -A dist)
+          [ "$files" = $'assets\nindex.html' ] || { echo "::error::dist에 index.html과 assets만 있어야 한다: $files"; exit 1; }
+
+      # 다시 빌드하지 않고 테스트한 파일을 그대로 deploy에 넘긴다.
+      - name: Upload dist
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: frontend/dist
+          if-no-files-found: error
+          overwrite: true # 전체를 다시 실행해도 같은 이름으로 올린다
+          retention-days: 30 # GitHub에서 다시 실행할 수 있는 기간과 같다
+
+  # AWS 권한이 있는 곳에서 npm과 저장소 코드가 실행되지 않게 job을 나눈다.
+  deploy:
+    needs: build
+    if: github.event_name == 'push' # main push만 해당한다. PR과 주간 실행에서는 건너뛴다.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 이 환경은 main에서만 쓸 수 있게 설정한다. AWS도 이 환경에서 온 요청만 받는다.
+    environment: frontend-production
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: frontend-dist
+          path: dist
+
+      # aws는 AWS_ROLE_ARN과 토큰 파일이 있으면 임시 권한을 스스로 받는다.
+      # index.html이 새 assets를 가리키므로 마지막에 올린다. 이미 열린 화면이 쓰는 이전 assets는 지우지 않는다.
+      - name: Upload to S3
+        shell: bash
+        env:
+          AWS_REGION: ap-southeast-2
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          AWS_WEB_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/aws-token
+          WEB_BUCKET: ${{ secrets.WEB_BUCKET }}
+        run: |
+          : "${AWS_ROLE_ARN:?등록되지 않았다}" "${WEB_BUCKET:?등록되지 않았다}"
+          # 오류 메시지에 계정 번호만 따로 나와도 가린다.
+          account=$(cut -d: -f5 <<< "$AWS_ROLE_ARN")
+          [[ $account =~ ^[0-9]{12}$ ]] || { echo "::error::AWS_ROLE_ARN 형식이 틀리다"; exit 1; }
+          echo "::add-mask::$account"
+          curl -sSf --retry 3 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -er .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          aws s3 cp dist/assets "s3://$WEB_BUCKET/assets" --recursive --no-progress --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp dist/index.html "s3://$WEB_BUCKET/index.html" --no-progress --cache-control no-cache
